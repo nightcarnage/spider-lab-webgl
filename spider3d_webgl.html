@@ -1838,7 +1838,14 @@ function travelToNode(node) {
 
 /* ---------------- gait updater ---------------- */
 function updateGait(dt, time, bb, velVec, locked = false) {
-  const lead = V.mul(velVec, 0.13), bc = spider.pos;
+  /* THE LEAD IS A STRIDE, NOT A DISTANCE TRAVELLED - see the Canvas build. Velocity
+     * 0.13 is a step when walking and 2,600 units for a slingshot, which plants every
+     ideal foothold thousands of units ahead and drags leg.foot to ~16,000 from the
+     body; the limbs then render as spikes pinned at full stretch and cannot recover
+     on landing. Capped at 520 units, about two leg lengths. */
+  const rawLead = V.mul(velVec, 0.13);
+  const leadLen = V.len(rawLead);
+  const lead = leadLen > 520 ? V.mul(rawLead, 520 / leadLen) : rawLead, bc = spider.pos;
   if (!updateGait.lastUp) updateGait.lastUp = V.copy(bb.u);
   if (V.dot(updateGait.lastUp, bb.u) < 0.55) { updateGait.lastUp = V.copy(bb.u); seatAllFeet(); }
   else updateGait.lastUp = V.copy(bb.u);
@@ -3365,6 +3372,15 @@ function buildSpider3() {
   const swinging = spider.mode === 'silk', hanging = spider.mode === 'hang', airborne = spider.mode === 'jump';
   const neoSpin = !!(spider.mode === 'silk' && spider.silk && (spider.silk.phase === 'neo' || spider.silk.phase === 'overshoot'));
   const legScale = SP_S * (0.65 + 0.35 * SP_L);
+  /* LEGS TRAIL THE MOTION, BUT ONLY SO FAR - see the Canvas build for the full note.
+     -(airVelSmooth * 0.012) during a slingshot is far beyond the leg's whole reach:
+     every foot lands outside ikReach, the clamp below pins all eight legs at full
+     stretch in the SAME direction, and the far end of each bone is distant enough that
+     k = f/z collapses and the limb tapers to a hairline. Clamped at 2500 u/s, i.e. a
+     30-unit trail, which is above any ordinary jump. */
+  const avRaw = spider.airVelSmooth;
+  const avLen = Math.hypot(avRaw.x, avRaw.y, avRaw.z);
+  const airTrail = avLen > 2500 ? V.mul(avRaw, 2500 / avLen) : avRaw;
   const flatFace = spider.mode === 'perch' && Math.abs(bb.u.y) > 0.9;
   const ik = flatFace ? FLAT_FACE_IK : 1, l1 = L1 * ik, l2 = L2 * ik, ikReach = l1 + l2;
 
@@ -3384,16 +3400,16 @@ function buildSpider3() {
       else if (j.style === 'flip') { spread = REST_R * 0.52; tuck = -14 * legScale; }
       else if (j.style === 'starfish') { spread = REST_R * 1.02; tuck = 12 * legScale; }
       else if (j.style === 'pounce') { spread = REST_R * (leg.k === 0 ? 1.02 : 0.72); tuck = leg.k === 0 ? 22 * legScale : -46 * legScale; }
-      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, spread), V.mul(bb.u, tuck))), V.mul(spider.airVelSmooth, 0.012));
+      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, spread), V.mul(bb.u, tuck))), V.mul(airTrail, 0.012));
       footUp = bb.u;
     } else if (neoSpin) {
-      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, REST_R * 1.02), V.mul(bb.u, 4 * legScale))), V.mul(spider.airVelSmooth, 0.008));
+      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, REST_R * 1.02), V.mul(bb.u, 4 * legScale))), V.mul(airTrail, 0.008));
       footUp = bb.u;
     } else if (hanging) {
       foot = V.add(bc, V.add(V.mul(sectorDir, REST_R * 0.68 + Math.sin(timeNow * 3.2 + leg.i * 0.9) * 14 * legScale), V.mul(bb.u, -24 * legScale)));
       footUp = bb.u;
     } else if (swinging) {
-      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, REST_R * (leg.k < 2 ? 0.78 : 0.62)), V.mul(bb.u, -36 * legScale))), V.mul(spider.airVelSmooth, 0.012));
+      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, REST_R * (leg.k < 2 ? 0.78 : 0.62)), V.mul(bb.u, -36 * legScale))), V.mul(airTrail, 0.012));
       foot = V.add(foot, V.mul(bb.r, Math.sin(timeNow * 5.2 + leg.i * 0.9) * 8 * legScale * leg.side));
       footUp = bb.u;
     } else { foot = leg.foot; footUp = leg.footN; }
@@ -4179,6 +4195,18 @@ window.__emoteById = (id) => playEmote(id, true);
 window.__lesson = () => ({ active: lesson.active, i: lesson.i, phase: lesson.phase, node: lesson.node ? lesson.node.id : null, of: LESSON.beats.length, act: lessonActName(), say: lesson.text, shown: Math.round(lesson.shown), talk: +spider.talkAmt.toFixed(2), gate: lessonBeat() && lessonBeat().gate ? lessonBeat().gate.name : null });
 window.__lessonStart = () => { startLesson(); return window.__lesson(); };
 window.__lessonStop = () => { lessonStop(false); return true; };
+/* how far the furthest foot is from the body, and whether any foot has gone
+   non-finite: the two ways a limb can end up "pulled to infinity" while the body
+   stays put on the card */
+window.__feetSpan = () => {
+  let max = 0, nan = 0, worst = -1;
+  for (const l of spider.legs) {
+    const d = Math.hypot(l.foot.x - spider.pos.x, l.foot.y - spider.pos.y, l.foot.z - spider.pos.z);
+    if (!isFinite(d)) { nan++; continue; }
+    if (d > max) { max = d; worst = l.i; }
+  }
+  return { max: Math.round(max), nan, worst, phase: lesson.phase, mode: spider.mode };
+};
 window.__routes = () => ({
   log: brain.routeLog.slice(), lastKind: brain.lastRouteKind,
   recent: brain.recentRoutes.slice(), recentTargets: brain.recentTargets.slice(),
