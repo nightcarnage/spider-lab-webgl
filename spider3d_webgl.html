@@ -1080,7 +1080,10 @@ function brainPickEmote(node) {
    move wins most of the time, with variety from a shallow weight over the top three
    and a penalty for repeating the trick he just used. */
 const ROUTE_COOL = {
-  slingshot: 1.00, silk: 0.92, apex: 0.90, walljump: 0.82,
+  /* apex edges above silk because it is now the only move that is CHECKED BEFORE IT IS TAKEN:
+     the bake refuses any pair whose arcs would cross a card, so a solvable apex edge is the
+     most reliable showpiece in the set. It was 0.90 and lost to silk's 0.92 every time. */
+  slingshot: 1.00, silk: 0.92, apex: 0.95, walljump: 0.82,
   spring: 0.74, dash: 0.66, flip: 0.58, starfish: 0.48,
   jump: 0.34, climb: 0.10
 };
@@ -1113,7 +1116,11 @@ function routeCandidates(node) {
   if (!perch) return out;
   if (!mostlyDown && webReady && dxAbs > 2400 && dxAbs < 7200 && Math.abs(spider.up.y) > 0.35) add('slingshot', () => startSlingshot(node));
   if (!mostlyDown && webReady && dist > 1100) add('silk', () => { spider.lastWebShot = -10; startSilkChain(node); return true; });
-  if (!mostlyDown && dxAbs > 2600 && dist > 3800) add('apex', () => !!startSpunt(node));
+  /* ONLY OFFER THE STUNT WHEN THE BAKE SOLVED THIS PAIR. A stunt that has to invent its own
+     anchor mid-flight is the one that comes out ugly - and the bake already refused every pair
+     whose arc would have to pass through a card, so this also removes the doomed attempts. */
+  if (!mostlyDown && dxAbs > 2600 && dist > 3800 && spider.perchNode &&
+      stuntFor(spider.perchNode.id, node.id)) add('apex', () => !!startSpunt(node));
   if (Math.abs(spider.up.y) < 0.6 && dxAbs > 2100 && dxAbs < 4800 && Math.abs(dy) < 900) add('walljump', () => startWallJump(node));
   if (onTop && dy > -300 && dxAbs < 3600) add('spring', () => startSpringJump(node));
   if (dxAbs > 900 && dxAbs < 3200 && Math.abs(dy) < 900) add('dash', () => startDash(node));
@@ -2028,6 +2035,15 @@ function startSlingshot(node) {
 
 function beginDragline(node) {
   if (!node) return false;
+  /* AN AIR HIKE IS A BUG, NOT A MOVE. Catching a dragline mid-air and swinging back to the card
+     he left is recovery from a plan that failed - a release that came early, a throw that came
+     up short. It is logged as its own event so it can be COUNTED: a run with a handful is a
+     run with a handful of defects, and the number should not grow. */
+  motionRec.event('hike', {
+    node: node.id, mode: spider.mode,
+    phase: spider.silk ? spider.silk.phase : null,
+    at: [+spider.pos.x.toFixed(0), +spider.pos.y.toFixed(0), +spider.pos.z.toFixed(0)]
+  });
   const anchor = anchorForNode(node, spider.pos), sp = spinneretWorld();
   const len0 = Math.max(240, V.dist(anchor, sp));
   spider.mode = 'silk'; spider.jump = null; spider.hang = null; spider.emote = null;
@@ -2204,35 +2220,288 @@ function sunburstReleaseReady(k) {
   return null;
 }
 
+/* THE SOLVE, ONCE. Pure arithmetic: given where he lets go and where the burst should hang,
+   return the release velocity that arrives there with no vertical speed left. The load-time
+   bake and the live release both call this, so there is exactly one copy of the math and no
+   stunt anywhere is a special case.
+
+     dy  = max(180, apex.y - from.y)      never solve a downward apex
+     vy0 = sqrt(2 g dy),  tUp = vy0 / g
+     vx0 = (apex.x - from.x) / tUp,  vz0 = (apex.z - from.z) / tUp */
+function solveApexRelease(from, want) {
+  const ceil = (want && isFinite(want.ceil)) ? want.ceil : 1e9;
+  const apexY = Math.min(Math.max(from.y + 180, want.y), ceil);
+  const dy = Math.max(180, apexY - from.y);
+  const vy0 = Math.sqrt(2 * GRAVITY * dy);
+  const tUp = vy0 / GRAVITY;
+  const apex = { x: want.x, y: apexY, z: want.z };
+  return {
+    tUp, vy0, apex,
+    vel: { x: (apex.x - from.x) / tUp, y: vy0, z: (apex.z - from.z) / tUp }
+  };
+}
+
 function launchToSunburstApex(k, hOver, why) {
   const dest = k.landNode || k.node;
   if (!dest) return null;
   const L = k.landPt || (k.landPt = sunburstLandingPoint(dest));
   const hover = clamp(hOver || k.hover || 1100, SUNBURST_HOVER_MIN, SUNBURST_HOVER_MAX);
-  /* NEVER SOLVE FOR A DOWNWARD APEX. If he is already above the hover line the apex becomes
-     a short hop up rather than a dive, which keeps the root real - the square root of a
-     negative height is not a stunt. */
-  const apexY = Math.min(Math.max(spider.pos.y + 180, L.y + hover), L.y + SUNBURST_HOVER_MAX + 1400);
-  const dy = Math.max(180, apexY - spider.pos.y);
-  const vy0 = Math.sqrt(2 * GRAVITY * dy);
-  const tUp = vy0 / GRAVITY;
-  const apex = { x: L.x, y: apexY, z: L.z };
-  spider.vel = {
-    x: (apex.x - spider.pos.x) / tUp,
-    y: vy0,
-    z: (apex.z - spider.pos.z) / tUp
-  };
+  const ceil = L.y + SUNBURST_HOVER_MAX + 1400;
+  /* A BAKED EDGE ALREADY KNOWS ITS APEX - use it. The velocity is still solved here, from
+     where he actually is, because the release is never exactly on the baked point. */
+  const want = k.baked
+    ? { x: k.baked.apex.x, y: k.baked.apex.y, z: k.baked.apex.z, ceil }
+    : { x: L.x, y: L.y + hover, z: L.z, ceil };
+  const sol = solveApexRelease(spider.pos, want);
+  spider.vel = sol.vel;
   k.phase = 'ascendApex'; k.t = 0;
-  k.tUp = tUp; k.apex = apex; k.landPt = L; k.landNode = dest;
+  k.tUp = sol.tUp; k.apex = sol.apex; k.landPt = L; k.landNode = dest;
   k.burstDur = 0.55; k.sunburstDone = true;
   spider.spinAngle = 0; spider.spinAxis = null;
   fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.30, maxLife: 0.30 });
   spawnAirRing(spider.pos, { x: 0, y: 0, z: 1 });
   motionRec.event('plan', {
-    sunburst: 'release', why: why || '?', to: dest.id, apexY: Math.round(apexY),
-    tUp: +tUp.toFixed(2), vy: Math.round(vy0)
+    sunburst: 'release', why: why || '?', to: dest.id, apexY: Math.round(sol.apex.y),
+    tUp: +sol.tUp.toFixed(2), vy: Math.round(sol.vy0), baked: !!k.baked
   });
-  return apex;
+  return sol.apex;
+}
+
+/* ---------------- LOAD-TIME STUNT BAKING ----------------
+   THE WALL IS GENERATED AT LOAD AND MAY CHANGE, so nothing about a stunt may be tied to a
+   particular pair of cards. Instead the solver runs ONCE, after the graph exists:
+
+     for every edge within SINGLE_WEB_MAX
+       for the best few candidate ANCHOR cards (a web needs something to hang from)
+         for a handful of release angles along that anchor's rope
+           solve the closed-form release for an apex over the target
+           throw it away if the swing arc or the ballistic arc passes through any card
+       keep the cheapest survivor and attach it to that edge, in that direction
+
+   At runtime the spider does not search and does not solve: it READS the stunt off the edge
+   it wants to take. The only arithmetic left live is turning the baked apex into a velocity
+   from wherever the body actually let go, which is solveApexRelease - the same function the
+   bake used, so baked and live can never disagree about the shape of the move.
+
+   Baking is deliberately cheap: the broad phase for a path is one AABB pass over the cards,
+   so a few hundred edges cost a few milliseconds and the paint is not delayed. */
+const STUNT_BOOK = new Map();
+function stuntKey(a, b) { return a + '>' + b; }
+function stuntFor(fromId, toId) {
+  if (!fromId || !toId) return null;
+  return STUNT_BOOK.get(stuntKey(fromId, toId)) || null;
+}
+
+/* Is any point of this path inside a card? Broad-phased once for the whole path: only cards
+   whose AABB overlaps the path's AABB get sampled. Returns the blocking card, or null. */
+function pathBlockedByCards(points, ignoreA, ignoreB, pad) {
+  const p = pad === undefined ? BODY_RAD * 0.9 : pad;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const q of points) {
+    if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x;
+    if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y;
+  }
+  const near = [];
+  for (const n of graph.nodes) {
+    if (n === ignoreA || n === ignoreB) continue;
+    if (n.x + n.w * 0.5 + p < x0 || n.x - n.w * 0.5 - p > x1) continue;
+    if (n.y + n.h * 0.5 + p < y0 || n.y - n.h * 0.5 - p > y1) continue;
+    near.push(n);
+  }
+  if (!near.length) return null;
+  for (const q of points) {
+    /* in a lane (clear of the slab in depth) it cannot be inside anything */
+    if (Math.abs(q.z - WALL_Z) > BOX_HD - 6) continue;
+    for (const n of near) {
+      if (Math.abs(q.x - n.x) > n.w * 0.5 + p) continue;
+      if (Math.abs(q.y - n.y) > n.h * 0.5 + p) continue;
+      return n;
+    }
+  }
+  return null;
+}
+
+const STUNT_VIA = new Map();
+function viaKey(a, b) { return a + '>' + b; }
+/* A far move as two solved steps through one card. Kept in its own table so a player that
+   expects a single swing can never pick one up by accident. */
+function viaFor(fromId, toId) {
+  if (!fromId || !toId) return null;
+  return STUNT_VIA.get(viaKey(fromId, toId)) || null;
+}
+function stuntOrVia(fromId, toId) { return stuntFor(fromId, toId) || viaFor(fromId, toId); }
+
+/* THE THROW. A fixed hover turns a far landing into a fast flat shot, because the lateral
+   speed is dx / tUp and only the CLIMB buys time. Solving for the climb that holds the lateral
+   speed at BAKE_VMAX:
+
+       tUp = sqrt(2 dy / g),  dx = vx * tUp   =>   dy = g (dx / VMAX)^2 / 2
+
+   So distance is paid for in HEIGHT, which is what makes a long move graceful instead of a
+   flat hurl - and a pair that would still need more than the max climb is refused outright
+   rather than thrown badly. */
+const BAKE_VMAX = 2400, BAKE_CLIMB_MAX = 11000;
+
+function apexForThrow(dx) {
+  const need = 0.5 * GRAVITY * (dx / BAKE_VMAX) * (dx / BAKE_VMAX);
+  const climb = Math.max(180, Math.min(need, BAKE_CLIMB_MAX));
+  const tUp = Math.sqrt(2 * climb / GRAVITY);
+  return { climb, tUp, vx: dx / tUp, ok: dx / tUp <= BAKE_VMAX * 1.15 };
+}
+
+/* ONE PAIR. Try the best few anchors, sweep the release angle, solve, check both arcs against
+   the cards, keep the cheapest graceful survivor. */
+function bakePair(from, to, hover, swingZ, stats) {
+  const key = stuntKey(from.id, to.id);
+  const pad = sunburstLandingPoint(to);
+  const standY = from.y + from.h * 0.5 + STAND;
+  const fromSource = { x: from.x, y: standY, z: frontLaneZ(STAND) };
+  const dirX = Math.sign(to.x - from.x) || 1;
+  const span = Math.hypot(to.x - from.x, to.y - from.y);
+
+  /* candidate anchors: cards standing above the midpoint - a web needs height to pull from */
+  const midX = (from.x + to.x) * 0.5, midY = (from.y + to.y) * 0.5;
+  const cands = [];
+  for (const n of graph.nodes) {
+    if (n === from || n === to) continue;
+    if (n.y < midY - 200) continue;
+    const d = Math.hypot(n.x - midX, n.y - midY);
+    if (d > clamp(span * 0.9, SINGLE_WEB_MAX, BAKE_CLIMB_MAX)) continue;
+    cands.push({ n, d });
+  }
+  cands.sort((a, b) => a.d - b.d);
+
+  let best = null;
+  for (const c of cands.slice(0, 4)) {
+    const anchor = anchorForNode(c.n, fromSource);
+    const L = V.dist(anchor, fromSource);
+    if (!(L > 400 && L < BAKE_CLIMB_MAX * 2)) continue;
+    /* theta is measured from straight-down at the anchor; the swing sweeps from the source's
+       own angle in the direction of travel, so the release sits on the arc he really travels */
+    const th0 = Math.atan2(fromSource.x - anchor.x, anchor.y - fromSource.y);
+    for (let i = 1; i <= 6; i++) {
+      const th = th0 + dirX * (i / 6) * 1.35;
+      const rel = {
+        x: anchor.x + Math.sin(th) * L,
+        y: anchor.y - Math.cos(th) * L,
+        z: swingZ
+      };
+      if (dirX * (pad.x - rel.x) < -200) continue;          /* releasing away from the pad */
+      const dxa = Math.abs(pad.x - rel.x);
+      const thr = apexForThrow(dxa);
+      if (!thr.ok) { stats.rejected++; continue; }
+      const wantY = rel.y + Math.max(thr.climb, pad.y + hover - rel.y);
+      const sol = solveApexRelease(rel, { x: pad.x, y: wantY, z: pad.z, ceil: wantY + 400 });
+
+      /* the swing arc, from where he lets go of the card round to the release */
+      const arc = [];
+      for (let s = 0; s <= 10; s++) {
+        const ang = th0 + (th - th0) * (s / 10);
+        arc.push({ x: anchor.x + Math.sin(ang) * L, y: anchor.y - Math.cos(ang) * L, z: swingZ });
+      }
+      if (pathBlockedByCards(arc, from, to)) { stats.rejected++; continue; }
+
+      /* then the ballistic arc, sampled on the real parabola rather than a straight line */
+      const fly = [];
+      for (let s = 0; s <= 14; s++) {
+        const t = sol.tUp * (s / 14);
+        fly.push({
+          x: rel.x + sol.vel.x * t,
+          y: rel.y + sol.vy0 * t - 0.5 * GRAVITY * t * t,
+          z: rel.z + sol.vel.z * t
+        });
+      }
+      if (pathBlockedByCards(fly, from, to)) { stats.rejected++; continue; }
+
+      /* cheap and graceful: short swing, short climb, and a throw that is not flat */
+      const swingTime = Math.abs(th - th0) * Math.sqrt(L / GRAVITY) + 0.15;
+      const cost = swingTime + sol.tUp * 0.55 + Math.abs(sol.vel.x) * 0.00035;
+      if (!best || cost < best.cost) {
+        best = {
+          from: from.id, to: to.id, anchorId: c.n.id, anchor,
+          /* the ANGLE is what the runtime releases on: the rope shortens as he reels, so a
+             3D point drifts off the arc he is actually on, but the angle does not. */
+          th, th0, dirX, release: rel,
+          apex: sol.apex, pad, tUp: sol.tUp, vy0: sol.vy0, climb: sol.apex.y - rel.y,
+          cost: +cost.toFixed(3), span: +span.toFixed(0)
+        };
+      }
+    }
+  }
+  if (best) { STUNT_BOOK.set(key, best); stats.solved++; }
+  return best;
+}
+
+function bakeStunts(opts) {
+  opts = opts || {};
+  const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  STUNT_BOOK.clear(); STUNT_VIA.clear();
+  const hover = clamp(opts.hover || 1100, SUNBURST_HOVER_MIN, SUNBURST_HOVER_MAX);
+  const swingZ = frontLaneZ(32);
+  const soloMax = opts.soloMax || 9000;
+  const perNode = clamp(opts.perNode || 24, 4, 48);
+  const composeMax = opts.composeMax || 18000;
+  const stats = { pairs: 0, solved: 0, rejected: 0, composed: 0, ms: 0, far: 0, maxSpan: 0, msSolo: 0 };
+
+  /* ---- pass 1: single-swing stunts, out to soloMax and to every card within it ---- */
+  for (const a of graph.nodes) {
+    const near = [];
+    for (const b of graph.nodes) {
+      if (b === a) continue;
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      if (d <= soloMax) near.push({ b, d });
+    }
+    near.sort((p, q) => p.d - q.d);
+    for (const o of near.slice(0, perNode)) {
+      stats.pairs++;
+      if (o.d > 3800) stats.far++;
+      stats.maxSpan = Math.max(stats.maxSpan, Math.round(o.d));
+      bakePair(a, o.b, hover, swingZ, stats);
+    }
+  }
+  stats.msSolo = +((((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now())) - t0).toFixed(1);
+
+  /* ---- pass 2: two solved steps for the pairs a single swing cannot throw gracefully.
+     The first hop is an ordinary swing onto the carrier card, the second is a full baked
+     stunt - so the arrival at a DISTANT card is still exact, which is the whole point: a
+     far move should be planned, not recovered. ---- */
+  const keys = [...STUNT_BOOK.keys()];
+  if (opts.compose !== false && keys.length) {
+    for (const a of graph.nodes) {
+      for (const b of graph.nodes) {
+        if (a === b) continue;
+        const key = stuntKey(a.id, b.id);
+        if (STUNT_BOOK.has(key)) continue;
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (d > composeMax) continue;
+        let best = null;
+        for (const c of graph.nodes) {
+          if (c === a || c === b) continue;
+          const s1 = STUNT_BOOK.get(stuntKey(a.id, c.id));
+          const s2 = STUNT_BOOK.get(stuntKey(c.id, b.id));
+          if (!s1 || !s2) continue;
+          /* the carrier has to be genuinely between them, or the detour is theatre */
+          if (Math.hypot(c.x - a.x, c.y - a.y) > d * 0.95) continue;
+          if (Math.hypot(b.x - c.x, b.y - c.y) > d * 0.95) continue;
+          const cost = s1.cost + s2.cost;
+          if (!best || cost < best.cost) best = { cost, via: c.id };
+        }
+        if (best) {
+          STUNT_VIA.set(key, {
+            from: a.id, to: b.id, via: best.via, stages: 2,
+            cost: +best.cost.toFixed(3), span: +d.toFixed(0)
+          });
+          stats.composed++;
+        }
+      }
+    }
+  }
+
+  stats.book = STUNT_BOOK.size;
+  stats.viaBook = STUNT_VIA.size;
+  stats.ms = +(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0).toFixed(1);
+  window.__bake = stats;
+  return stats;
 }
 
 function pickStuntTarget() {
@@ -2251,36 +2520,53 @@ function startSpunt(targetNode) {
   if (spider.mode !== 'perch' && spider.mode !== 'walk') return null;
   const target = targetNode || pickStuntTarget();
   if (!target) return null;
-  const dir = target.x >= spider.pos.x ? 1 : -1, sp = spinneretWorld();
+  /* READ THE EDGE FIRST. If the bake solved this pair at load, the anchor and the release
+     point are already chosen, already checked against every card, and already paid for - so
+     take them and skip the search entirely. The search below stays as the fallback for pairs
+     the bake could not solve (no clear geometry) and for hand-driven stunts. */
+  const fromId = spider.perchNode ? spider.perchNode.id : null;
+  const baked = stuntFor(fromId, target.id);
+  /* A DISTANT CARD IS TWO SOLVED STEPS, NOT A RECOVERY. If no single swing was baked, look for
+     a carrier card that splits the move; the first hop is an ordinary swing onto it and the
+     last hop is a full baked stunt, so the arrival is still exact. */
+  const viaPlan = baked ? null : viaFor(fromId, target.id);
+  const aimNode = (viaPlan && nodeById[viaPlan.via]) ? nodeById[viaPlan.via] : target;
+  const dir = aimNode.x >= spider.pos.x ? 1 : -1, sp = spinneretWorld();
   let a1n = null, bestA1 = -1e9;
+  if (baked) a1n = nodeById[baked.anchorId] || null;
   for (const n of graph.nodes) {
-    if (n === target || n === spider.perchNode) continue;
+    if (baked && a1n) break;
+    if (n === aimNode || n === spider.perchNode) continue;
     const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y, adx = Math.abs(dx);
     if (dy < 150 || dy > 6000 || adx < 500) continue;
     const score = dy * 0.3 - Math.abs(adx - 2400) * 0.4 + (Math.sign(dx) === dir ? -900 : 900);
     if (score > bestA1) { bestA1 = score; a1n = n; }
   }
   let a2n = null, bestA2 = 1e9;
-  for (const n of graph.nodes) {
-    if (n === target || n === a1n || n === spider.perchNode) continue;
+  if (!baked) for (const n of graph.nodes) {
+    if (n === aimNode || n === a1n || n === spider.perchNode) continue;
     if (n.y < target.y + 400 || n.y > target.y + 5000 || Math.abs(n.x - target.x) > 4000) continue;
     const score = Math.abs(n.y - (target.y + 1700)) + Math.abs(n.x - target.x) * 0.45;
     if (score < bestA2) { bestA2 = score; a2n = n; }
   }
   if (!a1n) return null;
-  const a1 = anchorForNode(a1n, spider.pos), a2 = a2n ? anchorForNode(a2n, target) : a1;
+  const a1 = baked ? baked.anchor : anchorForNode(a1n, spider.pos);
+  const a2 = baked ? baked.anchor : (a2n ? anchorForNode(a2n, target) : a1);
   spider.mode = 'silk'; spider.jump = null; spider.hang = null; spider.emote = null;
   spider.perchNode = null; spider.target = null; spider.jumpFlipAngle = 0; spider.spinAngle = 0;
   spider.spinAxis = null; spider.stomp = false; spider.lastWebShot = timeNow;
   const len0 = V.dist(a1, sp);
   spider.silk = {
     phase: 'shoot', t: 0, shootDur: 0.07, flyDur: 0.2, lineT: 0, node: target, landNode: target,
-    originNode: null, chain: [], anchor: a1, aimPt: a1, anchorId: a1n.id, len0, len: len0,
+    originNode: null, chain: viaPlan ? [aimNode] : [], anchor: a1, aimPt: a1, anchorId: a1n.id, len0, len: len0,
     launchUp: V.copy(spider.up), reelBase: clamp(len0 * 1.15, 1800, 3400),
     spunt: true, spunt2: false, neo: true, neoDone: false, ovy: true, ovyDone: false,
     highAnchor: a2, highId: a2n ? a2n.id : a1n.id, landY: target.y,
-    /* the show-off run ends in the apex sunburst: swing, overshoot the landing, hang, stomp */
-    sunburst: true, sunburstDone: false, hover: 1100
+    /* the show-off run ends in the apex sunburst: swing, overshoot the landing, hang, stomp.
+       `baked` carries the pre-solved release point and apex off the edge; `bakedTarget` marks a
+       two-hop plan, whose LAST hop reads its own edge when it starts. */
+    sunburst: true, sunburstDone: false, hover: 1100, baked: baked || null,
+    bakedTarget: viaPlan ? target.id : null
   };
   return target.id;
 }
@@ -2995,7 +3281,15 @@ function step(dt, time) {
       }
       if (k.t >= k.flyDur) {
         const nextNode = k.chain.shift(); k.originNode = k.node; k.node = nextNode;
-        k.anchor = anchorForNode(nextNode, spider.pos);
+        /* THE LAST HOP OF A FAR PLAN READS ITS OWN EDGE. The first hop was an ordinary swing
+           onto the carrier; from here on this is a fully baked stunt and it releases on its
+           own solved angle. */
+        if (k.bakedTarget) {
+          const lastEdge = stuntFor(nextNode.id, k.bakedTarget);
+          k.baked = lastEdge || null;
+          if (lastEdge) k.anchorId = lastEdge.anchorId;
+        }
+        k.anchor = k.baked ? k.baked.anchor : anchorForNode(nextNode, spider.pos);
         k.len0 = V.dist(k.anchor, spider.pos); k.len = k.len0;
         k.reelBase = clamp(k.len0 * 1.2, 1350, 3600);
         k.phase = 'shoot'; k.t = 0; k.lineT = 0; spider.lastWebShot = timeNow;
@@ -3101,11 +3395,32 @@ function step(dt, time) {
         const sunAfter = clamp(quarterPeriod * 0.45, 0.22, 0.55);
         if (k.sunburst && !hasMoreHops && !k.sunburstBy) k.sunburstBy = sunAfter + 0.35;
         k.sunAfter = sunAfter;
-        const sunWhy = (k.sunburst && !k.sunburstDone && !hasMoreHops && k.t > sunAfter)
-          ? sunburstReleaseReady(k) : null;
+        /* A BAKED EDGE SAYS WHEN TO LET GO. Its release point was solved and clearance-checked
+           at load, so the trigger is "the body has reached it, and it is rising" - no
+           prediction, no deadline, no search. The geometric trigger below is the fallback for
+           pairs the bake could not solve. */
+        let sunWhy = null;
+        if (k.baked && !k.sunburstDone && !hasMoreHops) {
+          const b = k.baked;
+          /* TWO WAYS TO SEE THE SAME MOMENT, because either alone lies a little. The ANGLE from
+             the anchor is invariant to the reel, but a swing that pumps short never reaches it.
+             The baked POINT's x is exact when the arc matches the modelled one, but drifts when
+             the rope has shortened. Release on whichever arrives first, both requiring that he
+             is rising - and keep the deadline so a plan can never silently evaporate. */
+          const ang = Math.atan2(spider.pos.x - k.anchor.x, k.anchor.y - spider.pos.y);
+          const byAngle = b.dirX >= 0 ? ang >= b.th - 0.05 : ang <= b.th + 0.05;
+          const along = Math.sign(b.release.x - spider.pos.x);
+          const byX = along === 0 || along * (k.vxReal || 0) <= 0;
+          if ((byAngle || byX) && (k.riseT || 0) > 0.06) sunWhy = 'baked';
+          else if (k.t > sunAfter + 1.2) sunWhy = 'baked-late';
+        }
+        /* the geometric trigger is only for pairs with no baked plan */
+        if (!sunWhy && !k.baked && k.sunburst && !k.sunburstDone && !hasMoreHops && k.t > sunAfter) {
+          sunWhy = sunburstReleaseReady(k);
+        }
         if (sunWhy) {
           launchToSunburstApex(k, k.hover, sunWhy);
-        } else if (k.neo && !k.neoDone && (nextN || k.spunt) && apexNow) {
+        } else if (k.neo && !k.neoDone && !k.bakedTarget && (nextN || k.spunt) && apexNow) {
           k.neoDone = true; const spW = spinneretWorld();
           fadingWebs.push({ a: V.copy(k.anchor), b: spW, life: 0.30, maxLife: 0.30 });
           if (nextN) addPersistentWeb(k.anchor, spW, k.node.id, nextN.id);
@@ -5384,6 +5699,9 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && lesson.active) { 
 SP_S = 1;
 SP_L = 1.5;
 applySpiderScale();
+/* THE STUNTS ARE BAKED HERE, ONCE, against whatever graph the page actually loaded - the pair
+   table, anchors and release points are all derived from the cards, never written down. */
+bakeStunts();
 syncCamButtons();
 cam.update(1 / 60, 0);
 
@@ -5722,7 +6040,12 @@ window.__release = () => manualRelease();
 
 window.__spider = spider; window.__cam = cam; window.__graph = graph; window.__fire = fire;
 window.__emote = () => triggerRandomEmote(true); window.__fly = () => spawnFly(true);
-window.__brain = () => ({ mood: brain.mood, intent: brain.intent, beats: brain.beats.slice(), lastStunt: brain.lastStunt, lastEmote: brain.lastEmote, stuntCool: +Math.max(0, 5.5 - (timeNow - brain.stuntAt)).toFixed(1) });
+window.__brain = () => ({
+  mood: brain.mood, intent: brain.intent, beats: brain.beats.slice(),
+  lastStunt: brain.lastStunt, lastEmote: brain.lastEmote,
+  routeLog: brain.routeLog.slice(-30),
+  stuntCool: +Math.max(0, 5.5 - (timeNow - brain.stuntAt)).toFixed(1)
+});
 window.__trail = () => {
   let maxSeg = 0, span = 0;
   for (let i = 1; i < lightTrail.length; i++) maxSeg = Math.max(maxSeg, Math.hypot(lightTrail[i].x - lightTrail[i-1].x, lightTrail[i].y - lightTrail[i-1].y, lightTrail[i].z - lightTrail[i-1].z));
@@ -5771,8 +6094,7 @@ window.__turnTo = (id) => {
   const hit = closestPointOnBox(n, spider.pos), p = V.add(hit.point, V.mul(hit.normal, STAND));
   requestJump(p.x, p.y, p.z, n);
   return { mode: spider.mode, action: spider.perchAction, pending: !!spider.pendingJump };
-};
-window.__go = (id) => { const n = nodeById[id]; if (!n) return null; travelToNode(n); return spider.mode; };
+};window.__go = (id) => { const n = nodeById[id]; if (!n) return null; travelToNode(n); return spider.mode; };
 window.__spring = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startSpringJump(n) : false; };
 window.__walljump = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startWallJump(n) : false; };
 window.__swing = (id = null) => {
@@ -5791,6 +6113,16 @@ window.__sunburst = (id = null) => {
   const t = id ? nodeById[id] : pickNextNode(spider.perchNode, true);
   return t ? startSpunt(t) : null;
 };
+/* the baked stunt book: rebuild it, or read one edge out of it */
+window.__bakeStunts = (opts) => bakeStunts(opts);
+window.__stuntBook = (fromId, toId) => {
+  if (fromId && toId) return stuntFor(fromId, toId) || viaFor(fromId, toId);
+  const out = { size: STUNT_BOOK.size, via: STUNT_VIA.size, bake: window.__bake || null, sample: [] };
+  let i = 0;
+  for (const [k, v] of STUNT_BOOK) { if (i++ < 4) out.sample.push({ key: k, anchor: v.anchorId, cost: v.cost, span: v.span, climb: Math.round(v.climb), tUp: +v.tUp.toFixed(2) }); }
+  return out;
+};
+window.__viaFor = (a, b) => viaFor(a, b);
 window.__sunburstState = () => {
   const k = spider.silk;
   if (!k) return null;

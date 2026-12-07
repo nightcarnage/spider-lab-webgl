@@ -240,6 +240,37 @@ WEBGL_RULES = [
         'the recorder measured 5 frames of card-crossing in a 75 second run. Guarding all of '
         'them took it to 0.',
     ),
+    (
+        'a long throw pays for its distance in HEIGHT, not in speed',
+        'function apexForThrow(dx)',
+        None,
+        'vx = dx / tUp and only the climb buys time, so a fixed apex turns a far landing into a '
+        'flat hurl. Solving dy = g (dx/VMAX)^2 / 2 keeps every baked throw inside a graceful '
+        'lateral speed and refuses the pair when even the maximum climb cannot.',
+    ),
+    (
+        'the release is read on the ANGLE, not on a baked point',
+        'const ang = Math.atan2(spider.pos.x - k.anchor.x, k.anchor.y - spider.pos.y);',
+        None,
+        'the rope shortens as he reels, so a baked 3D point drifts off the arc he is actually '
+        'on and the trigger fires early - which is what an air hike is: recovering from a '
+        'release that came too soon.',
+    ),
+    (
+        'a distant card is two solved steps, not a recovery',
+        'STUNT_VIA.set(key, {',
+        None,
+        'a single swing cannot throw him 15,000 units gracefully. Composing two baked steps '
+        'through a carrier card keeps the arrival exact at any distance and leaves the dragline '
+        'for genuine failures only.',
+    ),
+    (
+        'air hikes are counted, not quietly used as a method',
+        "motionRec.event('hike', {",
+        None,
+        'a dragline catch mid-air is recovery from a plan that failed. Logging it makes the '
+        'count auditable - it should stay near zero, and if it grows, a bake is lying.',
+    ),
 ]
 
 CANVAS_RULES = [
