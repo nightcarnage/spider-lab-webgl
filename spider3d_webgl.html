@@ -1406,7 +1406,18 @@ function lessonTick(dt) {
     const onIt = spider.mode === 'perch' && spider.perchNode === lesson.node;
     if (onIt) { lesson.phase = 'climb'; lesson.t = 0; lesson.retryT = 0; return; }
     lesson.arriveT += dt;
-    if (lesson.arriveT > 12) { placeOnNode(lesson.node); lesson.phase = 'climb'; lesson.t = 0; return; }
+    if (lesson.arriveT > 12) {
+      /* NO TELEPORTING ONTO THE CARD. This used to placeOnNode() him straight onto the
+         beat's card after twelve seconds of failing to arrive - the recorder caught an
+         8,563-unit snap out of a failed walk. Give him the one move built to cover any
+         distance instead: a web. It is animated, it can be watched, and if it fails he
+         is still somewhere real. */
+      lesson.arriveT = 0;
+      lesson.retryT = 2.0;
+      spider.lastWebShot = -10;
+      startSilkChain(lesson.node);
+      return;
+    }
     lesson.retryT -= dt;
     if (lesson.retryT <= 0 && (spider.mode === 'perch' || spider.mode === 'walk')) { lesson.retryT = 1.8; lessonGoTo(lesson.node); }
     return;
@@ -1587,6 +1598,11 @@ function landingFaceOk(node, p, n) { const f = snapToFace(node, p, n); return f.
 function latchOntoNode(node, hitPoint, hitNormal) {
   const fac = snapToFace(node, hitPoint, hitNormal);
   hitPoint = fac.point; hitNormal = fac.normal;
+  /* how far he had to be moved to make the landing work. A big number is a teleport,
+     not a landing - that is the fall that snaps onto a card he never reached. */
+  motionRec.event('latch', {
+    node: node.id, snap: Math.round(V.dist(spider.pos, hitPoint)), from: spider.mode
+  });
   const fromNode = spider.silk ? spider.silk.originNode : null;
   const fromAnchor = spider.silk ? spider.silk.anchor : null;
   if (fromAnchor) addPersistentWeb(fromAnchor, hitPoint, fromNode ? fromNode.id : null, node.id);
@@ -1638,6 +1654,7 @@ function latchOntoNode(node, hitPoint, hitNormal) {
 }
 
 function landOnGround(x, z) {
+  motionRec.event('ground', { from: spider.mode, y: Math.round(spider.pos.y) });
   spider.mode = 'walk'; spider.perchNode = null; spider.jump = null; spider.silk = null; spider.hang = null;
   spider.emote = null; spider.jumpFlipAngle = 0; spider.spinAngle = 0; spider.spinAxis = null;
   spider.safety = null; spider.dragRetries = 0; spider.vel = { x: 0, y: 0, z: 0 };
@@ -1715,11 +1732,26 @@ function beginDragline(node) {
 }
 
 function executeJump(tx, ty, tz, targetNode, forcedStyle = null) {
+  /* ONE FLIGHT AT A TIME. Several chains can ask for a jump - a lesson beat, a
+     slingshot release, a web that could not be fired, the brain picking a route - and
+     none of them check what he is already doing. Two of those firing inside one
+     flight is what a "mid-air jump" is: a new arc starting from a body that is
+     already off the wall. Refusing here covers every caller at once, and the refusal
+     is recorded so the chain that asked is identifiable instead of invisible. */
+  if (spider.mode === 'jump' && spider.jump && spider.jump.t < spider.jump.airDur) {
+    motionRec.event('reject', { style: forcedStyle || 'auto', target: targetNode ? targetNode.id : null });
+    return spider.mode;
+  }
   const launchNode = spider.perchNode, targetPos = { x: tx, y: ty, z: tz };
   const dist = V.dist(spider.pos, targetPos);
   let airDur = clamp(0.32 + dist / 1850, 0.34, 0.92);
   const styles = ['pounce', 'flip', 'starfish', 'double'];
   const style = forcedStyle || (dist > 1100 ? 'double' : styles[(Math.random() * styles.length) | 0]);
+  motionRec.event('jump', {
+    from: spider.mode, style, dist: Math.round(dist),
+    target: targetNode ? targetNode.id : null,
+    at: [+spider.pos.x.toFixed(0), +spider.pos.y.toFixed(0), +spider.pos.z.toFixed(0)]
+  });
   const isSpring = style === 'spring', isWall = style === 'walljump', isSling = style === 'sling', isDash = style === 'dash';
   const coilDur = isSpring ? 0.24 : (isWall ? 0.12 : (isSling ? 0.05 : (isDash ? 0.04 : 0.09)));
   if (style === 'starfish') airDur = clamp(Math.sqrt(2 * Math.max(240, spider.pos.y - ty) / GRAVITY) * 1.04, 0.5, 3.4);
@@ -1834,19 +1866,45 @@ function startSpunt(targetNode) {
 }
 
 function pickNextNode(exclude, preferFar = false) {
-  if (!preferFar) {
-    const hotNodes = graph.nodes.filter(n => n !== exclude && isHot(n.id));
-    if (hotNodes.length && Math.random() < 0.72) return hotNodes[(Math.random() * hotNodes.length) | 0];
+  const pick = (() => {
+    const others = graph.nodes.filter(n => n !== exclude);
+    if (!others.length) return null;
+    const dd = (n) => Math.hypot(n.x - spider.pos.x, n.y - spider.pos.y);
+    const cands = others.map(n => ({ n, d: dd(n), hot: isHot(n.id) })).sort((a, b) => a.d - b.d);
+    if (preferFar) {
+      const far = cands.slice().sort((a, b) => b.d - a.d).slice(0, Math.min(8, cands.length));
+      return far[(Math.random() * far.length) | 0].n;
+    }
+    /* A HOT CARD IS ONLY WORTH WALKING TO IF IT IS NEARBY. The old rule handed 72% of
+       the decision to hot cards with NO distance term at all, so he would plan a
+       14,221-unit trip while five cards sat within 4,305 - measured with the motion
+       recorder, not guessed. Hot now competes on distance with a bonus that decays
+       over about twice the nearest card's range, plus a small random term so he is
+       not a machine. */
+    const near = cands[0].d || 1;
+    let bestScore = -1e9, bestPick = cands[0];
+    for (const c of cands.slice(0, 14)) {
+      let score = -c.d / near;
+      if (c.hot) score += 0.85 * Math.max(0, 1 - c.d / (near * 2.2 + 900));
+      score += Math.random() * 0.35;
+      if (score > bestScore) { bestScore = score; bestPick = c; }
+    }
+    return bestPick.n;
+  })();
+  if (motionRec.on) {
+    /* what was on the table, and what he took. Judging a choice needs the alternatives,
+       not just the outcome. */
+    const cands = graph.nodes.filter(n => n !== exclude)
+      .map(n => ({ id: n.id, d: Math.round(Math.hypot(n.x - spider.pos.x, n.y - spider.pos.y)), hot: isHot(n.id) }))
+      .sort((a, b) => a.d - b.d);
+    const cd = cands.find(c => pick && c.id === pick.id);
+    motionRec.event('choice', {
+      picked: pick ? pick.id : null, dist: cd ? cd.d : null,
+      best: cands.length ? cands[0].id : null, bestDist: cands.length ? cands[0].d : null,
+      pool: cands.slice(0, 5).map(c => c.id + ':' + c.d + (c.hot ? '*' : ''))
+    });
   }
-  const others = graph.nodes.filter(n => n !== exclude);
-  if (preferFar) {
-    others.sort((a, b) => Math.hypot(b.x - spider.pos.x, b.y - spider.pos.y) - Math.hypot(a.x - spider.pos.x, a.y - spider.pos.y));
-    const pool = others.slice(0, Math.min(8, others.length));
-    return pool[(Math.random() * pool.length) | 0];
-  }
-  others.sort((a, b) => Math.hypot(a.x - spider.pos.x, a.y - spider.pos.y) - Math.hypot(b.x - spider.pos.x, b.y - spider.pos.y));
-  const pool = others.slice(0, Math.min(12, others.length));
-  return pool[(Math.random() * pool.length) | 0];
+  return pick;
 }
 
 /* the direct way, with no route choice in it: what 'climb' means, kept separate so
@@ -2287,17 +2345,42 @@ function step(dt, time) {
           if (landed) break;
         }
         if (!landed && !lesson.active) resolveSceneCollision(BODY_RAD * 0.86, j.style === 'spring' ? j.node : null);
-        if (!j.node && !spider.safety && spider.pos.y <= FLOOR_Y + STAND && spider.vel.y <= 0) { landOnGround(spider.pos.x, spider.pos.z); landed = true; break; }
+        if ((!j.node || j.missed) && !spider.safety && spider.pos.y <= FLOOR_Y + STAND && spider.vel.y <= 0) { landOnGround(spider.pos.x, spider.pos.z); landed = true; break; }
         if (spider.pos.y < FLOOR_Y + BODY_RAD) { spider.pos.y = FLOOR_Y + BODY_RAD; if (spider.vel.y < 0) spider.vel.y *= -0.2; }
       }
       if (!landed && spider.safety && spider.safety.node && j.t >= j.airDur + 0.05) landed = beginDragline(spider.safety.node);
       if (!landed && j.wallStick <= 0 && j.t >= j.airDur + 0.16) {
         if (j.node) {
           const hit = closestPointOnBox(j.node, spider.pos);
-          if (landingFaceOk(j.node, hit.point, hit.normal)) latchOntoNode(j.node, hit.point, hit.normal);
-          else {
+          if (landingFaceOk(j.node, hit.point, hit.normal) && hit.dist < STAND * 3.2) {
+            latchOntoNode(j.node, hit.point, hit.normal);
+          } else {
+            /* NOT A LANDING, SO DO NOT DRESS IT AS ONE. This used to clamp him onto
+               the card's front face wherever he happened to be and call it a landing,
+               so a jump that came up short TELEPORTED him the last thousand units -
+               the recorder caught one at 1,019. A starfish dive carries no safety
+               line, so it is exactly the case that fell through to here.
+               He now has to actually be at the card; otherwise he catches the
+               dragline he laid before the jump, or he hits the floor and has to
+               travel back the honest way. */
             const hw = j.node.w * 0.5, hh = j.node.h * 0.5;
-            latchOntoNode(j.node, { x: clamp(spider.pos.x, j.node.x - hw, j.node.x + hw), y: clamp(spider.pos.y, j.node.y - hh, j.node.y + hh), z: WALL_Z + BOX_HD }, { x: 0, y: 0, z: 1 });
+            const snap = {
+              x: clamp(spider.pos.x, j.node.x - hw, j.node.x + hw),
+              y: clamp(spider.pos.y, j.node.y - hh, j.node.y + hh),
+              z: WALL_Z + BOX_HD
+            };
+            if (V.dist(spider.pos, snap) < STAND * 3.4) {
+              latchOntoNode(j.node, snap, { x: 0, y: 0, z: 1 });
+            } else if (spider.safety && spider.safety.node) {
+              if (!beginDragline(spider.safety.node)) j.missed = true;
+            } else {
+              /* HE FALLS. landOnGround() teleports to the floor height, so calling it
+                 from up here dropped him from y=9570 to y=-5146 in a single frame -
+                 the recorder caught exactly that. Marking the jump missed lets the
+                 ground check at the bottom of the substep do it properly, when he
+                 actually reaches the floor. */
+              j.missed = true;
+            }
           }
         } else landOnGround(spider.pos.x, spider.pos.z);
       }
@@ -2377,10 +2460,17 @@ function step(dt, time) {
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt;
         spider.pos.z += (WALL_Z + BOX_HD + STAND + 40 - spider.pos.z) * 6 * sdt;
         const hw = dest.w * 0.5, hh = dest.h * 0.5;
+        /* IT HAS TO BE A CATCH, NOT A RESCUE. This window used to accept any height
+           below the card's top face, so a vault that had already fallen past the card
+           was still "landed" - the recorder measured one snap of 4,258 units. The
+           vertical window is now about two stand-heights, which is all the dive can
+           plausibly cover in the last frames; anything worse falls through to the
+           flip-jump recovery below, which is animated and honest. */
         if (k.t > 0.10 && spider.vel.y <= 0 &&
             Math.abs(spider.pos.x - dest.x) < hw * 0.92 &&
             spider.pos.z > WALL_Z - BOX_HD && spider.pos.z < WALL_Z + BOX_HD + STAND + 240 &&
-            spider.pos.y <= dest.y + hh + STAND + 10) {
+            spider.pos.y <= dest.y + hh + STAND + 10 &&
+            spider.pos.y > dest.y + hh - STAND * 2.2) {
           latchOntoNode(dest, { x: spider.pos.x, y: dest.y + hh, z: clamp(spider.pos.z, WALL_Z - BOX_HD * 0.7, WALL_Z + BOX_HD * 0.7) }, { x: 0, y: 1, z: 0 });
           landed = true; break;
         }
@@ -2699,6 +2789,7 @@ function step(dt, time) {
 
   const kb = Math.min(1, dt * 10);
   spider.buttYaw += (wantButtYaw - spider.buttYaw) * kb;
+  motionRec.sample(dt);
   spider.buttPitch += (clamp(wantButtPitch, -BUTT_PITCH_ROM, BUTT_PITCH_ROM) - spider.buttPitch) * kb;
   spider.emotePitch += (wantEmotePitch - spider.emotePitch) * Math.min(1, dt * 12);
   spider.emoteRoll  += (wantEmoteRoll  - spider.emoteRoll)  * Math.min(1, dt * 14);
@@ -4733,6 +4824,106 @@ document.addEventListener('visibilitychange', () => {
 });
 
 running = true; last = performance.now(); raf = requestAnimationFrame(frame);
+
+/* ---------------- motion tween debugger ----------------
+   Records what he is doing AND what he could have done, so a bad fall can be read
+   back instead of guessed at. Frames are sampled at a fixed rate; events are logged
+   at the instant a decision is taken or a state flips, which is where the teleports
+   and the mid-air jumps actually live. Analysis is deliberately dumb and literal:
+   it only reports things that are physically impossible or that contradict the mode
+   machine, so a report means something is definitely wrong. */
+const motionRec = {
+  on: false, t0: 0, acc: 0, hz: 20, frames: [], events: [], max: 8000,
+  start(hz) {
+    this.hz = hz || 20; this.t0 = timeNow; this.acc = 0;
+    this.frames.length = 0; this.events.length = 0; this.on = true;
+    return { on: true, hz: this.hz, at: +timeNow.toFixed(2) };
+  },
+  stop() { this.on = false; return this.report(); },
+  clear() { this.frames.length = 0; this.events.length = 0; this.t0 = timeNow; },
+  event(k, d) {
+    if (!this.on || this.events.length >= this.max) return;
+    this.events.push(Object.assign({ t: +(timeNow - this.t0).toFixed(2), k }, d));
+  },
+  sample(dt) {
+    if (!this.on || this.frames.length >= this.max) return;
+    this.acc += dt;
+    if (this.acc < 1 / this.hz) return;
+    this.acc = 0;
+    const j = spider.jump, k = spider.silk;
+    this.frames.push({
+      t: +(timeNow - this.t0).toFixed(2),
+      m: spider.mode,
+      a: j ? j.style + ':' + j.phase
+        : k ? 'silk:' + k.phase
+          : spider.emote ? 'emote:' + spider.emote.id + ':' + spider.emote.stage
+            : spider.perchAction,
+      p: [+spider.pos.x.toFixed(0), +spider.pos.y.toFixed(0), +spider.pos.z.toFixed(0)],
+      v: Math.round(V.len(spider.vel)),
+      n: spider.perchNode ? spider.perchNode.id : (j && j.node ? '> ' + j.node.id : (k && k.node ? k.node.id : null)),
+      u: [+spider.up.x.toFixed(2), +spider.up.y.toFixed(2), +spider.up.z.toFixed(2)]
+    });
+  },
+  /* every read-out below is a fact, not a theory */
+  report() {
+    const airModes = { jump: 1, silk: 1, hang: 1 };
+    const midAir = [];
+    let openJump = null;
+    for (const e of this.events) {
+      if (e.k === 'jump') {
+        if (openJump) {
+          midAir.push({
+            t: e.t, note: 'jump started while still airborne',
+            from: e.from, style: e.style, dist: e.dist, target: e.target,
+            prev: openJump.style, prevAgeT: +(e.t - openJump.t).toFixed(2)
+          });
+        }
+        openJump = e;
+      } else if (e.k === 'latch' || e.k === 'ground') {
+        openJump = null;
+      }
+    }
+    const teleports = this.events.filter(e => e.k === 'latch' && e.snap > 320)
+      .map(e => ({ t: e.t, node: e.node, snap: e.snap, from: e.from }));
+    const gaps = [];
+    for (let i = 1; i < this.frames.length; i++) {
+      const a = this.frames[i - 1], b = this.frames[i];
+      const d = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]);
+      const dt = Math.max(0.016, b.t - a.t);
+      const allowed = Math.max(a.v, b.v) * dt * 2.2 + 90;
+      const modeChange = a.m !== b.m;
+      const inAir = a.m === 'jump' || b.m === 'jump';
+      if (d > allowed && (modeChange || inAir)) {
+        gaps.push({
+          t: b.t, d: Math.round(d), allowed: Math.round(allowed),
+          a: a.m + '/' + a.a, b: b.m + '/' + b.a,
+          pa: a.p, pb: b.p, na: a.n, nb: b.n
+        });
+      }
+    }
+    const choices = this.events.filter(e => e.k === 'choice').map(e => ({
+      t: e.t, picked: e.picked, dist: e.dist, best: e.best, bestDist: e.bestDist, pool: e.pool
+    }));
+    return {
+      seconds: +(timeNow - this.t0).toFixed(1),
+      frames: this.frames.length,
+      midAir, teleports, gaps,
+      choices: choices.slice(-12),
+      events: this.events.length
+    };
+  }
+};
+window.__rec = {
+  start: (hz) => motionRec.start(hz),
+  stop: () => motionRec.stop(),
+  clear: () => motionRec.clear(),
+  report: () => motionRec.report(),
+  frames: (n) => motionRec.frames.slice(-(n || 40)),
+  events: (n) => motionRec.events.slice(-(n || 40)),
+  csv: () => ['t,mode,act,x,y,z,v,node,ux,uy,uz']
+    .concat(motionRec.frames.map(f => [f.t, f.m, f.a, f.p[0], f.p[1], f.p[2], f.v, f.n, f.u[0], f.u[1], f.u[2]].join(',')))
+    .join('\n')
+};
 
 window.__spider = spider; window.__cam = cam; window.__graph = graph; window.__fire = fire;
 window.__emote = () => triggerRandomEmote(true); window.__fly = () => spawnFly(true);

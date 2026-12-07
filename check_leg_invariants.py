@@ -113,6 +113,35 @@ WEBGL_RULES = [
         None,
         'a slam that only shakes the card it lands on reads as a twitch, not an event.',
     ),
+    (
+        'a missed jump falls instead of being placed on something',
+        'j.missed = true;',
+        None,
+        'the old fallbacks snapped him onto the card (measured: a 1,019-unit jump) or '
+        'teleported him to the floor height (measured: y 9570 -> -5146 in one frame). '
+        'He has to arrive or he has to fall.',
+    ),
+    (
+        'the lesson never teleports onto the approach card',
+        'startSilkChain(lesson.node);',
+        "placeOnNode(lesson.node); lesson.phase = 'climb'",
+        'after twelve seconds of failing to arrive it used to place him on the card - a '
+        'measured 8,563-unit snap out of a failed walk. A web is animated and honest.',
+    ),
+    (
+        'one flight at a time',
+        "if (spider.mode === 'jump' && spider.jump && spider.jump.t < spider.jump.airDur) {",
+        None,
+        'several chains can ask for a jump and none of them check what he is already '
+        'doing; two of them firing inside one flight IS a mid-air jump.',
+    ),
+    (
+        'the motion recorder exists and samples the mode machine',
+        'motionRec.sample(dt);',
+        None,
+        'without a recording, a bad fall can only be guessed at. MotionRec reports '
+        'mid-air jumps, snapped latches and position discontinuities as facts.',
+    ),
 ]
 
 CANVAS_RULES = [
