@@ -2612,8 +2612,11 @@ const meshProg = linkProgram(
    varying float vRim;
    void main(){
      vec3 base = vCol.rgb * vShade;
-     vec3 col = mix(base, vEdge.rgb, vEdge.a);
-     col += mix(vCol.rgb, vEdge.rgb, 0.5) * vRim * 0.40;
+     /* aEdge is a HINT, not a blend: its alpha is how much of that colour to add on
+        the silhouette. Mixing it into the whole face turned every dark solid into
+        its rim colour - the charcoal hat came out tan and the card tops brown. */
+     vec3 col = base + vEdge.rgb * vEdge.a * 0.35;
+     col += (vCol.rgb * 0.30 + vEdge.rgb * 0.22) * vRim;
      gl_FragColor = vec4(col, vCol.a);
    }`
 );
@@ -2886,76 +2889,75 @@ function addPart3(c, f, u, r, sx, sy, sz, col, edge) {
 }
 
 function addFace3(bb, headPos) {
-  /* the mood / colour-word tint lives on spider.eye (0..255) and is still updated
-     every frame by the brain, so the face is wired to the same state the Canvas
-     build used - only the geometry had gone missing in the port */
+  /* THE CANVAS EYES. Two small glowing lenses either side of the face, and a slow
+     blink that squashes them. The port's six-eyed cluster read as a scary bug, so it
+     is gone: same two eyes, same tint from spider.eye, same monocle on the right. */
   const er = clamp(spider.eye.r / 255, 0, 1), eg = clamp(spider.eye.g / 255, 0, 1), eb = clamp(spider.eye.b / 255, 0, 1);
-  const iris = [0.20 + 0.72 * er, 0.20 + 0.78 * eg, 0.18 + 0.70 * eb, 0.98];
-  const irisEdge = [0.45 + 0.55 * er, 0.45 + 0.55 * eg, 0.45 + 0.50 * eb, 0.55];
-  const pupil = [0.02, 0.03, 0.04, 0.99];
+  const tint = [Math.min(1, 0.24 + 0.90 * er), Math.min(1, 0.16 + 0.90 * eg), Math.min(1, 0.16 + 0.86 * eb), 0.99];
+  const tintEdge = [Math.min(1, tint[0] + 0.25), Math.min(1, tint[1] + 0.20), Math.min(1, tint[2] + 0.20), 0.34];
   const glow = [1.0, 0.94, 0.62, 0.95];
-  const eyes = [];
+  const blinkPhase = (timeNow * 0.42) % 1;
+  const blink = blinkPhase > 0.965 ? 0.20 : 1;
+  const eyeR = 5.2 * SP_S;
+  let mono = null;
   for (const side of [-1, 1]) {
-    for (let i = 0; i < 3; i++) {
-      const lat = (i === 0 ? 15 : i === 1 ? 27 : 21) * side * SP_S;
-      const up = (i === 0 ? 13 : i === 1 ? 4 : -9) * SP_S;
-      const fwd = (i === 0 ? 33 : i === 1 ? 24 : 30) * SP_S;
-      const rad = (i === 0 ? 12 : i === 1 ? 8.6 : 7.4) * SP_S;
-      const p = V.add(headPos, V.add(V.mul(bb.f, fwd), V.add(V.mul(bb.r, lat), V.mul(bb.u, up))));
-      addPart3(p, bb.f, bb.u, bb.r, rad, rad * 0.92, rad, iris, irisEdge);
-      addPart3(V.add(p, V.mul(bb.f, rad * 0.80)), bb.f, bb.u, bb.r, rad * 0.46, rad * 0.46, rad * 0.46, pupil, pupil);
-      /* a tiny highlight bead on the big eye so the face catches light at distance */
-      if (i === 0) {
-        const hp = V.add(p, V.add(V.mul(bb.f, rad * 0.95), V.add(V.mul(bb.r, rad * 0.34 * side), V.mul(bb.u, rad * 0.36))));
-        addPart3(hp, bb.f, bb.u, bb.r, rad * 0.14, rad * 0.14, rad * 0.14, [0.92, 0.98, 0.96, 0.9], [0.9, 1, 0.95, 0.5]);
-      }
-      if (side > 0 && i === 0) eyes.big = { p, rad };
+    const p = V.add(headPos, V.add(V.mul(bb.f, 46 * SP_S), V.add(V.mul(bb.r, side * 12 * SP_S), V.mul(bb.u, 9 * SP_S))));
+    addPart3(p, bb.f, bb.u, bb.r, eyeR, eyeR * 0.90 * blink, eyeR, tint, tintEdge);
+    /* the Canvas build draws the eyes with a shadowBlur glow; a point sprite behind
+       each one is the WebGL equivalent and it is what makes them read at distance */
+    const pr = cam.proj(p);
+    if (pr) {
+      const pxR = eyeR * cam.f / Math.max(6, pr.z);
+      ptVerts.push(p.x, p.y, p.z, pxR * 2.6, tint[0], tint[1], tint[2], 0.34 * blink);
     }
+    if (side > 0) mono = p;
   }
+  if (!mono) return;
 
-  /* MONOCLE on the right big eye: a gold ring standing proud of the head, a faint
-     lens, and a chain that loops back over the abdomen. It is his one prop, so it
-     has to survive the port. */
-  const big = eyes.big;
-  if (!big) return;
-  const ringC = V.add(big.p, V.mul(bb.f, big.rad * 1.25));
-  const R = big.rad * 1.85;
-  const gold = [1.0, 0.84, 0.34, 0.95];
-  const goldDim = [1.0, 0.78, 0.28, 0.55];
-  const NSEG = 26;
-  const at = (a) => V.add(ringC, V.add(V.mul(bb.r, Math.cos(a) * R), V.mul(bb.u, Math.sin(a) * R)));
-  let prev = at(0);
-  for (let i = 1; i <= NSEG; i++) {
-    const cur = at((i / NSEG) * Math.PI * 2);
-    pushLine3(prev, cur, gold);
-    /* lens: a fan of very faint tinted triangles so it reads as glass */
-    pushMeshTri(ringC, prev, cur, [0.62, 0.82, 1.0, 0.10], [0.62, 0.82, 1.0, 0.16]);
-    prev = cur;
+  /* THE MONOCLE IS A SMALL, FAT GOLD RING. The Canvas build draws it at 5.8*K
+     pixels - about 11.6 world units - with a 1.45*K stroke, roughly 3 units wide:
+     a fat little lens over one eye, not a thin hoop round the whole face. */
+  const ringC = V.add(mono, V.mul(bb.f, eyeR * 0.75));
+  const R = 11.6 * SP_S, RW = 3.2 * SP_S, innerR = R - RW;
+  const gold = [1.0, 0.86, 0.38, 0.98];
+  const goldEdge = [1.0, 0.95, 0.70, 0.85];
+  const NSEG = 22;
+  const at = (rad, a) => V.add(ringC, V.add(V.mul(bb.r, Math.cos(a) * rad), V.mul(bb.u, Math.sin(a) * rad)));
+  for (let i = 0; i < NSEG; i++) {
+    const a0 = (i / NSEG) * Math.PI * 2, a1 = ((i + 1) / NSEG) * Math.PI * 2;
+    pushMeshTri(at(R, a0), at(R, a1), at(innerR, a1), gold, goldEdge);
+    pushMeshTri(at(R, a0), at(innerR, a1), at(innerR, a0), gold, goldEdge);
+    /* lens: a faint tinted fan behind the band, so it reads as glass */
+    pushMeshTri(ringC, at(innerR, a0), at(innerR, a1), [0.58, 0.80, 1.0, 0.09], [0.58, 0.80, 1.0, 0.14]);
   }
   /* glint while he polishes it */
   if (spider.polish > 0.02) {
     const pr = cam.proj(ringC);
-    if (pr) ptVerts.push(ringC.x, ringC.y, ringC.z, 16 * spider.polish + 4, glow[0], glow[1], glow[2], 0.85 * spider.polish);
+    if (pr) ptVerts.push(ringC.x, ringC.y, ringC.z, 14 * spider.polish + 3, glow[0], glow[1], glow[2], 0.85 * spider.polish);
   }
-  /* chain: down the outside of the ring, then a lazy drape toward the abdomen */
-  const chainFrom = at(-Math.PI * 0.5);
+  /* chain: two short links down the side of the head, then a bead, as the Canvas
+     build draws it with a quadratic curve and a dot at the end */
+  const chainFrom = at(innerR, -Math.PI * 0.62);
   const chainPts = [
     chainFrom,
-    V.add(chainFrom, V.add(V.mul(bb.u, -26 * SP_S), V.mul(bb.r, 10 * SP_S))),
-    V.add(chainFrom, V.add(V.mul(bb.u, -48 * SP_S), V.mul(bb.r, 22 * SP_S))),
-    V.add(chainFrom, V.add(V.mul(bb.u, -62 * SP_S), V.mul(bb.r, 34 * SP_S)))
+    V.add(chainFrom, V.add(V.mul(bb.u, -14 * SP_S), V.mul(bb.r, 7 * SP_S))),
+    V.add(chainFrom, V.add(V.mul(bb.u, -26 * SP_S), V.mul(bb.r, 18 * SP_S)))
   ];
-  for (let i = 1; i < chainPts.length; i++) pushLine3(chainPts[i - 1], chainPts[i], goldDim);
+  for (let i = 1; i < chainPts.length; i++) pushLine3(chainPts[i - 1], chainPts[i], goldEdge);
+  addPart3(chainPts[chainPts.length - 1], bb.f, bb.u, bb.r, 2.2 * SP_S, 2.2 * SP_S, 2.2 * SP_S, gold, goldEdge);
 }
 
 function addMandibles3(bb, bc) {
+  /* the Canvas build's chelicerae are what make the face read as a spider's rather
+     than a blob's; the port had them at two thirds of this reach and they vanished
+     under the head */
   const open = spider.jawOpen;
   for (const side of [-1, 1]) {
-    const base = V.add(bc, V.add(V.add(V.mul(bb.f, 64 * SP_S), V.mul(bb.u, -7 * SP_S)), V.mul(bb.r, side * (9 + open * 4) * SP_S)));
-    const mid = V.add(base, V.add(V.add(V.mul(bb.f, (13 + open * 3) * SP_S), V.mul(bb.u, -5 * SP_S)), V.mul(bb.r, side * (4 + open * 5) * SP_S)));
-    const tip = V.add(mid, V.add(V.add(V.mul(bb.f, 8 * SP_S), V.mul(bb.u, -4 * SP_S)), V.mul(bb.r, -side * (8 - open * 3.5) * SP_S)));
-    pushBone3(base, mid, 3.6 * SP_S, 2.4 * SP_S, 0.30, 0.22, 'rgba(64,184,104,0.90)');
-    pushBone3(mid, tip, 2.2 * SP_S, 0.6 * SP_S, 0.22, 0.14, 'rgba(180,236,120,0.95)');
+    const base = V.add(bc, V.add(V.add(V.mul(bb.f, 62 * SP_S), V.mul(bb.u, -10 * SP_S)), V.mul(bb.r, side * (11 + open * 4) * SP_S)));
+    const mid = V.add(base, V.add(V.add(V.mul(bb.f, (17 + open * 4) * SP_S), V.mul(bb.u, -7 * SP_S)), V.mul(bb.r, side * (5 + open * 6) * SP_S)));
+    const tip = V.add(mid, V.add(V.add(V.mul(bb.f, (11 + open * 2) * SP_S), V.mul(bb.u, -6 * SP_S)), V.mul(bb.r, -side * (10 - open * 4) * SP_S)));
+    pushBone3(base, mid, 5.2 * SP_S, 3.4 * SP_S, 0.42, 0.30, 'rgba(64,184,104,0.90)');
+    pushBone3(mid, tip, 3.0 * SP_S, 0.9 * SP_S, 0.30, 0.18, 'rgba(196,240,140,0.95)');
 
     const pBase = V.add(bc, V.add(V.add(V.mul(bb.f, 54 * SP_S), V.mul(bb.u, -5 * SP_S)), V.mul(bb.r, side * 19 * SP_S)));
     const pMid = V.add(pBase, V.add(V.add(V.mul(bb.f, 16 * SP_S), V.mul(bb.u, (3 + open * 4) * SP_S)), V.mul(bb.r, side * (10 + open * 3) * SP_S)));
@@ -2987,16 +2989,19 @@ function pushHat3() {
     const ca = Math.cos(ang), sa = Math.sin(ang);
     return V.add(c, V.add(V.mul(F, ca * rad), V.add(V.mul(Rr, sa * rad), V.mul(U, upY))));
   };
-  const N = 10, felt = [0.24, 0.26, 0.20, 0.97], gold = [1.0, 0.84, 0.48, 0.98];
+  /* the fill is what you see: aEdge is interpolated across the whole triangle, not
+     stroked thinly like a Canvas path, so a 0.45-alpha gold edge turned the charcoal
+     felt into a tan drum. Edges are hints at this size. */
+  const N = 10, felt = [0.17, 0.19, 0.145, 0.99], gold = [1.0, 0.80, 0.40, 0.99];
   for (let i = 0; i < N; i++) {
     const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
-    pushMeshTri(radial(R, a0, 0), radial(BR, a0, -2 * SP_S), radial(BR, a1, -2 * SP_S), felt, [0.81, 0.63, 0.28, 0.45]);
-    pushMeshTri(radial(R, a0, 0), radial(BR, a1, -2 * SP_S), radial(R, a1, 0), felt, [0.81, 0.63, 0.28, 0.45]);
-    pushMeshTri(radial(R, a0, 0), radial(R, a0, BAND), radial(R, a1, BAND), gold, [1.0, 0.91, 0.66, 0.7]);
-    pushMeshTri(radial(R, a0, 0), radial(R, a1, BAND), radial(R, a1, 0), gold, [1.0, 0.91, 0.66, 0.7]);
-    pushMeshTri(radial(R, a0, BAND), radial(R, a0, HH), radial(R, a1, HH), felt, [1.0, 0.82, 0.40, 0.35]);
-    pushMeshTri(radial(R, a0, BAND), radial(R, a1, HH), radial(R, a1, BAND), felt, [1.0, 0.82, 0.40, 0.35]);
-    pushMeshTri(V.add(c, V.mul(U, HH)), radial(R, a0, HH), radial(R, a1, HH), felt, [1.0, 0.82, 0.40, 0.35]);
+    pushMeshTri(radial(R, a0, 0), radial(BR, a0, -2 * SP_S), radial(BR, a1, -2 * SP_S), felt, [0.62, 0.48, 0.22, 0.12]);
+    pushMeshTri(radial(R, a0, 0), radial(BR, a1, -2 * SP_S), radial(R, a1, 0), felt, [0.62, 0.48, 0.22, 0.12]);
+    pushMeshTri(radial(R, a0, 0), radial(R, a0, BAND), radial(R, a1, BAND), gold, [1.0, 0.88, 0.58, 0.22]);
+    pushMeshTri(radial(R, a0, 0), radial(R, a1, BAND), radial(R, a1, 0), gold, [1.0, 0.88, 0.58, 0.22]);
+    pushMeshTri(radial(R, a0, BAND), radial(R, a0, HH), radial(R, a1, HH), felt, [1.0, 0.80, 0.38, 0.09]);
+    pushMeshTri(radial(R, a0, BAND), radial(R, a1, HH), radial(R, a1, BAND), felt, [1.0, 0.80, 0.38, 0.09]);
+    pushMeshTri(V.add(c, V.mul(U, HH)), radial(R, a0, HH), radial(R, a1, HH), felt, [1.0, 0.80, 0.38, 0.09]);
   }
 }
 
@@ -3193,9 +3198,9 @@ function buildSpider3() {
       if (dl < need) { const dir = dl > 1e-3 ? V.mul(dk, 1 / dl) : pole; knee = V.add(c.p, V.mul(V.norm(dir), need)); }
     }
 
-    pushBone3(hip, knee, 8.2 * SP_S, 5.6 * SP_S, 0.60, 0.46, 'rgba(58,196,108,0.96)');
-    pushBone3(knee, ankle, 5.6 * SP_S, 3.2 * SP_S, 0.46, 0.34, 'rgba(58,196,108,0.96)');
-    pushBone3(ankle, toe, 3.2 * SP_S, 1.7 * SP_S, 0.34, 0.24, 'rgba(58,196,108,0.96)');
+    pushBone3(hip, knee, 5.4 * SP_S, 3.6 * SP_S, 0.34, 0.26, 'rgba(58,196,108,0.96)');
+    pushBone3(knee, ankle, 3.6 * SP_S, 2.0 * SP_S, 0.26, 0.20, 'rgba(58,196,108,0.96)');
+    pushBone3(ankle, toe, 2.0 * SP_S, 1.2 * SP_S, 0.20, 0.15, 'rgba(58,196,108,0.96)');
 
     const addPt = (pp, worldR, rgba) => {
       const pr = cam.proj(pp);
