@@ -3456,6 +3456,16 @@ function buildSpider3() {
     const TARS = 22 * legScale;
     let tan = V.sub(foot, hip);
     tan = V.sub(tan, V.mul(footUp, V.dot(tan, footUp)));
+    /* A LEG POINTING ALONG THE SURFACE NORMAL HAS NO TANGENT. Removing the footUp
+       component leaves almost nothing, and normalising that noise sends the ankle
+       TARS units in an arbitrary direction, so that limb curls the wrong way and
+       reads as dangling - exactly what happens mid-flip, when a tucked leg lines up
+       with the body's dorsal axis. Fall back to the leg's own outward direction,
+       which is perpendicular to footUp by construction. */
+    if (V.len(tan) < 0.25 * Math.max(1, V.len(V.sub(foot, hip)))) {
+      tan = V.sub(sectorDir, V.mul(footUp, V.dot(sectorDir, footUp)));
+      if (V.len(tan) < 1e-3) tan = V.cross(footUp, bb.r);
+    }
     tan = V.mul(tan, 1 / (V.len(tan) || 1));
     const ankle = V.add(V.add(foot, V.mul(tan, -TARS)), V.mul(footUp, TARS * 0.20));
     const toe = foot;
@@ -3478,10 +3488,13 @@ function buildSpider3() {
       pole = V.add(V.mul(upN, 0.85), V.add(V.mul(sectorDir, 0.75), V.mul(bb.u, 0.42)));
     }
     pole = V.sub(pole, V.mul(ch, V.dot(pole, ch)));
-    /* the fallback must respect the leg's own side, or one side flips under him */
-    if (V.len(pole) < 0.05) {
-      const fb = V.add(bb.u, V.mul(bb.r, leg.side * 0.35));
-      pole = V.sub(fb, V.mul(ch, V.dot(fb, ch)));
+    /* A DEGENERATE POLE IS A DANGLING LEG: when hip->ankle lines up with the pole
+       reference the projection collapses and the normalised pole points anywhere, so
+       that knee flips out and the limb hangs. Caught at 0.25 with a perpendicular
+       that always exists, signed by the leg's side. */
+    if (V.len(pole) < 0.25) {
+      pole = V.cross(ch, Math.abs(V.dot(ch, bb.f)) < 0.9 ? bb.f : bb.r);
+      if (V.dot(pole, bb.r) * leg.side < 0) pole = V.mul(pole, -1);
     }
     pole = V.norm(pole);
     let knee = V.add(V.add(hip, V.mul(ch, a)), V.mul(pole, h));
@@ -3491,8 +3504,7 @@ function buildSpider3() {
       if (dl < need) { const dir = dl > 1e-3 ? V.mul(dk, 1 / dl) : pole; knee = V.add(c.p, V.mul(V.norm(dir), need)); }
     }
 
-    pushBone3(hip, knee, 5.4 * SP_S, 3.6 * SP_S, 0.34, 0.26, 'rgba(58,196,108,0.96)');
-    pushBone3(knee, ankle, 3.6 * SP_S, 2.0 * SP_S, 0.26, 0.20, 'rgba(58,196,108,0.96)');
+    pushBone3(hip, knee, 5.4 * SP_S, 3.6 * SP_S, 0.34, 0.26, 'rgba(58,196,108,0.96)');    pushBone3(knee, ankle, 3.6 * SP_S, 2.0 * SP_S, 0.26, 0.20, 'rgba(58,196,108,0.96)');
     pushBone3(ankle, toe, 2.0 * SP_S, 1.2 * SP_S, 0.20, 0.15, 'rgba(58,196,108,0.96)');
 
     const addPt = (pp, worldR, rgba) => {
