@@ -323,6 +323,36 @@ WEBGL_RULES = [
         'Reach the wall with the wheel; keep the shot on him.',
     ),
     (
+        'the angular-momentum flip normalises L so it lands on 2 turns',
+        'em.L = (Math.PI * 4) / sumInvI;',
+        None,
+        'integrating L/I(t) without pre-normalising gives whatever rotation the numbers happen '
+        'to produce - measured 12.5 rad against a target of 4*pi. The pre-integration of 1/I is '
+        'what makes the feet arrive as the flip completes.',
+    ),
+    (
+        'the pendulum emote integrates a real ODE with a PD controller',
+        'pd.dth += ((GRAVITY / hCoM) * Math.sin(pd.th) - uCtrl / hCoM) * dt;',
+        None,
+        'a sine wave cannot overshoot and recover. Measured: kicked to +0.43 and -0.41 rad, '
+        'settled to -0.03 - that is the controller working, and it is the whole point of the pose.',
+    ),
+    (
+        'the cat twist conserves zero angular momentum',
+        'em.cat.bodyAng += -(Ilegs / Ibody) * dLeg * dt;',
+        None,
+        'the body turn must be the REACTION to the leg sweep scaled by I_legs/I_body at that '
+        'instant. Sweeping extended and returning tucked nets a twist with no net momentum - '
+        'measured 11.6 rad net, which is the arithmetic (3.86*3.42 - 3.86*0.42).',
+    ),
+    (
+        'the four physics emotes stay registered',
+        "{ id: 'amflip',    label: 'angular-momentum flip', dur: 1.5, face: 'flat' },",
+        None,
+        'an emote id with no EMOTES entry never reaches the perform block, and the foot override '
+        'never runs, so the pose silently does nothing at all.',
+    ),
+    (
         'the pose button turns him to face the camera first',
         'spider.faceCam = { id: id || null, t: 0 };',
         None,

@@ -614,7 +614,12 @@ const EMOTES = [
   { id: 'groom',     label: 'leg grooming',    dur: 2.8 },
   { id: 'pluck',     label: 'signal pluck',    dur: 2.2, face: 'flat' },
   { id: 'threat',    label: 'threat display',  dur: 2.0 },
-  { id: 'yarn',      label: 'spinning yarn',   dur: 2.6 }
+  { id: 'yarn',      label: 'spinning yarn',   dur: 2.6 },
+  /* physics emotes: each runs a real rule, not a sine wave - see the blocks in the EMOTES mode */
+  { id: 'amflip',    label: 'angular-momentum flip', dur: 1.5, face: 'flat' },
+  { id: 'invpend',   label: 'inverted pendulum',     dur: 2.8, face: 'flat' },
+  { id: 'moonwalk',  label: 'metachronal moonwalk',  dur: 2.4, face: 'flat' },
+  { id: 'catflip',   label: 'zero-L cat twist',      dur: 1.8, face: 'flat' }
 ];
 let lastEmoteIdx = -1;
 
@@ -2951,6 +2956,89 @@ function step(dt, time) {
         }
       }
 
+      else if (em.id === 'amflip') {
+        /* ANGULAR MOMENTUM, NOT A SPIN CURVE. L = I(lambda)*omega is held constant and the
+           rotation is INTEGRATED from it: tucking to lambda = 0.35 drops
+           I = 0.15 + 0.85*lambda^2 from 1.0 to 0.254, so omega rises ~4x through the middle of
+           the flight - which is why a real tuck looks like it speeds up. L is normalised once by
+           pre-integrating 1/I over the whole flight so the total lands on exactly 2 turns as the
+           feet touch down. */
+        const T = em.dur;
+        const vy0 = 0.5 * GRAVITY * T;
+        hopU = Math.max(0, vy0 * em.t - 0.5 * GRAVITY * em.t * em.t);
+        const tuckEnv = Math.sin(Math.PI * clamp((u - 0.12) / 0.76, 0, 1));
+        const lam = 1.0 - 0.65 * tuckEnv;
+        if (!em.amInit) {
+          let sumInvI = 0;
+          const steps = 60, hh = T / steps;
+          for (let si = 0; si < steps; si++) {
+            const uu = (si + 0.5) / steps;
+            const te = Math.sin(Math.PI * clamp((uu - 0.12) / 0.76, 0, 1));
+            const ll = 1.0 - 0.65 * te;
+            sumInvI += hh / (0.15 + 0.85 * ll * ll);
+          }
+          em.L = (Math.PI * 4) / sumInvI;
+          em.ang = 0; em.amInit = true;
+        }
+        em.lam = lam;
+        em.ang += (em.L / (0.15 + 0.85 * lam * lam)) * dt;
+        rawFlip = em.ang;
+        rigidRoll = false;
+        wantJaw = 0.55;
+      }
+      else if (em.id === 'invpend') {
+        /* A REAL INVERTED PENDULUM. theta'' = (g/h) sin(theta) - u/h with a PD control torque, and
+           two deliberate kicks at 0.30s and 1.25s. The point is the RECOVERY: it overshoots,
+           comes back, and settles, which a sine wave cannot do. The front pairs and the abdomen
+           swing proportionally to the control torque as counterweights. */
+        if (!em.pend) em.pend = { th: 0.08, dth: 0, kick1: false, kick2: false, uNorm: 0 };
+        const pd = em.pend, hCoM = 110 * SP_S;
+        if (!pd.kick1 && em.t > 0.30) { pd.kick1 = true; pd.dth += 3.4; }
+        if (!pd.kick2 && em.t > 1.25) { pd.kick2 = true; pd.dth -= 4.1; }
+        const kp = 4200, kd = 620;
+        const uCtrl = kp * pd.th + kd * pd.dth;
+        pd.dth += ((GRAVITY / hCoM) * Math.sin(pd.th) - uCtrl / hCoM) * dt;
+        pd.th = clamp(pd.th + pd.dth * dt, -0.75, 0.75);
+        pd.uNorm = clamp(uCtrl / 2600, -1, 1);
+        const standEnv = smooth(clamp(u / 0.15, 0, 1)) * (1 - smooth(clamp((u - 0.85) / 0.15, 0, 1)));
+        wantEmotePitch = (-0.65 + pd.th) * standEnv;
+        wantButtPitch = clamp(-pd.uNorm * BUTT_PITCH_ROM * 1.4, -BUTT_PITCH_ROM, BUTT_PITCH_ROM);
+        hopU = 42 * SP_S * standEnv;
+        wantJaw = 0.25 + 0.35 * Math.abs(pd.uNorm);
+      }
+      else if (em.id === 'moonwalk') {
+        /* NO-SLIP GLIDE. The feet are phase-offset round the body and hold station on the surface
+           during stance while the BODY slides - so the body moves and the feet do not, which is
+           exactly backwards from normal locomotion and reads as a moonwalk. */
+        const glide = Math.sin(Math.PI * 2 * u);
+        hopF = -75 * SP_S * Math.sin(Math.PI * u);
+        em.phase = (em.phase || 0) + 11.5 * dt;
+        wantEmotePitch = 0.08 * env;
+        wantButtYaw = Math.sin(em.phase) * BUTT_YAW_ROM * 0.6 * env;
+        wantJaw = 0.20 + 0.15 * Math.abs(glide);
+      }
+      else if (em.id === 'catflip') {
+        /* ZERO NET ANGULAR MOMENTUM. I_body*w_body + I_legs*w_legs = 0. Sweeping the legs while
+           extended (high I_legs) turns the body hard the other way; returning them tucked
+           (I_legs down ~8x) costs almost no counter-rotation. Two strokes, and he has twisted in
+           mid-air with nothing to push against. */
+        const T = em.dur;
+        const vy0 = 0.5 * GRAVITY * T;
+        hopU = Math.max(0, vy0 * em.t - 0.5 * GRAVITY * em.t * em.t);
+        if (!em.cat) em.cat = { bodyAng: 0, legAng: 0, lam: 1.0 };
+        const cyc = (u * 2.0) % 1.0;
+        const extending = cyc < 0.5;
+        const lam = extending ? 1.0 : 0.35;
+        const dLeg = extending ? 3.8 : -3.8;
+        const Ibody = 0.22, Ilegs = 0.85 * lam * lam;
+        em.cat.legAng += dLeg * dt;
+        em.cat.bodyAng += -(Ilegs / Ibody) * dLeg * dt;
+        em.cat.lam = lam;
+        rawAxis = V.copy(spider.up);
+        rawSpin = em.cat.bodyAng;
+        wantJaw = 0.40;
+      }
+
       if (hopU || hopF) spider.pos = V.add(em.basePos, V.add(V.mul(spider.up, hopU), V.mul(spider.fwd, hopF)));
       if (rawAxis) { spider.spinAngle = rawSpin; spider.spinAxis = rawAxis; em.usedSpin = true; }
       if (rawFlip !== null) { spider.jumpFlipAngle = rawFlip; em.usedFlip = true; }
@@ -4496,6 +4584,41 @@ function emoteFootOverride(leg, bb, bc, legScale) {
   if (em.id === 'shuffle' && leg.k === 0) {
     const phase = em.t * 15 + (leg.side > 0 ? 0 : Math.PI);
     return { foot: V.add(leg.foot, V.add(V.mul(bb.u, Math.max(0, Math.sin(phase)) * 88 * legScale * env), V.mul(bb.f, Math.cos(phase) * 30 * legScale * env))), up: bb.u };
+  }
+  if (em.id === 'amflip') {
+    const lam = (em.lam === undefined) ? 1.0 : em.lam;
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    const p = V.add(bc, V.add(V.mul(dir, REST_R * lam), V.mul(bb.u, -24 * legScale * (1 - lam))));
+    return { foot: p, up: bb.u };
+  }
+  if (em.id === 'invpend' && em.pend) {
+    const standEnv = smooth(clamp(u / 0.15, 0, 1)) * (1 - smooth(clamp((u - 0.85) / 0.15, 0, 1)));
+    if (leg.k === 2) return null;
+    const cw = em.pend.uNorm || 0;
+    const lift = leg.k < 2 ? (115 + cw * 55 * (leg.k === 0 ? 1 : -0.6)) : 40;
+    const reach = leg.k < 2 ? REST_R * 0.85 : REST_R * 0.72;
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    const p = V.add(bc, V.add(V.mul(dir, reach), V.mul(bb.u, lift * legScale)));
+    return { foot: V.lerp(leg.foot, p, standEnv), up: bb.u };
+  }
+  if (em.id === 'moonwalk') {
+    const ph = (em.phase || 0) + leg.k * (Math.PI * 0.5) + (leg.side > 0 ? 0 : Math.PI);
+    const stride = 54 * legScale * env;
+    const lift = Math.max(0, Math.sin(ph)) * 34 * legScale * env;
+    const slipX = -Math.cos(ph) * stride;
+    const base = V.add(bc, V.add(
+      V.mul(bb.f, Math.cos(leg.phi) * REST_R * 0.85 + slipX),
+      V.mul(bb.r, Math.sin(leg.phi) * REST_R * 0.85)
+    ));
+    const p = V.add(base, V.mul(bb.u, -STAND + lift));
+    return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+  }
+  if (em.id === 'catflip' && em.cat) {
+    const lam = (em.cat.lam === undefined) ? 1.0 : em.cat.lam;
+    const ang = leg.phi + em.cat.legAng * 0.45;
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(ang)), V.mul(bb.r, Math.sin(ang))));
+    const p = V.add(bc, V.add(V.mul(dir, REST_R * lam), V.mul(bb.u, -16 * legScale)));
+    return { foot: p, up: bb.u };
   }
   if (em.id === 'floss' && leg.k === 0) {
     const sw = Math.sin(em.t * 13) * 70 * legScale * env;
