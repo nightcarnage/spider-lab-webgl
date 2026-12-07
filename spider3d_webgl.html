@@ -810,6 +810,13 @@ function planTo(node, why) {
     path: route ? route.path.map(n => n.id) : null,
     cost: route ? +route.cost.toFixed(2) : null
   });
+  /* SAY SO. A click that produces no visible response for a second or two reads as a
+     click that did nothing - especially mid-swing, where the plan waits for a landing. */
+  if (route && route.path.length > 1) {
+    showToast(`plan → [${node.id}] · ${route.path.length} hops via ${route.path[0].id}`, 2.0);
+  } else {
+    showToast(`plan → [${node.id}] · direct`, 1.8);
+  }
   stepGoal();
   return brain.goal;
 }
@@ -1834,6 +1841,10 @@ function latchOntoNode(node, hitPoint, hitNormal) {
 function landOnGround(x, z) {
   motionRec.event('ground', { from: spider.mode, y: Math.round(spider.pos.y) });
   spider.mode = 'walk'; spider.perchNode = null; spider.jump = null; spider.silk = null; spider.hang = null;
+  /* A QUEUED GOAL MUST SURVIVE THE FLOOR TOO. stepGoal() is called from
+     latchOntoNode, but landing on the ground is the other way a flight ends - and a
+     click made while he was in the air was silently dropped every time he missed. */
+  if (brain.goal) stepGoal();
   spider.emote = null; spider.jumpFlipAngle = 0; spider.spinAngle = 0; spider.spinAxis = null;
   spider.safety = null; spider.dragRetries = 0; spider.vel = { x: 0, y: 0, z: 0 };
   spider.landSquash = 15 * SP_S; spider.timeScale = 1;
@@ -4033,7 +4044,7 @@ function pickNode(sx, sy) {
     const p = cam.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z });
     if (!p) continue;
     const dd = Math.hypot(p.x - sx, p.y - sy);
-    const rad = Math.max(18, (n.w * 0.5) * cam.f / Math.max(6, p.z) * 0.8);
+    const rad = Math.max(24, (n.w * 0.5) * cam.f / Math.max(6, p.z) * 0.8);
     if (dd < rad && dd < nearD) { nearD = dd; near = n; }
   }
   return near || best;
@@ -5003,6 +5014,10 @@ function zoomCap() {
   return Math.max(wideZoom * 2.0, fit);
 }
 
+/* HOW FAR IN THE WHEEL GOES. 0.85 of the follow distance was the old floor and it is
+   not quite close enough to read the face of a card; 0.58 gets right up to him. */
+const ZOOM_IN_MIN = 0.58;
+
 function zoomBy(f) {
   /* THE WHEEL GOES PAST THE WIDE SHOT. Wide used to be a hard wall, so the whole wall
      could never be framed. It is now a waypoint: the tilt stays (wideMode is kept)
@@ -5010,11 +5025,11 @@ function zoomBy(f) {
   const maxOut = zoomCap();
   if (f > 1) {
     wideMode = false;
-    camZoomTarget = clamp(camZoomTarget * f, 0.85, maxOut);
+    camZoomTarget = clamp(camZoomTarget * f, ZOOM_IN_MIN, maxOut);
     if (camZoomTarget >= wideZoom * 0.995) wideMode = true;
   } else {
-    if (wideMode) { wideMode = false; camZoomTarget = Math.max(FOLLOW_ZOOM, camZoomTarget * f); }
-    else camZoomTarget = clamp(camZoomTarget * f, 0.85, maxOut);
+    if (wideMode) { wideMode = false; camZoomTarget = Math.max(ZOOM_IN_MIN, camZoomTarget * f); }
+    else camZoomTarget = clamp(camZoomTarget * f, ZOOM_IN_MIN, maxOut);
   }
   syncCamButtons();
 }
