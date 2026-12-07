@@ -323,6 +323,13 @@ WEBGL_RULES = [
         'Reach the wall with the wheel; keep the shot on him.',
     ),
     (
+        'the pose button turns him to face the camera first',
+        'spider.faceCam = { id: id || null, t: 0 };',
+        None,
+        'an emote played at the angle he happened to land on is watched from behind half the '
+        'time, and several of them (monocle, threat, taunt) are entirely about the front.',
+    ),
+    (
         'the mouse can lead him onto any face of a card',
         'const wantFace = faceNormalAt(node, pointer.wallHit);',
         None,
