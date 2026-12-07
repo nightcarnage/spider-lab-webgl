@@ -822,7 +822,11 @@ function stepGoal() {
     brain.goal = null; brain.route = null;
     return;
   }
-  if (spider.mode !== 'perch') return;
+  /* HE CAN START FROM THE FLOOR TOO. stepGoal() used to wait for a perch, so a click
+     made while he was walking did nothing until he happened to climb a card - which
+     reads as "the click did not work". travelToNode works from the floor: it fires a
+     web at the first card on the path. */
+  if (spider.mode !== 'perch' && spider.mode !== 'walk') return;
   if (!g.route) g.route = planMatrixPath(spider.perchNode, g.node, 5, 4, g.showy);
   /* the next card on the planned path, and skip any we are already standing on */
   while (g.route && g.route.path.length && g.route.path[0] === spider.perchNode) g.route.path.shift();
@@ -4018,7 +4022,21 @@ function pickNode(sx, sy) {
       z: cam.eye.z + d.z * bestT
     };
   }
-  return best;
+  /* AND A MAGNET, because a slab hit is not the same as an intended click. Zoomed out
+     a card is a handful of pixels wide but its solid is 520 deep, so a click that is
+     meant for one card often lands on the neighbour's side face - "I could effectively
+     click one node over". If the click is within a card's own projected half-width of
+     its CENTRE, that card wins: the centre is what people aim at, and it is stable at
+     every zoom and on every face. */
+  let near = null, nearD = Infinity;
+  for (const n of graph.nodes) {
+    const p = cam.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z });
+    if (!p) continue;
+    const dd = Math.hypot(p.x - sx, p.y - sy);
+    const rad = Math.max(18, (n.w * 0.5) * cam.f / Math.max(6, p.z) * 0.8);
+    if (dd < rad && dd < nearD) { nearD = dd; near = n; }
+  }
+  return near || best;
 }
 
 /* ---------------- WebGL 1 3D scene builders ---------------- */
@@ -4954,14 +4972,42 @@ window.addEventListener('pointermove', e => {
   pointer.ground = groundHit(e.clientX, e.clientY);
 });
 
-canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(e.deltaY * 0.0024)); }, { passive: false });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  /* WHEEL DELTAS ARE NOT PIXELS. A pixel-mode wheel sends ~100 per notch, a LINE-mode
+     wheel sends ~3, and a page-mode wheel sends 1. Multiplying the raw delta meant a
+     line-mode or page-mode wheel moved the zoom by a fraction of a percent per notch,
+     so scrolling did nothing however long you scrolled - which is exactly "it still
+     will not zoom out far enough". Normalise by deltaMode first, and give every event
+     a floor so a slow wheel still travels. */
+  const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? Math.max(1, H) : 1);
+  const dy = clamp(e.deltaY * unit, -900, 900) || (e.deltaY > 0 ? 40 : -40);
+  zoomBy(Math.exp(dy * 0.0021));
+}, { passive: false });
+
+/* HOW FAR OUT THE WHEEL CAN GO. A fixed multiple of the wide shot is wrong because
+   wideZoom itself is computed from the viewport: on a wide screen it is small, so
+   6x of it is not enough to frame the wall. The far end of the wheel is now the
+   distance that actually fits every card with margin, computed from the wall's own
+   bounds, with the old multiple kept as a floor for when the window is tiny. */
+function zoomCap() {
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  for (const n of graph.nodes) {
+    x0 = Math.min(x0, n.x - n.w * 0.5); x1 = Math.max(x1, n.x + n.w * 0.5);
+    y0 = Math.min(y0, n.y - n.h * 0.5); y1 = Math.max(y1, n.y + n.h * 0.5);
+  }
+  const f = (lensRef() * 0.5) / Math.tan(0.47);
+  const needX = ((x1 - x0) + 1800) * f / Math.max(1, W);
+  const needY = ((y1 - y0) + 1800) * f / Math.max(1, H);
+  const fit = Math.max(needX, needY) / CAM_BASE * 1.2;
+  return Math.max(wideZoom * 2.0, fit);
+}
 
 function zoomBy(f) {
   /* THE WHEEL GOES PAST THE WIDE SHOT. Wide used to be a hard wall, so the whole wall
      could never be framed. It is now a waypoint: the tilt stays (wideMode is kept)
-     but the zoom carries on to ZOOM_OUT_MAX times the wide distance, which is enough
-     to see several columns at once and to read a route before committing to it. */
-  const maxOut = wideZoom * ZOOM_OUT_MAX;
+     but the zoom carries on until every card fits with margin. */
+  const maxOut = zoomCap();
   if (f > 1) {
     wideMode = false;
     camZoomTarget = clamp(camZoomTarget * f, 0.85, maxOut);
@@ -4972,7 +5018,6 @@ function zoomBy(f) {
   }
   syncCamButtons();
 }
-const ZOOM_OUT_MAX = 6.0;
 
 const touches = new Map();
 let pinch = null, tapTimer = 0, tapMoved = 0;
