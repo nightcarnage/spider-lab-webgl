@@ -271,6 +271,34 @@ WEBGL_RULES = [
         'a dragline catch mid-air is recovery from a plan that failed. Logging it makes the '
         'count auditable - it should stay near zero, and if it grows, a bake is lying.',
     ),
+    (
+        'clicking HIM beats clicking whatever is behind him',
+        'const body = spiderBodyHit(x, y);',
+        None,
+        'the body hit test has to run before pickNode, or the only part of the spider you can '
+        'ever click is a silhouette with no card drawn over it.',
+    ),
+    (
+        'the toe hitbox stays tiny - the last half of the last joint',
+        'const TOE_HIT_PX = 7;',
+        'TOE_HIT_PX = 1',
+        'a toe is meant to be hard to hit: only the ankle-to-toe half of the tarsus counts. '
+        'Widening it turns the telling-off joke into accidental petting.',
+    ),
+    (
+        'a clicked floor point is a destination, not a transient hover',
+        'else { spider.walkGoal = { x: gx, z: gz }; spider.inspect = null;',
+        None,
+        'the old behaviour only moved him while the cursor was near. A click has to persist '
+        'until he arrives, and then become the inspect beat.',
+    ),
+    (
+        'the emote set keeps a button',
+        "document.getElementById('emotebtn')",
+        None,
+        'all 18 emotes survived the port and the AI still picks them, but the button that used '
+        'to play one on demand went missing and with it the only way for a person to see them.',
+    ),
 ]
 
 CANVAS_RULES = [

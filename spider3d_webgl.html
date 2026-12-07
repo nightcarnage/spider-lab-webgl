@@ -42,6 +42,7 @@
   <button id="teachbtn" title="the whole sys MCU, taught: intro, 6 acts, 13 gated tests">teach</button>
   <button id="huntbtn" class="on" title="the ordinary spider AI: wander, hunt, stunt">hunt</button>
   <button id="cambtn" title="camera: switch to the near follow shot / the wide follow shot">follow</button>
+  <button id="emotebtn" title="pose: play one of the 18 emotes">pose</button>
 </div>
 <div id="err"></div>
 
@@ -656,7 +657,10 @@ const spider = {
   lastWebShot: -10, landSquash: 0, stomp: false, safety: null, hitStop: 0, timeScale: 1,
   bodySusp: { x: 0, y: 0, z: 0 }, eye: { r: 118, g: 246, b: 132 },
   buttYaw: 0, buttPitch: 0, prevFwd: { x: 0, y: 0, z: 1 }, prevY: 46, lastRunTrip: -10,
-  legs: []
+  /* PETTING AND POINTING. strobe is the gentle glow after a touch on the abdomen; walkGoal is
+     a CLICKED destination on the floor (as opposed to the mouse simply being nearby); inspect
+     is the beat after he arrives, where he stops and looks at the spot instead of wandering off. */
+  strobe: 0, walkGoal: null, inspect: null, legs: []
 };
 
 for (let i = 0; i < 8; i++) {
@@ -2692,6 +2696,7 @@ function step(dt, time) {
   spider.timeScale = 1;
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.classList.remove('show'); }
   if (time - pointer.lastMove > 0.35) pointer.attention = Math.max(0, pointer.attention - dt * 0.25);
+  spider.strobe = Math.max(0, spider.strobe - dt * 0.9);
   updateFly(dt, time);
 
   const avK = Math.min(1, dt * 10);
@@ -3594,6 +3599,29 @@ function step(dt, time) {
   else if (spider.mode === 'walk') {
     spider.up = { x: 0, y: 1, z: 0 }; spider.pos.y = FLOOR_Y + STAND;
     if (lesson.active) { spider.target = null; spider.speed *= Math.exp(-9 * dt); spider.vel = V.mul(spider.fwd, spider.speed); }
+    else if (spider.walkGoal) {
+      /* A CLICKED DESTINATION OUTRANKS EVERYTHING EXCEPT A LESSON, including an inspect beat
+         that was already running - a new command cancels the old one. */
+      const g = spider.walkGoal;
+      spider.inspect = null;
+      if (Math.hypot(g.x - spider.pos.x, g.z - spider.pos.z) < 95 * SP_S) startInspect(g.x, g.z);
+      else spider.target = { x: g.x, z: g.z, isMouse: true };
+    }
+    else if (spider.inspect) {
+      /* ARRIVED, SO LOOK AT IT. A short beat of turning toward the spot and standing still -
+         what "inspect the ground I clicked" has to mean if it is to be anything at all. */
+      const ins = spider.inspect; ins.t -= dt;
+      spider.target = null;
+      spider.speed *= Math.exp(-10 * dt);
+      const ix = ins.x - spider.pos.x, iz = ins.z - spider.pos.z;
+      if (Math.hypot(ix, iz) > 4) {
+        const bbi = baseBasis();
+        const curYaw = Math.atan2(bbi.f.z, bbi.f.x), wantYaw = Math.atan2(iz, ix);
+        const nextYaw = wrap(curYaw + clamp(wrap(wantYaw - curYaw), -3.4 * dt, 3.4 * dt));
+        spider.fwd = { x: Math.cos(nextYaw), y: 0, z: Math.sin(nextYaw) };
+      }
+      if (ins.t <= 0) spider.inspect = null;
+    }
     else if (fly.active && V.dist(spider.pos, fly.pos) < 1200) executeJump(fly.pos.x, fly.pos.y, fly.pos.z, null, 'pounce');
     else if (pointer.attention > 0.35 && pointer.ground) spider.target = { x: clamp(pointer.ground.x, WALL_X0, WALL_X1), z: Math.max(pointer.ground.z, WALL_Z + BOX_HD + STAND + 20), isMouse: true };
     else if (time > nextWanderTime) {
@@ -4484,6 +4512,19 @@ function emoteFootOverride(leg, bb, bc, legScale) {
   return null;
 }
 
+/* A GENTLE STROBE when he has been petted: a soft breathing halo at the body centre. Faint on
+   purpose - it should read as him being pleased, not as an error light. */
+function pushBodyStrobe3() {
+  if (!(spider.strobe > 0.01)) return;
+  const bc = bodyCenter(), pulse = 0.5 + 0.5 * Math.sin(timeNow * 16);
+  ptVerts.push(
+    bc.x, bc.y, bc.z,
+    (52 + 22 * pulse) * SP_S * (0.8 + 0.5 * spider.strobe),
+    0.72, 1.0, 0.84,
+    (0.07 + 0.13 * pulse) * spider.strobe
+  );
+}
+
 function buildSpider3() {
   const bb = bodyBasis(), bt = buttBasis(bb), bc = bodyCenter();
   const swinging = spider.mode === 'silk', hanging = spider.mode === 'hang', airborne = spider.mode === 'jump';
@@ -4595,6 +4636,9 @@ function buildSpider3() {
 
     pushBone3(hip, knee, 5.4 * SP_S, 3.6 * SP_S, 0.34, 0.26, 'rgba(58,196,108,0.96)');    pushBone3(knee, ankle, 3.6 * SP_S, 2.0 * SP_S, 0.26, 0.20, 'rgba(58,196,108,0.96)');
     pushBone3(ankle, toe, 2.0 * SP_S, 1.2 * SP_S, 0.20, 0.15, 'rgba(58,196,108,0.96)');
+    /* the TARSUS ends are kept for the hit test: clicking a toe is a real interaction and it
+       needs the last half of this joint, which is where these two points are the ends of */
+    leg.ankleW = ankle; leg.toeW = toe;
 
     const addPt = (pp, worldR, rgba) => {
       const pr = cam.proj(pp);
@@ -5501,6 +5545,7 @@ function render(time) {
   buildWebsAndRings3();
   pushHat3();
   buildSpider3();
+  pushBodyStrobe3();
 
   /* Pass 3: textured 3D node cards */
   drawNodesWebGL();
@@ -5694,6 +5739,11 @@ function syncCamButtons() {
 if (teachBtn) teachBtn.addEventListener('click', () => { if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
 if (huntBtn) huntBtn.addEventListener('click', () => { if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
 if (camBtn) camBtn.addEventListener('click', () => { wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
+/* THE POSE BUTTON IS BACK. The 18 emotes never went away - the AI still picks from them after
+   every landing - but the button that used to play them on demand did, and with it the only
+   obvious way for a human to see the set. */
+const emoteBtn = document.getElementById('emotebtn');
+if (emoteBtn) emoteBtn.addEventListener('click', () => { triggerRandomEmote(true); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && lesson.active) { lessonStop(false); syncCamButtons(); } });
 
 SP_S = 1;
@@ -5776,7 +5826,79 @@ let pinch = null, tapTimer = 0, tapMoved = 0;
 function pinchDist() { const t = [...touches.values()]; return Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y); }
 function endTouch(e) { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; } }
 
+/* ---------------- BEING TOUCHED ----------------
+   He was modelled to be interacted with: the abdomen is for petting and the toes are for
+   annoying him. Two abdomen zones rather than one, because the front of it and the back of it
+   are different moods - and the TOES are deliberately a hard target: only the last half of the
+   last leg joint counts, a handful of pixels, so finding one is an achievement. */
+const TOE_HIT_PX = 7;
+
+function segDistPx(px, py, ax, ay, bx, by) {
+  const vx = bx - ax, vy = by - ay, wl = vx * vx + vy * vy;
+  const t = wl < 1e-6 ? 0 : clamp(((px - ax) * vx + (py - ay) * vy) / wl, 0, 1);
+  return Math.hypot(px - (ax + vx * t), py - (ay + vy * t));
+}
+
+function spiderBodyHit(sx, sy) {
+  if (!spider.legs || !spider.legs.length) return null;
+  const C = pickCamera();
+  /* TOES FIRST, and only the far half of the tarsus - ankle->foot is the last joint and the
+     midpoint to the toe is the half of it that matters. */
+  let toe = null, toeD = 1e9;
+  for (const leg of spider.legs) {
+    if (!leg.ankleW || !leg.toeW) continue;
+    const a = C.proj(leg.ankleW), f = C.proj(leg.toeW);
+    if (!a || !f) continue;
+    const d = segDistPx(sx, sy, (a.x + f.x) * 0.5, (a.y + f.y) * 0.5, f.x, f.y);
+    if (d < TOE_HIT_PX && d < toeD) { toeD = d; toe = { part: 'toe', leg: leg.i, point: V.copy(leg.toeW) }; }
+  }
+  if (toe) return toe;
+  /* THEN THE ABDOMEN, split into the half nearer the waist and the half nearer the spinnerets. */
+  const bc = bodyCenter(), bt = buttBasis(bodyBasis());
+  const butt = V.add(bc, V.add(V.mul(bt.f, -62 * SP_S), V.mul(bt.u, -2 * SP_S)));
+  const p1 = V.add(butt, V.mul(bt.f, 26 * SP_S)), p2 = V.add(butt, V.mul(bt.f, -26 * SP_S));
+  const front = V.dist(p1, bc) < V.dist(p2, bc) ? p1 : p2, back = front === p1 ? p2 : p1;
+  for (const [tag, p] of [['abdomenFront', front], ['abdomenBack', back]]) {
+    const pr = C.proj(p);
+    if (!pr) continue;
+    const rpx = Math.max(16, (40 * SP_S) * C.f / Math.max(6, pr.z));
+    if (Math.hypot(sx - pr.x, sy - pr.y) <= rpx) return { part: tag, point: p };
+  }
+  return null;
+}
+
+function startInspect(x, z) {
+  spider.walkGoal = null;
+  spider.inspect = { x, z, t: 1.5 };
+  spawnAirRing({ x, y: FLOOR_Y + 2, z }, { x: 0, y: 1, z: 0 });
+  showToast('*tappity tap* — inspecting the spot', 1.4);
+  motionRec.event('input', { k: 'inspect', at: [Math.round(x), Math.round(z)] });
+}
+
+function reactToTouch(hit) {
+  motionRec.event('input', { k: 'touch', part: hit.part, leg: hit.leg });
+  if (hit.part === 'toe') {
+    /* a toe is for telling him off, so: a little flare at the foot and a word about it */
+    spider.strobe = Math.max(spider.strobe, 0.30);
+    if (hit.point) spawnAirRing(hit.point, { x: 0, y: 1, z: 0 });
+    showToast('*chk chk*  "hey — stop that!"', 1.9);
+    if (spider.mode === 'perch' && !spider.emote) playEmote('shiver', false);
+    return;
+  }
+  /* the abdomen: two halves, two moods, and the gentle strobe either way */
+  spider.strobe = 1;
+  spider.walkGoal = null; spider.inspect = null;
+  const pool = hit.part === 'abdomenBack' ? ['sulk', 'shiver', 'taunt'] : ['wave', 'victory', 'groom'];
+  showToast(hit.part === 'abdomenBack' ? '*skitter*  ticklish' : '*purr-click*', 1.5);
+  if (spider.mode === 'perch' && !spider.emote) playEmote(pool[(Math.random() * pool.length) | 0], false);
+}
+
 function tapAt(x, y) {
+  /* HE COMES FIRST. Clicking his body is petting, and it has to beat whatever card happens to
+     be behind him - otherwise the only part of him you can ever click is the silhouette there
+     is nothing drawn over. */
+  const body = spiderBodyHit(x, y);
+  if (body) { reactToTouch(body); return; }
   const n = pickNode(x, y);
   if (n) {
     motionRec.event('input', { k: 'click', node: n.id });
@@ -5785,8 +5907,21 @@ function tapAt(x, y) {
   }
   const g = groundHit(x, y);
   if (!g) return;
-  if (spider.mode === 'perch' || spider.mode === 'silk' || spider.mode === 'hang') requestJump(clamp(g.x, WALL_X0, WALL_X1), FLOOR_Y + STAND, Math.max(WALL_Z + BOX_HD + STAND, g.z), null);
-  else if (spider.mode === 'walk') { spider.emote = null; pointer.attention = 1; pointer.ground = g; }
+  const gx = clamp(g.x, WALL_X0, WALL_X1), gz = Math.max(WALL_Z + BOX_HD + STAND, g.z);
+  if (spider.mode === 'perch' || spider.mode === 'silk' || spider.mode === 'hang') {
+    /* GET DOWN THERE, THEN WALK THE REST. Clicking the floor used to mean "go to that spot",
+       and it should again: the jump takes him off the card and the goal carries him the last
+       part of the way once he is on the ground. */
+    spider.walkGoal = { x: gx, z: gz };
+    requestJump(gx, FLOOR_Y + STAND, gz, null);
+  } else if (spider.mode === 'walk') {
+    spider.emote = null; pointer.attention = 1; pointer.ground = g; spider.walkGoal = null;
+    const d = Math.hypot(gx - spider.pos.x, gz - spider.pos.z);
+    /* ALREADY THERE? THEN LOOK AT IT. Walking two hundred units to stand on the spot you are
+       already standing on is not a move, it is a glitch with a walk cycle. */
+    if (d < 320 * SP_S) startInspect(gx, gz);
+    else { spider.walkGoal = { x: gx, z: gz }; spider.inspect = null; motionRec.event('input', { k: 'walkTo', d: Math.round(d) }); }
+  }
 }
 
 window.addEventListener('pointerdown', e => {
@@ -6034,6 +6169,11 @@ window.__input = () => ({ keys: Object.assign({}, input.keys), dir: inputDirCame
 window.__hop = () => { keyboardHop(); return spider.mode; };
 /* picking, for tests and for anything that wants to hit-test the wall */
 window.__pick = (sx, sy) => { const n = pickNode(sx, sy); return { id: n ? n.id : null, hit: pointer.wallHit }; };
+window.__bodyHit = (sx, sy) => spiderBodyHit(sx, sy);
+window.__ground = (sx, sy) => groundHit(sx, sy);
+window.__touch = (part) => reactToTouch({ part: part || 'abdomenFront', leg: 0, point: bodyCenter() });
+window.__walkTo = (x, z) => { spider.walkGoal = { x, z }; if (spider.mode !== 'walk') landOnGround(x, z); return { mode: spider.mode, goal: spider.walkGoal }; };
+window.__interact = () => ({ strobe: +spider.strobe.toFixed(2), walkGoal: spider.walkGoal, inspect: spider.inspect ? +spider.inspect.t.toFixed(2) : null, emote: spider.emote ? spider.emote.id + ':' + spider.emote.stage : null, queued: spider.queuedEmote });
 window.__proj = (p) => cam.proj(p);
 window.__fire = () => manualFire();
 window.__release = () => manualRelease();
