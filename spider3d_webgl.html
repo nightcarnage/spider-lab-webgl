@@ -131,6 +131,13 @@ let camZoom = FOLLOW_ZOOM, camZoomTarget = FOLLOW_ZOOM, wideZoom = FOLLOW_ZOOM *
 let wideMode = false, wideMix = 0, motionZoom = 0, emoteZoom = 0, flatTilt = 0;
 let debugDraw = false, showWebs = true;
 
+/* PHASES WHERE THE WEB IS ALREADY GONE. In these the line must not be drawn from the old
+   anchor, and the camera must track the body instead of easing toward an anchor he is no
+   longer attached to. One table, because the camera and the renderer used to keep their
+   own lists and they drifted apart. */
+const WEB_RELEASED_PHASES = { fly: 1, neo: 1, overshoot: 1, ascendApex: 1, sunburst: 1, stompDrop: 1 };
+function webReleased(k) { return !!(k && WEB_RELEASED_PHASES[k.phase]); }
+
 /* ---------------- high-speed camera + WebGL 1 viewProj ---------------- */
 const cam = {
   tx: 0, ty: 0, tz: 0,
@@ -184,7 +191,7 @@ const cam = {
     let aimY = spider.pos.y + spider.vel.y * lead;
     let aimZ = spider.pos.z + spider.vel.z * lead;
 
-    if (spider.mode === 'silk' && spider.silk && spider.silk.phase !== 'fly') {
+    if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
       aimX = lerp(aimX, spider.silk.anchor.x, 0.13);
       aimY = lerp(aimY, spider.silk.anchor.y, 0.10);
     }
@@ -2053,6 +2060,109 @@ function startSilkChain(destNode) {
   };
 }
 
+/* ---------------- the apex sunburst stunt ----------------
+   Swing -> overshoot apex -> sunburst -> vertical neo stomp.
+
+   The move is SOLVED, not steered. Given the landing node, the landing point is the card's
+   top centre and the apex is a fixed hover above it, and the release velocity is the
+   closed-form solution that arrives at that apex with no vertical speed left:
+
+       L    = (dest.x, dest.y + dest.h/2 + STAND, WALL_Z)
+       P    = (L.x, L.y + hover, L.z)
+       vy0  = sqrt(2 g (P.y - y0)),   tUp = vy0 / g
+       vx0  = (P.x - x0) / tUp,       vz0 = (P.z - z0) / tUp
+
+   Integrated under the same gravity he already falls with, that is exact: at t = tUp he is
+   at P with vy = 0, so the burst hangs over the pad instead of drifting through it.
+
+   The RELEASE is the part that has to be timed rather than solved. He is on a pendulum, so
+   at the moment of release his momentum has to point at the pad already, or the solver
+   fights the swing and the seam is visible. A pure ballistic release from here peaks at
+   x + vx*vy/g, so releasing on the frame that predicted peak crosses dest.x means the
+   natural arc is already aimed at the landing. */
+const SUNBURST_HOVER_MIN = 900, SUNBURST_HOVER_MAX = 1400;
+
+function sunburstLandingPoint(dest) {
+  return { x: dest.x, y: dest.y + dest.h * 0.5 + STAND, z: WALL_Z };
+}
+
+/* Where a pure ballistic release from here would peak, in x, from the MEASURED velocity. */
+function sunburstReleaseVel(k) {
+  /* THE ROPE LIES ABOUT VELOCITY. While he is on the line the distance constraint deletes
+     the radial component from `vel` and the reel moves the BODY up, so spider.vel.y can be
+     strongly negative while he is visibly climbing - measured at -490 u/s on the very frame
+     his y was rising through 4,000. A release trigger built on spider.vel therefore never
+     sees the bottom of the arc at all. The swing phase measures the real motion from
+     positions and hands it over in vyReal/vxReal. */
+  const real = k && k.vyReal !== undefined;
+  return { x: real ? k.vxReal : spider.vel.x, y: real ? k.vyReal : spider.vel.y };
+}
+
+function sunburstPredictedPeakX(k) {
+  const v = sunburstReleaseVel(k);
+  if (v.y <= 0) return null;
+  return spider.pos.x + v.x * (v.y / GRAVITY);
+}
+
+/* Past the bottom of the arc, rising, momentum toward the pad, and either the predicted peak
+   has reached dest.x or the arc has been climbing for a beat. Returns the reason it released,
+   or null - the reason goes into the recorder, because "why did he let go on that frame" is
+   the whole question when a stunt looks wrong. */
+function sunburstReleaseReady(k) {
+  if (!k.landPt) k.landPt = sunburstLandingPoint(k.landNode || k.node);
+  const L = k.landPt, v = sunburstReleaseVel(k);
+  const toX = L.x - spider.pos.x;
+  /* THE CEILING COMES FIRST, whatever the reason would have been. The burst exists to hang
+     over the pad; releasing so high that the apex ends up thousands of units above it is a
+     drop with a spin on it, and this is the gate that stops it - it used to be checked after
+     the "already overhead" case, which let a release from 10,286 through and produced a burst
+     5,443 above the landing. */
+  if (spider.pos.y + 180 > L.y + SUNBURST_HOVER_MAX + 1400) return null;
+  if (Math.abs(toX) < 60) return 'overhead';
+  if (v.y <= 0) return null;
+  if (Math.sign(v.x) !== Math.sign(toX)) return null;
+  const xpred = sunburstPredictedPeakX(k);
+  if (xpred !== null && (toX > 0 ? xpred >= L.x : xpred <= L.x)) return 'natural';
+  /* THE LONG HOP. No pendulum is going to carry him 3,600 units and peak exactly over the
+     pad, so on a long move the predicted-peak crossing may never happen. Commit once the arc
+     has been climbing for a beat and the momentum points at the pad; the solver does the
+     rest, and momentum toward the pad is the part that keeps the seam invisible. */
+  if ((k.riseT || 0) > 0.18) return 'rise';
+  if (k.t > k.sunburstBy) return 'deadline';
+  return null;
+}
+
+function launchToSunburstApex(k, hOver, why) {
+  const dest = k.landNode || k.node;
+  if (!dest) return null;
+  const L = k.landPt || (k.landPt = sunburstLandingPoint(dest));
+  const hover = clamp(hOver || k.hover || 1100, SUNBURST_HOVER_MIN, SUNBURST_HOVER_MAX);
+  /* NEVER SOLVE FOR A DOWNWARD APEX. If he is already above the hover line the apex becomes
+     a short hop up rather than a dive, which keeps the root real - the square root of a
+     negative height is not a stunt. */
+  const apexY = Math.min(Math.max(spider.pos.y + 180, L.y + hover), L.y + SUNBURST_HOVER_MAX + 1400);
+  const dy = Math.max(180, apexY - spider.pos.y);
+  const vy0 = Math.sqrt(2 * GRAVITY * dy);
+  const tUp = vy0 / GRAVITY;
+  const apex = { x: L.x, y: apexY, z: L.z };
+  spider.vel = {
+    x: (apex.x - spider.pos.x) / tUp,
+    y: vy0,
+    z: (apex.z - spider.pos.z) / tUp
+  };
+  k.phase = 'ascendApex'; k.t = 0;
+  k.tUp = tUp; k.apex = apex; k.landPt = L; k.landNode = dest;
+  k.burstDur = 0.55; k.sunburstDone = true;
+  spider.spinAngle = 0; spider.spinAxis = null;
+  fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.30, maxLife: 0.30 });
+  spawnAirRing(spider.pos, { x: 0, y: 0, z: 1 });
+  motionRec.event('plan', {
+    sunburst: 'release', why: why || '?', to: dest.id, apexY: Math.round(apexY),
+    tUp: +tUp.toFixed(2), vy: Math.round(vy0)
+  });
+  return apex;
+}
+
 function pickStuntTarget() {
   let best = null, bestScore = 1e9;
   for (const n of graph.nodes) {
@@ -2096,7 +2206,9 @@ function startSpunt(targetNode) {
     originNode: null, chain: [], anchor: a1, aimPt: a1, anchorId: a1n.id, len0, len: len0,
     launchUp: V.copy(spider.up), reelBase: clamp(len0 * 1.15, 1800, 3400),
     spunt: true, spunt2: false, neo: true, neoDone: false, ovy: true, ovyDone: false,
-    highAnchor: a2, highId: a2n ? a2n.id : a1n.id, landY: target.y
+    highAnchor: a2, highId: a2n ? a2n.id : a1n.id, landY: target.y,
+    /* the show-off run ends in the apex sunburst: swing, overshoot the landing, hang, stomp */
+    sunburst: true, sunburstDone: false, hover: 1100
   };
   return target.id;
 }
@@ -2652,6 +2764,73 @@ function step(dt, time) {
         }
         k.len = V.dist(k.anchor, spider.pos);
       }
+    } else if (k.phase === 'ascendApex') {
+      /* THE CLOSED FORM, INTEGRATED. v0 was solved to reach the apex with vy = 0, so there
+         is nothing to detect here: run gravity for exactly tUp and he is at the top. The
+         position is SNAPPED on arrival because substepped Euler lands a few units short,
+         and a few units of drift 900 above a card is visible as a burst that hangs
+         off-centre over the pad. */
+      wantJaw = 0.62;
+      const SUBS = 4, sdt = dt / SUBS;
+      for (let s = 0; s < SUBS; s++) {
+        spider.vel.y -= GRAVITY * sdt;
+        spider.pos = V.add(spider.pos, V.mul(spider.vel, sdt));
+      }
+      spider.up = V.norm(V.lerp(spider.up, { x: 0, y: 0, z: 1 }, Math.min(1, dt * 10)));
+      if (k.t >= k.tUp || spider.vel.y <= 0) {
+        spider.pos = { x: k.apex.x, y: k.apex.y, z: k.apex.z };
+        spider.vel = { x: 0, y: 0, z: 0 };
+        k.phase = 'sunburst'; k.t = 0;
+        spider.spinAxis = V.copy(cam.fwd); spider.spinAngle = 0;
+        spawnAirRing(spider.pos, { x: 0, y: 0, z: 1 });
+        motionRec.event('plan', {
+          sunburst: 'apex', y: Math.round(spider.pos.y),
+          over: Math.round(spider.pos.y - k.landPt.y),
+          dx: Math.round(spider.pos.x - k.landPt.x)
+        });
+      }
+    } else if (k.phase === 'sunburst') {
+      /* BULLET TIME AT THE TOP. Horizontal drift is killed hard so he HANGS over the pad
+         rather than coasting through the apex, gravity drops to 6% so the hang lasts, and
+         one full turn about the camera's forward axis reads as a burst from wherever the
+         camera happens to be. Legs star out through neoSpin in buildSpider3. */
+      wantJaw = 0.8; spider.timeScale = 0.58;
+      const uBurst = clamp(k.t / k.burstDur, 0, 1);
+      spider.spinAngle = smooth(uBurst) * Math.PI * 2;
+      const damp = Math.exp(-14 * dt);
+      spider.vel.x *= damp; spider.vel.z *= damp;
+      spider.vel.y -= GRAVITY * 0.06 * dt;
+      spider.pos = V.add(spider.pos, V.mul(spider.vel, dt));
+      if (uBurst >= 1) {
+        spider.spinAngle = 0; spider.spinAxis = null; spider.timeScale = 1;
+        spider.stomp = true;
+        spider.vel = { x: 0, y: -650, z: 0 };
+        k.phase = 'stompDrop'; k.t = 0;
+      }
+    } else if (k.phase === 'stompDrop') {
+      /* THE STOMP IS VERTICAL ON PURPOSE. x and z are eased onto the pad while he falls at
+         1.8g from a downward kick, so the last thing the eye sees before the boom is a
+         straight line down. The latch is made on the exact point the solve was aimed at, so
+         the landing is an arrival rather than a rescue - `latchOntoNode` reports the snap
+         distance it had to correct and the recorder catches it if that is ever large. */
+      wantJaw = 0.45; spider.timeScale = 1;
+      const dest = k.landNode || k.node;
+      const SUBS = 4, sdt = dt / SUBS;
+      let sunLanded = false;
+      for (let s = 0; s < SUBS && !sunLanded; s++) {
+        spider.vel.y = Math.max(spider.vel.y - GRAVITY * 1.8 * sdt, -3000);
+        spider.pos.y += spider.vel.y * sdt;
+        spider.pos.x = lerp(spider.pos.x, k.landPt.x, Math.min(1, sdt * 16));
+        spider.pos.z = lerp(spider.pos.z, k.landPt.z, Math.min(1, sdt * 16));
+        if (spider.pos.y <= k.landPt.y) {
+          spider.pos.y = k.landPt.y; spider.pos.x = k.landPt.x; spider.pos.z = k.landPt.z;
+          /* top centre of the card: the latch point IS the apex the solve was aimed at */
+          latchOntoNode(dest, { x: k.landPt.x, y: k.landPt.y - STAND, z: WALL_Z }, { x: 0, y: 1, z: 0 });
+          sunLanded = true;
+        }
+      }
+      spider.up = V.norm(V.lerp(spider.up, { x: 0, y: 1, z: 0 }, Math.min(1, dt * 12)));
+      if (!sunLanded && spider.pos.y < FLOOR_Y + BODY_RAD + 10) landOnGround(spider.pos.x, spider.pos.z);
     } else if (k.phase === 'neo') {
       wantJaw = 0.75; spider.timeScale = 0.62;
       const uNu = clamp(k.t / k.neoDur, 0, 1);
@@ -2797,6 +2976,15 @@ function step(dt, time) {
       }
 
       if (!latched) {
+        /* THE ROPE LIES ABOUT VELOCITY - see sunburstReleaseVel. Measure the real motion from
+           positions here, where both the constraint and the reel have already been applied. */
+        const mdt = Math.max(1e-4, dt);
+        const yPrev = k._py === undefined ? spider.pos.y : k._py;
+        const xPrev = k._px === undefined ? spider.pos.x : k._px;
+        k.vyReal = (spider.pos.y - yPrev) / mdt;
+        k.vxReal = (spider.pos.x - xPrev) / mdt;
+        k._py = spider.pos.y; k._px = spider.pos.x;
+        k.riseT = k.vyReal > 0 ? (k.riseT || 0) + dt : 0;
         const toA = V.sub(k.anchor, spider.pos), distA = V.len(toA);
         spider.up = V.norm(V.lerp(spider.up, { x: 0, y: 0, z: 1 }, Math.min(1, dt * 14)));
         if (distA > 220) {
@@ -2816,7 +3004,21 @@ function step(dt, time) {
           spuntSlam = spider.vel.y <= 0 && above > 900 && (overX < 640 || k.t > 1.5);
         }
 
-        if (k.neo && !k.neoDone && (nextN || k.spunt) && apexNow) {
+        /* THE SUNBURST OWNS THE RELEASE WHEN IT IS ARMED. It has to be tested before the
+           neo and overshoot branches because all three want the same "past the bottom and
+           rising" moment - but the sunburst wants it EARLIER: it needs to let go while he is
+           still low enough for the solved apex to sit at the intended hover, and it decides
+           for itself whether this is the frame. A quarter period is the bottom of the arc,
+           so waiting a shade less than that is the earliest release that is still a swing. */
+        const quarterPeriod = Math.PI * 0.5 * Math.sqrt(Math.max(400, k.len0) / GRAVITY);
+        const sunAfter = clamp(quarterPeriod * 0.45, 0.22, 0.55);
+        if (k.sunburst && !hasMoreHops && !k.sunburstBy) k.sunburstBy = sunAfter + 0.35;
+        k.sunAfter = sunAfter;
+        const sunWhy = (k.sunburst && !k.sunburstDone && !hasMoreHops && k.t > sunAfter)
+          ? sunburstReleaseReady(k) : null;
+        if (sunWhy) {
+          launchToSunburstApex(k, k.hover, sunWhy);
+        } else if (k.neo && !k.neoDone && (nextN || k.spunt) && apexNow) {
           k.neoDone = true; const spW = spinneretWorld();
           fadingWebs.push({ a: V.copy(k.anchor), b: spW, life: 0.30, maxLife: 0.30 });
           if (nextN) addPersistentWeb(k.anchor, spW, k.node.id, nextN.id);
@@ -3883,7 +4085,9 @@ function emoteFootOverride(leg, bb, bc, legScale) {
 function buildSpider3() {
   const bb = bodyBasis(), bt = buttBasis(bb), bc = bodyCenter();
   const swinging = spider.mode === 'silk', hanging = spider.mode === 'hang', airborne = spider.mode === 'jump';
-  const neoSpin = !!(spider.mode === 'silk' && spider.silk && (spider.silk.phase === 'neo' || spider.silk.phase === 'overshoot'));
+  const neoSpin = !!(spider.mode === 'silk' && spider.silk &&
+    (spider.silk.phase === 'neo' || spider.silk.phase === 'overshoot' ||
+     spider.silk.phase === 'sunburst'));
   const legScale = SP_S * (0.65 + 0.35 * SP_L);
   /* LEGS TRAIL THE MOTION, BUT ONLY SO FAR - see the Canvas build for the full note.
      -(airVelSmooth * 0.012) during a slingshot is far beyond the leg's whole reach:
@@ -3916,7 +4120,10 @@ function buildSpider3() {
       foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, spread), V.mul(bb.u, tuck))), V.mul(airTrail, 0.012));
       footUp = bb.u;
     } else if (neoSpin) {
-      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, REST_R * 1.02), V.mul(bb.u, 4 * legScale))), V.mul(airTrail, 0.008));
+      /* the burst opens the legs a shade wider than the neo spin: the star has to read at
+         the top of the arc, which is the furthest away from the camera he ever gets */
+      const splat = (spider.silk && spider.silk.phase === 'sunburst') ? 1.05 : 1.02;
+      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, REST_R * splat), V.mul(bb.u, 4 * legScale))), V.mul(airTrail, 0.008));
       footUp = bb.u;
     } else if (hanging) {
       foot = V.add(bc, V.add(V.mul(sectorDir, REST_R * 0.68 + Math.sin(timeNow * 3.2 + leg.i * 0.9) * 14 * legScale), V.mul(bb.u, -24 * legScale)));
@@ -4543,7 +4750,7 @@ function buildWebsAndRings3() {
 
   let anchor = null;
   if (spider.mode === 'hang' && spider.hang) anchor = spider.hang.anchor;
-  else if (spider.mode === 'silk' && spider.silk && spider.silk.phase !== 'fly' && spider.silk.phase !== 'neo' && spider.silk.phase !== 'overshoot') {
+  else if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
     const k = spider.silk, s = spinneretWorld();
     anchor = k.phase === 'shoot' ? V.lerp(s, k.anchor, k.lineT || 0) : k.anchor;
   }
@@ -5215,8 +5422,10 @@ const KEYMAP = { w: 'w', a: 'a', s: 's', d: 'd', arrowup: 'w', arrowleft: 'a', a
    scorer the AI uses, and the legs do their own thing. What you drive is the SILK.
    SHOOT (F or right click) fires at the next card on the planned path - or, with no
    goal, at a sensible nearby card - instead of waiting for the trigger. RELEASE
-   (space) lets go NOW instead of at the apex. Both fall back to the AI's own timing
-   when you do nothing, so an unattended run still works. */
+   (space) lets go NOW instead of at the apex. STUNT (E) fires the show-off run at the
+   planned target: swing, overshoot the landing, hang at the apex and stomp down onto it.
+   All three fall back to the AI's own timing when you do nothing, so an unattended run
+   still works. */
 function manualFire() {
   if (spider.mode !== 'perch' && spider.mode !== 'walk') return false;
   const planned = (brain.route && brain.route.path.length) ? brain.route.path[0] : null;
@@ -5233,6 +5442,19 @@ function manualRelease() {
   spider.silk.forceRelease = true;
   motionRec.event('web', { release: 1, phase: spider.silk.phase });
   return true;
+}
+
+/* THE APEX STUNT ON DEMAND. The same move the AI chooses, aimed at the planned target, so
+   it can be watched and recorded without waiting for a route to pick it: swing out, release
+   with the momentum already pointing at the pad, overshoot, hang, stomp. */
+function manualSunburst() {
+  if (spider.mode !== 'perch' && spider.mode !== 'walk') return false;
+  const planned = (brain.route && brain.route.path.length) ? brain.route.path[0] : null;
+  const target = planned || pickNextNode(spider.perchNode);
+  if (!target) return false;
+  const id = startSpunt(target);
+  motionRec.event('web', { sunburst: 1, to: target.id, ok: !!id });
+  return !!id;
 }
 
 function keyboardHop() {
@@ -5258,6 +5480,12 @@ window.addEventListener('keydown', e => {
   if (k === 'f') {
     motionRec.event('input', { k: 'fire', on: 1 });
     manualFire();
+    e.preventDefault();
+    return;
+  }
+  if (k === 'e') {
+    motionRec.event('input', { k: 'sunburst', on: 1 });
+    manualSunburst();
     e.preventDefault();
     return;
   }
@@ -5470,6 +5698,34 @@ window.__stunt = (id = null) => {
   const fallback = t || pickNextNode(spider.perchNode, true);
   if (fallback) { spider.lastWebShot = -10; startSilkChain(fallback); return fallback.id; }
   return null;
+};
+/* the sunburst chain on demand, plus its state so the timing can be measured */
+window.__sunburst = (id = null) => {
+  const t = id ? nodeById[id] : pickNextNode(spider.perchNode, true);
+  return t ? startSpunt(t) : null;
+};
+window.__sunburstState = () => {
+  const k = spider.silk;
+  if (!k) return null;
+  const L = k.landPt || sunburstLandingPoint(k.landNode || k.node);
+  const xp = sunburstPredictedPeakX();
+  return {
+    phase: k.phase, t: +k.t.toFixed(2), tUp: k.tUp ? +k.tUp.toFixed(2) : null,
+    apexY: k.apex ? Math.round(k.apex.y) : null,
+    landY: k.landPt ? Math.round(k.landPt.y) : null,
+    y: Math.round(spider.pos.y), vy: Math.round(spider.vel.y),
+    ts: +spider.timeScale.toFixed(2), spin: +spider.spinAngle.toFixed(2),
+    stomp: !!spider.stomp, done: !!k.sunburstDone,
+    /* the release gate, as numbers: without these "it did not fire" is unanswerable */
+    gate: k.phase === 'swing' && k.sunburst && L ? {
+      toX: Math.round(L.x - spider.pos.x),
+      xpredOver: xp === null ? null : Math.round(xp - L.x),
+      topY: Math.round(L.y + (k.hover || 1100) - 180),
+      after: k.sunAfter === undefined ? null : +k.sunAfter.toFixed(2),
+      by: k.sunburstBy === undefined ? null : +k.sunburstBy.toFixed(2),
+      why: sunburstReleaseReady(k)
+    } : null
+  };
 };
 window.__basis = () => {
   const bb = bodyBasis();

@@ -176,6 +176,37 @@ WEBGL_RULES = [
         None,
         'the route and the moves are the AI\'s; the silk timing is the human\'s.',
     ),
+    (
+        'the apex sunburst solves its release instead of steering it',
+        'const vy0 = Math.sqrt(2 * GRAVITY * dy);',
+        None,
+        'the apex has to be an exact solve - vy0 = sqrt(2 g dy), tUp = vy0 / g, vx0 = dx / tUp - '
+        'or the burst hangs somewhere near the pad instead of over it. Steering it with a '
+        'proportional nudge lands him close and looks like it.',
+    ),
+    (
+        'the release trigger measures motion from positions, not spider.vel',
+        'k.vyReal = (spider.pos.y - yPrev) / mdt;',
+        'if (spider.vel.y <= 0) return null;',
+        'while he is on the rope the distance constraint deletes the radial component of '
+        'spider.vel and the reel moves the body up, so vel.y reads negative while he climbs '
+        '(measured -490 u/s on the frame his y rose through 4,000). A release trigger built on '
+        'spider.vel never sees the bottom of the arc.',
+    ),
+    (
+        'the sunburst spins the star pose',
+        "spider.silk.phase === 'sunburst'",
+        None,
+        'without the phase in neoSpin the legs stay in the swing pose and the stunt reads as a '
+        'camera shake.',
+    ),
+    (
+        'one table decides when the web is released',
+        'const WEB_RELEASED_PHASES = { fly: 1, neo: 1, overshoot: 1, ascendApex: 1, sunburst: 1, stompDrop: 1 };',
+        None,
+        'the camera and the web renderer each kept their own phase list and they drifted apart, '
+        'so a new phase drew a line from a stale anchor and dragged the camera after it.',
+    ),
 ]
 
 CANVAS_RULES = [
