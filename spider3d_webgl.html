@@ -2842,7 +2842,14 @@ const boneProg = linkProgram(
         bone pipeline was rolled back to an older commit that predated the fix. */
      float w = mix(aW1, aW2, step(1.5, aSide));
      vec2 ndcOff = (perp * w * (mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0)) / (uRes * 0.5);
-     vec4 baseClip = aSide > 0.5 ? cB : cA;
+     /* THE POSITION TEST MUST MATCH THE WIDTH TEST. aSide is 0,1 at the A end and
+        2,3 at the B end. With a 0.5 threshold here, side 1 - the A end's second
+        shoulder - was placed at cB while still carrying aW1 and the negative offset,
+        so the quad was A(+w1), B(-w1), B(+w2), B(-w2): three corners at one end, a
+        pinched triangle instead of a symmetric taper. The width test was fixed to
+        step(1.5) on its own and this one was left behind, which is why the limbs
+        stayed thin and split no matter what the widths were set to. */
+     vec4 baseClip = aSide > 1.5 ? cB : cA;
      vFill = aFill;
      vStroke = aStroke;
      vEdge = abs(mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0);
