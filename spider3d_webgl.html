@@ -665,6 +665,89 @@ function hatUpdate(dt) {
 }
 
 const pointer = { x: 0, y: 0, lastMove: -1e9, hover: null, ground: null, wallHit: null, attention: 0 };
+
+/* KEYBOARD AS A VIRTUAL CURSOR. Rather than teaching the perch and walk machines a
+   second control scheme, the keys synthesise the same intent the mouse produces - a
+   wall point to walk toward, a floor point to walk toward. Everything downstream
+   (turn rates, gait, footfalls, prepJump) then behaves identically, which is the
+   point: a hand-flown spider and an AI-flown one share one body. */
+const input = { keys: Object.create(null), lastAt: -9 };
+
+function inputDirCamera() {
+  const k = input.keys;
+  let fx = 0, fz = 0;
+  if (k['w'] || k['arrowup']) fz += 1;
+  if (k['s'] || k['arrowdown']) fz -= 1;
+  if (k['a'] || k['arrowleft']) fx -= 1;
+  if (k['d'] || k['arrowright']) fx += 1;
+  if (!fx && !fz) return null;
+  /* THE KEYS HAVE TO MEAN SOMETHING ON A VERTICAL WALL. Taking the camera's own
+     forward points straight INTO the wall, so "walk 460 units that way" clamps onto
+     the card at the spider's own feet and every key produces a standstill - which is
+     exactly what the first version did. The basis is built in the SURFACE plane
+     instead: W follows the camera's right turned 90 degrees about the surface normal
+     (up the wall in front of a wall camera, away from him on a top face), D follows
+     the camera's right. Both are in-plane by construction, so a held key always
+     produces a real direction on whatever face he is standing on. */
+  const n = V.norm(spider.up);
+  let up = V.cross(n, cam.right);
+  if (V.len(up) < 0.2) up = V.cross(n, cam.up);
+  if (V.len(up) < 1e-3) up = V.cross(n, { x: 1, y: 0, z: 0 });
+  up = V.norm(up);
+  const rt = V.norm(V.cross(up, n));
+  const l = Math.hypot(fx, fz);
+  return V.norm(V.add(V.mul(up, fz / l), V.mul(rt, fx / l)));
+}
+
+function updateKeyboardIntent() {
+  const dir = inputDirCamera();
+  if (!dir) return false;
+  input.lastAt = timeNow;
+  pointer.lastMove = timeNow;
+  pointer.attention = 1;
+  const ahead = V.add(spider.pos, V.mul(dir, 460));
+  if (spider.mode === 'perch' && spider.perchNode) {
+    const hit = closestPointOnBox(spider.perchNode, ahead);
+    pointer.hover = spider.perchNode;
+    pointer.wallHit = hit.point;
+    pointer.ground = null;
+  } else if (spider.mode === 'walk') {
+    pointer.hover = null;
+    pointer.wallHit = null;
+    pointer.ground = { x: clamp(ahead.x, WALL_X0, WALL_X1), z: Math.max(ahead.z, WALL_Z + BOX_HD + STAND + 20) };
+  }
+  return true;
+}
+
+/* A GOAL IS A PLACE, NOT A SCRIPT. Click a card and he keeps making scored moves
+   toward it - each leg chosen fresh from what is feasible where he actually is -
+   until he is standing on it. The plan is logged with every leg, so "did he plan
+   that, or did the script stop him somewhere" is answerable. */
+function planTo(node, why) {
+  if (!node) return null;
+  brain.goal = { node, t: timeNow, legs: 0, why: why || 'click' };
+  motionRec.event('plan', {
+    to: node.id, why: brain.goal.why,
+    from: spider.perchNode ? spider.perchNode.id : spider.mode,
+    dist: Math.round(Math.hypot(node.x - spider.pos.x, node.y - spider.pos.y))
+  });
+  stepGoal();
+  return brain.goal;
+}
+
+function stepGoal() {
+  const g = brain.goal;
+  if (!g) return;
+  if (spider.mode === 'perch' && spider.perchNode === g.node) {
+    motionRec.event('planDone', { to: g.node.id, legs: g.legs, secs: +(timeNow - g.t).toFixed(1) });
+    brain.goal = null;
+    return;
+  }
+  if (spider.mode !== 'perch') return;
+  if (g.legs >= 10) { brain.goal = null; return; }
+  g.legs++;
+  travelToNode(g.node);
+}
 let nextWanderTime = 1.6, timeNow = 0;
 const BUTT_YAW_ROM = 20 * Math.PI / 180, BUTT_PITCH_ROM = 9 * Math.PI / 180;
 
@@ -1651,6 +1734,9 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   maybeTripNodeRun(node, 'landed hard on', 0.22);
   brainOnLand(node, stomp);
   if (spider.queuedEmote) flushQueuedEmote();
+  /* a goal survives the landing: if he is not there yet, the next leg is chosen from
+     where he actually ended up, not from where the plan assumed he would be */
+  stepGoal();
 }
 
 function landOnGround(x, z) {
@@ -1986,6 +2072,8 @@ function step(dt, time) {
   spider.timeScale = 1;
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.classList.remove('show'); }
   if (time - pointer.lastMove > 0.35) pointer.attention = Math.max(0, pointer.attention - dt * 0.25);
+  /* the keys write into the same intent the mouse does, before any mode reads it */
+  updateKeyboardIntent();
   updateFly(dt, time);
 
   const avK = Math.min(1, dt * 10);
@@ -4698,7 +4786,7 @@ function resize() {
      neighbour is properly inside the frame, and let the clamp reach that far. */
   const needWide = Math.max((2 * COL_PITCH - NODE_W) / fieldW0, (2 * ROW_PITCH - NODE_H) / fieldH0) * 1.35;
   wideZoom = FOLLOW_ZOOM * clamp(needWide, 1.6, 3.4);
-  if (wideMode) { camZoomTarget = wideZoom; camZoom = wideZoom; }
+  if (wideMode && camZoomTarget <= wideZoom * 1.02) { camZoomTarget = wideZoom; camZoom = wideZoom; }
 }
 
 function adaptQuality(frameMs) {
@@ -4762,16 +4850,22 @@ window.addEventListener('pointermove', e => {
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(e.deltaY * 0.0016)); }, { passive: false });
 
 function zoomBy(f) {
+  /* THE WHEEL GOES PAST THE WIDE SHOT. Wide used to be a hard wall, so the whole wall
+     could never be framed. It is now a waypoint: the tilt stays (wideMode is kept)
+     but the zoom carries on to ZOOM_OUT_MAX times the wide distance, which is enough
+     to see several columns at once and to read a route before committing to it. */
+  const maxOut = wideZoom * ZOOM_OUT_MAX;
   if (f > 1) {
     wideMode = false;
-    camZoomTarget = clamp(camZoomTarget * f, 0.85, wideZoom);
-    if (camZoomTarget >= wideZoom * 0.995) { wideMode = true; camZoomTarget = wideZoom; }
+    camZoomTarget = clamp(camZoomTarget * f, 0.85, maxOut);
+    if (camZoomTarget >= wideZoom * 0.995) wideMode = true;
   } else {
     if (wideMode) { wideMode = false; camZoomTarget = Math.max(FOLLOW_ZOOM, camZoomTarget * f); }
-    else camZoomTarget = clamp(camZoomTarget * f, 0.85, wideZoom);
+    else camZoomTarget = clamp(camZoomTarget * f, 0.85, maxOut);
   }
   syncCamButtons();
 }
+const ZOOM_OUT_MAX = 2.2;
 
 const touches = new Map();
 let pinch = null, tapTimer = 0, tapMoved = 0;
@@ -4782,8 +4876,9 @@ function endTouch(e) { touches.delete(e.pointerId); if (touches.size < 2) pinch 
 function tapAt(x, y) {
   const n = pickNode(x, y);
   if (n) {
+    motionRec.event('input', { k: 'click', node: n.id });
     if (spider.mode === 'perch' && spider.perchNode === n) { spider.emote = null; spider.perchAction = 'munch'; spider.actionTimer = 2.6; return; }
-    travelToNode(n); return;
+    planTo(n, 'click'); return;
   }
   const g = groundHit(x, y);
   if (!g) return;
@@ -4817,6 +4912,52 @@ window.addEventListener('pointermove', e => {
 });
 window.addEventListener('pointerup', endTouch);
 window.addEventListener('pointercancel', endTouch);
+
+/* ---------------- keyboard ----------------
+   WASD / arrows steer, space hops. Every press and release is written into the motion
+   recorder with a timestamp, so a hand-flown run is a demonstration: the inputs and
+   the body's response land in the same log and can be read back together. */
+const KEYMAP = { w: 'w', a: 'a', s: 's', d: 'd', arrowup: 'w', arrowleft: 'a', arrowdown: 's', arrowright: 'd' };
+
+function keyboardHop() {
+  const dir = inputDirCamera();
+  if (spider.mode === 'perch' && spider.perchNode) {
+    /* hop off the card, in the direction held (or straight ahead) */
+    const d = dir || (V.len(V.sub(spider.fwd, V.mul(spider.up, V.dot(spider.fwd, spider.up)))) > 1e-3
+      ? V.norm(V.sub(spider.fwd, V.mul(spider.up, V.dot(spider.fwd, spider.up))))
+      : { x: 0, y: 0, z: 1 });
+    requestJump(spider.pos.x + d.x * 1500, FLOOR_Y + STAND, Math.max(WALL_Z + BOX_HD + STAND + 40, spider.pos.z + d.z * 1500), null, 'flip');
+  } else if (spider.mode === 'walk') {
+    const d = dir || V.norm({ x: spider.fwd.x, y: 0, z: spider.fwd.z });
+    executeJump(spider.pos.x + d.x * 1400, FLOOR_Y + STAND, spider.pos.z + d.z * 1400, null, 'flip');
+  } else if (spider.mode === 'hang' || spider.mode === 'silk') {
+    /* let go of the line: the dragline is already his safety net */
+    if (spider.mode === 'hang') { spider.wantHang = false; spider.mode = 'jump'; spider.jump = null; landOnGround(spider.pos.x, spider.pos.z); }
+  }
+}
+
+window.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  const k = (e.key || '').toLowerCase();
+  const dir = KEYMAP[k];
+  if (dir) {
+    input.keys[dir] = true;
+    motionRec.event('input', { k: dir, on: 1 });
+    e.preventDefault();
+    return;
+  }
+  if (k === ' ' || k === 'spacebar') {
+    motionRec.event('input', { k: 'hop', on: 1 });
+    keyboardHop();
+    e.preventDefault();
+  }
+});
+window.addEventListener('keyup', e => {
+  const k = (e.key || '').toLowerCase();
+  const dir = KEYMAP[k];
+  if (dir) { input.keys[dir] = false; motionRec.event('input', { k: dir, on: 0 }); }
+});
+window.addEventListener('blur', () => { for (const k in input.keys) input.keys[k] = false; });
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { cancelAnimationFrame(raf); raf = 0; running = false; }
@@ -4924,6 +5065,11 @@ window.__rec = {
     .concat(motionRec.frames.map(f => [f.t, f.m, f.a, f.p[0], f.p[1], f.p[2], f.v, f.n, f.u[0], f.u[1], f.u[2]].join(',')))
     .join('\n')
 };
+/* driving him by hand: plan to a card, and read back the inputs he was given */
+window.__planTo = (id, why) => planTo(nodeById[id], why || 'api');
+window.__goal = () => brain.goal ? { to: brain.goal.node.id, legs: brain.goal.legs, secs: +(timeNow - brain.goal.t).toFixed(1) } : null;
+window.__input = () => ({ keys: Object.assign({}, input.keys), dir: inputDirCamera() });
+window.__hop = () => { keyboardHop(); return spider.mode; };
 
 window.__spider = spider; window.__cam = cam; window.__graph = graph; window.__fire = fire;
 window.__emote = () => triggerRandomEmote(true); window.__fly = () => spawnFly(true);

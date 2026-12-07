@@ -142,6 +142,20 @@ WEBGL_RULES = [
         'without a recording, a bad fall can only be guessed at. MotionRec reports '
         'mid-air jumps, snapped latches and position discontinuities as facts.',
     ),
+    (
+        'a goal is kept alive across landings, not planned once',
+        '  stepGoal();\n}',
+        None,
+        'a plan that is not re-chosen from where he actually landed is a script with '
+        'extra steps.',
+    ),
+    (
+        'the keyboard drives the same intent the mouse does',
+        'updateKeyboardIntent();',
+        None,
+        'two control schemes over one body is how the hand-flown spider and the AI '
+        'start disagreeing about what a foot is doing.',
+    ),
 ]
 
 CANVAS_RULES = [
