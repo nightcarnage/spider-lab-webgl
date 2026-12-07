@@ -2985,7 +2985,12 @@ function bakeNodeTextures() {
     ox.fillText(fit(n.title, cw - 52), cw * 0.5, ch * 0.42);
 
     const bottomY = ch - 26;
-    let subMaxW = cw - 56;
+    /* THE TYPE HAS TO CLEAR THE ARC. The sub-line used to start at a fixed 28px, which
+       was safe while the corner radius was 34; at 78 the bottom-left arc crosses x=40
+       at this height and swallowed the first two letters of every sub-line. Inset the
+       text by a share of the radius instead, so changing the radius cannot clip it. */
+    const textX = pad + r * 0.42;
+    let subMaxW = cw - textX - 34;
     if (n.badge) {
       const bs = 18;
       ox.font = `600 ${bs}px ui-monospace, monospace`;
@@ -3005,7 +3010,7 @@ function bakeNodeTextures() {
     ox.font = '20px ui-monospace, monospace';
     ox.textAlign = 'left';
     ox.fillStyle = 'rgba(150,205,190,0.80)';
-    ox.fillText(fit(n.sub, subMaxW), 28, bottomY - 4);
+    ox.fillText(fit(n.sub, subMaxW), textX, bottomY - 4);
     ox.restore();
 
     const tex = gl.createTexture();
@@ -3734,8 +3739,14 @@ const GROUP_RGB = {
    These two numbers are read by the texture painter above and by the slab below, so
    the silhouette of a node and the white boundary drawn on its face cannot drift
    apart: pad is the margin from the texture edge to the panel, rad is the panel's
-   corner radius, both in texture pixels. */
-const CARD_PAD = 12, CARD_RAD = 34;
+   corner radius, both in texture pixels.
+   RAD IS A SHAPE DECISION, NOT A DETAIL. At 34 the corners of a 488x276 panel were
+   barely turned over - the node still read as a rectangle with the corners knocked
+   off. At 78 the arc covers more than half the short side, which is what makes the
+   face, the rear face and the silhouette all read as one soft pill instead of a box
+   with rounded edges. The panel size is untouched, so the node is exactly the size
+   it was. */
+const CARD_PAD = 12, CARD_RAD = 78;
 
 /* One ring of points around the art panel's rounded rectangle.
    SAMPLING BY ANGLE FROM THE CENTRE DOES NOT WORK HERE. These corners are only 68
