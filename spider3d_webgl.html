@@ -1310,7 +1310,13 @@ function lessonShiftBody(dx, dy, dz) {
   spider.pos.x += dx; spider.pos.y += dy; spider.pos.z += dz;
   const moved = new Set();
   for (const leg of spider.legs) {
-    for (const p of [leg.foot, leg.footN, leg.start, leg.startN, leg.goal, leg.goalN, leg.ideal]) {
+    /* POSITIONS ONLY. footN / startN / goalN are surface NORMALS, not points: adding
+       a world-space delta to a unit normal makes it thousands of units long, and the
+       ankle is built as foot + footUp * TARS * 0.20, so every ankle flies off-screen
+       while the shift runs and snaps back the moment seatAllFeet() rewrites the
+       normal. That was the legs stretching to infinity just before the lesson text
+       box appears. */
+    for (const p of [leg.foot, leg.start, leg.goal, leg.ideal]) {
       if (!p || moved.has(p)) continue;
       moved.add(p);
       p.x += dx; p.y += dy; p.z += dz;
@@ -3437,6 +3443,9 @@ function buildSpider3() {
     const spanV = V.sub(foot, hip), spanL = V.len(spanV);
     if (spanL > ikReach * 0.985) foot = V.add(hip, V.mul(spanV, (ikReach * 0.985) / spanL));
 
+    /* guard: the ankle is foot + footUp * TARS * 0.20, so a footUp that is not unit
+       length throws the ankle arbitrarily far */
+    if (V.len(footUp) > 1e-4) footUp = V.norm(footUp);
     const TARS = 22 * legScale;
     let tan = V.sub(foot, hip);
     tan = V.sub(tan, V.mul(footUp, V.dot(tan, footUp)));
@@ -3451,14 +3460,22 @@ function buildSpider3() {
     const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
 
     let pole;
-    if (swinging || hanging || airborne || neoSpin) pole = V.add(V.mul(bb.u, 0.45), V.mul(sectorDir, 1.25));
+    /* DORSAL-DOMINANT, NOT SECTOR-DOMINANT. ch already points along sectorDir, so a
+       sector-weighted pole goes nearly collinear with it; the projection below then
+       flips 180 degrees in a single frame and a back knee snaps inward or under the
+       body. Keeping the pole mostly along bb.u leaves it close to perpendicular. */
+    if (swinging || hanging || airborne || neoSpin) pole = V.add(V.mul(bb.u, 1.15), V.mul(sectorDir, 0.45));
     else {
       const worldUp = { x: 0, y: 1, z: 0 }, upP = V.sub(worldUp, V.mul(bb.u, V.dot(worldUp, bb.u)));
       const upN = V.len(upP) > 0.28 ? V.norm(upP) : { x: 0, y: 0, z: 0 };
       pole = V.add(V.mul(upN, 0.85), V.add(V.mul(sectorDir, 0.75), V.mul(bb.u, 0.42)));
     }
     pole = V.sub(pole, V.mul(ch, V.dot(pole, ch)));
-    if (V.len(pole) < 1e-3) pole = V.cross(ch, bb.f);
+    /* the fallback must respect the leg's own side, or one side flips under him */
+    if (V.len(pole) < 0.05) {
+      const fb = V.add(bb.u, V.mul(bb.r, leg.side * 0.35));
+      pole = V.sub(fb, V.mul(ch, V.dot(fb, ch)));
+    }
     pole = V.norm(pole);
     let knee = V.add(V.add(hip, V.mul(ch, a)), V.mul(pole, h));
 
