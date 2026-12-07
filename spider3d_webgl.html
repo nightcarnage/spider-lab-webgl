@@ -3786,7 +3786,7 @@ function cardContour(a, b, rx, ry, perCorner) {
    one, because one chamfer reads as a cut corner and two read as a rounded one.
    Everything is built from bx/by, which are the node's shaken position, so the munch
    vibration is untouched. */
-function pushNodeSlab3(bx, by, a, b, rx, ry, dd, colWall, colCap, colBack, rim) {
+function pushNodeSlab3(bx, by, a, b, rx, ry, dd, colWall, colTop, colBot, colCap, colBack, rim) {
   const pts = cardContour(a, b, rx, ry, 6);
   const NU = pts.length;
   const rho = Math.min(dd * 0.5, Math.min(a, b) * 0.11, 30);
@@ -3799,16 +3799,29 @@ function pushNodeSlab3(bx, by, a, b, rx, ry, dd, colWall, colCap, colBack, rim) 
     { d: rho * M, z: dd - rho * (1 - M) },
     { d: rho, z: dd }                      /* face edge, front */
   ];
+  /* THE WALL IS NOT ONE COLOUR. The flat box this replaced had a bright top face
+     (topC) and a near-black underside (botC), and those two colours - not the
+     shader, whose shade term only spans 0.16..1 anyway - are what told you which way
+     a card was tilted. Painting the whole rounded wall in the side colour dropped
+     the lit top edge off every card and lifted the underside: the lighting
+     regression. Tint each segment by its outward direction instead, so the top of
+     the node is bright, the bottom is dark, and the two blend round the shoulder
+     instead of meeting at a hard edge - which suits the soft shape. */
+  const mix = (x, y, t) => [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t, 1.0];
+  const wallColAt = (ny) => ny > 0
+    ? mix(colWall, colTop, Math.min(1, ny * 1.35))
+    : mix(colWall, colBot, Math.min(1, -ny * 1.35));
   /* the inset is radial, so every ring is the same shape pulled toward the centre */
   const at = (p, d, z) => ({ x: bx + p.x - p.ux * d, y: by + p.y - p.uy * d, z: WALL_Z + z });
   for (let k = 0; k < rings.length - 1; k++) {
     const r0 = rings[k], r1 = rings[k + 1];
     for (let i = 0; i < NU; i++) {
       const p = pts[i], q = pts[(i + 1) % NU];
+      const col = wallColAt((p.uy + q.uy) * 0.5);
       const A = at(p, r0.d, r0.z), B = at(q, r0.d, r0.z);
       const C = at(q, r1.d, r1.z), D = at(p, r1.d, r1.z);
-      pushMeshTri(A, B, C, colWall, rim);
-      pushMeshTri(A, C, D, colWall, rim);
+      pushMeshTri(A, B, C, col, rim);
+      pushMeshTri(A, C, D, col, rim);
     }
   }
   /* caps, so the solid is closed: winding keeps the normals pointing out, which is
@@ -3844,9 +3857,10 @@ function buildNodeBoxes3() {
     const g = GROUP_RGB[n.group] || [0.47, 0.78, 0.67];
     const sideC = [0.038 + g[0] * 0.020, 0.062 + g[1] * 0.026, 0.058 + g[2] * 0.024, 1.0];
     const topC = [0.070 + g[0] * 0.038, 0.130 + g[1] * 0.048, 0.112 + g[2] * 0.042, 1.0];
+    const botC = [0.012, 0.024, 0.026, 1.0];
     const backC = [0.016, 0.030, 0.036, 1.0];
     const rim = [g[0], g[1], g[2], 0.02];
-    pushNodeSlab3(bx, by, a, b, rx, ry, dd, sideC, topC, backC, rim);
+    pushNodeSlab3(bx, by, a, b, rx, ry, dd, sideC, topC, botC, topC, backC, rim);
   }
 }
 
