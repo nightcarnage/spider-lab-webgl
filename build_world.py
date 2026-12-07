@@ -190,9 +190,6 @@ def build_world() -> dict:
 def main():
     world = build_world()
     blob = json.dumps(world, ensure_ascii=False, separators=(",", ":"))
-    Path("world.json").write_text(blob, encoding="utf-8")
-    print(f"Wrote world.json ({len(world['nodes'])} nodes, {len(world['edges'])} edges, {len(blob)} bytes)")
-
     html_path = Path("spider3d_webgl.html")
     if html_path.exists():
         html = html_path.read_text(encoding="utf-8")
@@ -205,7 +202,7 @@ def main():
         )
         if n:
             html_path.write_text(new_html, encoding="utf-8")
-            print(f"Baked world JSON into {html_path}")
+            print(f"Baked {len(world['nodes'])} nodes and {len(world['edges'])} edges into {html_path} ({len(blob)} bytes)")
 
 
 if __name__ == "__main__":
