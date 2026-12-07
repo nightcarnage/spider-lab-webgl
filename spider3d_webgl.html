@@ -1593,6 +1593,12 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   spider.turnAt = timeNow + 1.0 + Math.random() * 1.4;
 
   shakeNode(node, stomp ? 30 : 14);
+  /* THE LANDING LIGHTS THE CARD UP. He arrives on a card by web, by leap and by neo
+     slam; every one of those shook it and threw crumbs, but nothing on the card said
+     so - the flash only ever came from a tripped run. glow is the slow visual tail
+     and flash is the hard edge of the hit. */
+  node.flash = Math.max(node.flash || 0, stomp ? 1.0 : 0.55);
+  node.glow = Math.max(node.glow || 0, stomp ? 1.5 : 0.8);
   spawnCrumbs(hitPoint, hitNormal, GROUP_COL[node.group] || 'rgba(125,255,207,0.95)', stomp ? 16 : 5);
   if (stomp) {
     stuntBoom(hitPoint, hitNormal); matrixCascade(node);
@@ -1953,6 +1959,10 @@ function step(dt, time) {
 
   for (const n of graph.nodes) {
     if (n.flash > 0) n.flash = Math.max(0, n.flash - dt * 1.8);
+    /* a slow visual-only activation: used by the border and the halo, and never read
+       by the brain. isHot() drives the AI, and lighting a card up must not change
+       what he decides to do next. */
+    if (n.glow > 0) n.glow = Math.max(0, n.glow - dt * 0.75);
     if (!n.shake) continue;
     n.shake.t += dt;
     const decay = Math.exp(-5.2 * n.shake.t);
@@ -2997,7 +3007,7 @@ function bakeNodeTextures() {
     const rhoT = nodeSlabDims(aW, bW, ddG).rho;
     const rhoTx = rhoT / (n.w / CARD_TEX_W);
     const rhoTy = rhoT / (n.h / CARD_ART_H);
-    const flatBottom = ch - pad - rhoTy - 6;
+    const flatBottom = ch - pad - rhoTy - 14;
     const textX = pad + Math.max(r * 0.42, rhoTx + 4);
     let subMaxW = cw - textX - 34;
     if (n.badge) {
@@ -3838,9 +3848,13 @@ function buildNodeArt(n, bx, by, a, b, rx, ry, dd) {
     artVerts[k++] = (px + hw) / (2 * hw);
     artVerts[k++] = CARD_V * (hh - py) / (2 * hh);
   };
-  /* a point on the print surface: the ring pulled outward along the profile normal */
+  /* a point on the print surface: the ring pushed OUTWARD along the profile normal.
+     The outward direction on the shoulder is toward a SMALLER d (d is the inward
+     distance from the planform), so this ADDS nd*EPS. Subtracting it sank the
+     shoulder and skirt of the print into the body, which is what made the printed
+     border look dull and half-buried. */
   const vtx = (p, d0, z0, nd, nz) => {
-    const d = d0 - nd * EPS;
+    const d = d0 + nd * EPS;
     const px = p.x - p.ux * d, py = p.y - p.uy * d;
     put(bx + px, by + py, WALL_Z + z0 + nz * EPS, px, py);
   };
@@ -4036,6 +4050,40 @@ function drawNodesWebGL() {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniform1f(uFlash, clamp(n.flash || 0, 0, 1));
     gl.drawArrays(gl.TRIANGLES, 0, count);
+    /* THE BORDER IS DRAWN, NOT BAKED. In the texture it is four texels of stroke: it
+       blurs under LINEAR filtering, it stretches over the shoulder, and it cannot
+       change. That is why an activated card had nothing crisp to light up. A contour
+       line is one pixel at any zoom and its colour is ours to drive. The flash rings
+       outside it are how a thicker stroke is faked with 1px lines. */
+    const act = Math.max(clamp(n.flash || 0, 0, 1), clamp((n.glow || 0) / 1.2, 0, 1));
+    const gg = GROUP_RGB[n.group] || [0.47, 0.78, 0.67];
+    let br = gg[0], bgc = gg[1], bbc = gg[2], ba = 0.55;
+    if (isHot(n.id)) {
+      br += (0.72 - br) * 0.65; bgc += (1.0 - bgc) * 0.65; bbc += (0.94 - bbc) * 0.65; ba = 1.0;
+    }
+    if (act > 0.01) {
+      br += (0.91 - br) * act; bgc += (1.0 - bgc) * act; bbc += (0.97 - bbc) * act;
+      ba = Math.max(ba, 0.55 + 0.45 * act);
+    }
+    const prof = nodeSlabDims(a, b, dd);
+    const cz = WALL_Z + dd - prof.rho;
+    const cpts = cardContour(a, b, rx, ry, 6);
+    const ringAt = (off) => cpts.map(p => ({ x: bx + p.x + p.ux * off, y: by + p.y + p.uy * off, z: cz }));
+    const pushRing = (off, col) => {
+      const r = ringAt(off);
+      for (let i = 0; i < r.length; i++) pushLine3(r[i], r[(i + 1) % r.length], col);
+    };
+    pushRing(2.6, [br, bgc, bbc, ba]);
+    if (act > 0.05) {
+      pushRing(8, [br, bgc, bbc, ba * 0.45 * act]);
+      pushRing(15, [br, bgc, bbc, ba * 0.22 * act]);
+    }
+    /* a soft halo behind the card when it is hot, as the Canvas build has: it only
+       shows around the silhouette, because depth keeps it out from behind the face */
+    if (isHot(n.id)) {
+      const kk = cam.f / Math.max(6, cp.z);
+      ptVerts.push(bx, by, WALL_Z + BOX_HD - 30, Math.max(24, 640 * kk), 0.30, 0.95, 0.66, 0.28);
+    }
   }
   gl.disableVertexAttribArray(aPos);
   gl.disableVertexAttribArray(aUv);
