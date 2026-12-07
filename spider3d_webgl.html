@@ -1091,20 +1091,33 @@ function routeCandidates(node) {
   if (!node) return out;
   const perch = spider.mode === 'perch';
   const dxAbs = Math.abs(node.x - spider.pos.x), dy = node.y - spider.pos.y;
-  const land = { x: node.x, y: node.y + node.h * 0.5 + STAND, z: WALL_Z + BOX_HD + STAND };
+  const land = { x: node.x, y: node.y + node.h * 0.5 + STAND, z: frontLaneZ(STAND) };
   const dist = V.dist(spider.pos, land);
   const onTop = spider.up.y > 0.70;
   const webReady = timeNow - spider.lastWebShot > 1.2;
-  const add = (kind, run) => out.push({ kind, cool: ROUTE_COOL[kind], run });
-  if (perch) add('climb', () => { crawlToNode(node); return true; });
+  /* A DROP IS NOT A WEB SHOT. He used to fire a long silk arc to go straight down: a lot of
+     machinery for a descent, and - with the mid-plane targets the silk chain used to aim at -
+     a route through the cards he was dropping past. A straight-down move is now offered as
+     the cheap honest options at the bottom of this list instead. */
+  const mostlyDown = dy < -700 && dxAbs < 1100;
+  /* ROUTES THAT HAVE TO CLIP ARE FLAGGED, NOT FORBIDDEN. pathTunnels walks the straight line
+     to the landing; a card in the way means the move starts inside the depth band and would
+     have to cross it. The depth guard turns any residual crossing into a pass in front, so
+     the flag is a preference. */
+  const blocked = pathTunnels(spider.pos, land, node, BODY_RAD * 0.9);
+  const add = (kind, run, laneOnly) => out.push({
+    kind, cool: ROUTE_COOL[kind], run,
+    tunnels: laneOnly ? null : (blocked ? blocked.id : null)
+  });
+  if (perch) add('climb', () => { crawlToNode(node); return true; }, true);
   if (!perch) return out;
-  if (webReady && dxAbs > 2400 && dxAbs < 7200 && Math.abs(spider.up.y) > 0.35) add('slingshot', () => startSlingshot(node));
-  if (webReady && dist > 1100) add('silk', () => { spider.lastWebShot = -10; startSilkChain(node); return true; });
-  if (dxAbs > 2600 && dist > 3800) add('apex', () => !!startSpunt(node));
+  if (!mostlyDown && webReady && dxAbs > 2400 && dxAbs < 7200 && Math.abs(spider.up.y) > 0.35) add('slingshot', () => startSlingshot(node));
+  if (!mostlyDown && webReady && dist > 1100) add('silk', () => { spider.lastWebShot = -10; startSilkChain(node); return true; });
+  if (!mostlyDown && dxAbs > 2600 && dist > 3800) add('apex', () => !!startSpunt(node));
   if (Math.abs(spider.up.y) < 0.6 && dxAbs > 2100 && dxAbs < 4800 && Math.abs(dy) < 900) add('walljump', () => startWallJump(node));
   if (onTop && dy > -300 && dxAbs < 3600) add('spring', () => startSpringJump(node));
   if (dxAbs > 900 && dxAbs < 3200 && Math.abs(dy) < 900) add('dash', () => startDash(node));
-  if (dist < 2600) {
+  if (dist < (mostlyDown ? 5200 : 2600)) {
     add('flip', () => { requestJump(land.x, land.y, land.z, node, 'flip'); return true; });
     add('starfish', () => { requestJump(land.x, land.y, land.z, node, 'starfish'); return true; });
     add('jump', () => { requestJump(land.x, land.y, land.z, node); return true; });
@@ -1124,6 +1137,7 @@ function routePick(node, opts) {
     if (opts.showy) s *= ROUTE_AIR[c.kind] ? 1.30 : 0.90;
     if (opts.direct) s *= ROUTE_AIR[c.kind] ? 0.90 : 1.05;
     c.score = s * (0.90 + Math.random() * 0.20);
+    if (c.tunnels) c.score *= 0.45;
   }
   cands.sort((a, b) => b.score - a.score);
   const W = [0.74, 0.19, 0.07];
@@ -1736,6 +1750,39 @@ function lessonTalkPhase(dt, b) {
 
 /* ---------------- scene collision & foothold projection ---------------- */
 function destNodeSafe(k) { return (k && (k.landNode || k.node)) || null; }
+
+/* ---------------- DEPTH: THE FRONT LANE ----------------
+   A card is a slab from WALL_Z - BOX_HD to WALL_Z + BOX_HD. In front of it is clear air -
+   the front lane - which is where the camera is, where every web anchor already sits, and
+   where he is meant to be seen travelling.
+
+   NOT EVERY CARD IS SOLID, on purpose: webs, anchors and the lesson all reach through the
+   wall, and making the cards hard would wreck all of it. What IS enforced is that a BODY is
+   never inside one. He may pass a card; when he does he passes in front of it, never through
+   its front and back planes and out of its top and bottom - which is what "dropping three
+   nodes" used to look like. */
+function frontLaneZ(pad) { return WALL_Z + BOX_HD + (pad === undefined ? STAND : pad); }
+
+/* Straight-line probe: the first card this segment would pass THROUGH rather than in front
+   of. The route chooser uses it so a drop is not planned down the middle of the stack. */
+function pathTunnels(a, b, ignore, rad) {
+  const d = V.dist(a, b);
+  if (d < 1 || !graph.nodes.length) return null;
+  const pad = rad === undefined ? BODY_RAD * 0.9 : rad;
+  const steps = clamp(Math.ceil(d / 200), 4, 64);
+  for (let i = 1; i < steps; i++) {
+    const p = V.lerp(a, b, i / steps);
+    for (const n of graph.nodes) {
+      if (n === ignore) continue;
+      if (Math.abs(p.x - n.x) > n.w * 0.5 + pad) continue;
+      if (Math.abs(p.y - n.y) > n.h * 0.5 + pad) continue;
+      if (Math.abs(p.z - WALL_Z) > BOX_HD - 6) continue;   /* in a lane, not through the slab */
+      return n;
+    }
+  }
+  return null;
+}
+
 function resolveSceneCollision(rad, ignoreNode) {
   if (!(rad > 0)) return false;
   for (const n of graph.nodes) {
@@ -1744,10 +1791,27 @@ function resolveSceneCollision(rad, ignoreNode) {
     const dx = spider.pos.x - n.x, dy = spider.pos.y - n.y, dz = spider.pos.z - WALL_Z;
     const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
     if (ax >= hx || ay >= hy || az >= hz) continue;
-    const px = hx - ax, py = hy - ay, pz = hz - az;
-    if (pz <= px && pz <= py) { const sgn = dz >= 0 ? 1 : -1; spider.pos.z = WALL_Z + sgn * hz; if (spider.vel.z * sgn < 0) spider.vel.z = 0; }
-    else if (px <= py) { const sgn = dx >= 0 ? 1 : -1; spider.pos.x = n.x + sgn * hx; if (spider.vel.x * sgn < 0) spider.vel.x = 0; }
-    else { const sgn = dy >= 0 ? 1 : -1; spider.pos.y = n.y + sgn * hy; if (spider.vel.y * sgn < 0) spider.vel.y = 0; }
+    const px = hx - ax, py = hy - ay;
+    /* DEPTH IS THE RULE, NOT A PREFERENCE. The old resolution picked the axis of least
+       penetration, and for a body falling through a card that axis is almost always y - so
+       instead of being kept out of the slab it was shoved onto the card's top face, fell
+       again, got shoved again, and slid down the stack stuttering through top and bottom
+       planes. Depth is now resolved first and always to the FRONT lane: he ends up in front
+       of the card he was about to pass through, which is both the honest solid answer and
+       the one the camera can see. Sideways and vertical pushes are left for the case where
+       he is already clear in depth and only grazing a face. */
+    if (az < BOX_HD - 6) {
+      const from = Math.round(dz);
+      spider.pos.z = WALL_Z + hz;
+      if (spider.vel.z < 0) spider.vel.z = 0;
+      motionRec.event('depth', { node: n.id, dz: from, y: Math.round(spider.pos.y), mode: spider.mode });
+    } else if (px <= py) {
+      const sgn = dx >= 0 ? 1 : -1;
+      spider.pos.x = n.x + sgn * hx; if (spider.vel.x * sgn < 0) spider.vel.x = 0;
+    } else {
+      const sgn = dy >= 0 ? 1 : -1;
+      spider.pos.y = n.y + sgn * hy; if (spider.vel.y * sgn < 0) spider.vel.y = 0;
+    }
     n.flash = Math.max(n.flash || 0, 0.20);
     return true;
   }
@@ -1934,7 +1998,12 @@ function requestJump(tx, ty, tz, targetNode, forcedStyle = null) {
 
 function startSpringJump(node) {
   if (!node || !spider.perchNode) return false;
-  executeJump(node.x, node.y + node.h * 0.5 + STAND, WALL_Z, node, 'spring');
+  /* THE FRONT LANE, NOT THE MID-PLANE. This used to target z = WALL_Z, the card's own
+     mid-depth, so a spring from one card top to another was a line down the middle of the
+     stack - through the front and back planes of every card in between. It now lands on the
+     front edge of the target's top face, which is the same landing to look at and has
+     nothing to clip. */
+  executeJump(node.x, node.y + node.h * 0.5 + STAND, frontLaneZ(4), node, 'spring');
   return spider.mode === 'jump';
 }
 function startWallJump(node) {
@@ -1942,7 +2011,7 @@ function startWallJump(node) {
   const sign = node.x >= spider.pos.x ? 1 : -1;
   const landX = node.x - sign * (node.w * 0.5 + STAND * 0.88);
   const landY = clamp(spider.pos.y, node.y - node.h * 0.5 + STAND * 1.7, node.y + node.h * 0.5 - STAND * 1.7);
-  executeJump(landX, landY, WALL_Z + BOX_HD * 0.30, node, 'walljump');
+  executeJump(landX, landY, frontLaneZ(6), node, 'walljump');
   return spider.mode === 'jump';
 }
 function startDash(node) {
@@ -2007,7 +2076,10 @@ function executeJump(tx, ty, tz, targetNode, forcedStyle = null) {
   spider.softLand = isSpring; spider.timeScale = 1;
   spider.jump = {
     phase: 'coil', style, t: 0, coilDur, airDur, from: V.copy(spider.pos), to: targetPos,
-    node: targetNode || null, didDouble: false, wallStick: 0, wallNormal: null
+    node: targetNode || null, didDouble: false, wallStick: 0, wallNormal: null,
+    /* leaving a card's TOP face starts at mid-depth, where a vertical drop passes through
+       every card below - so those flights get pushed out into the front lane as they go */
+    frontExit: spider.up.y > 0.9 && tz >= WALL_Z - 1
   };
 }
 
@@ -2487,6 +2559,9 @@ function step(dt, time) {
       if (h.len <= STAND + 12) {
         const node = h.node; spider.hang = null;
         brainIntent('mantle', `mantling onto [${node.id}]`);
+        /* MID-DEPTH IS CORRECT HERE, unlike a spring jump. This is a mantle from directly
+           underneath the card: the move is a stand-up onto the top face, which spans the
+           whole depth, so there is no stack between the two points to clip through. */
         executeJump(node.x, node.y + node.h * 0.5 + STAND, WALL_Z, node, 'spring');
       }
     }
@@ -2658,6 +2733,13 @@ function step(dt, time) {
           spider.vel.x += (j.to.x - spider.pos.x) * 3.4 * sdt;
           spider.vel.z += (j.to.z - spider.pos.z) * 6.0 * sdt;
           spider.vel.x *= Math.exp(-1.5 * sdt); spider.vel.z *= Math.exp(-1.5 * sdt);
+        }
+        /* STEP OFF THE FRONT EDGE. A departure from a card top begins at mid-depth; without
+           this the first half-second of every such flight is spent inside the slab band of
+           the cards below. Pushing him out into the front lane early makes the arc read as
+           stepping off the edge, and leaves the depth guard with nothing to rescue. */
+        if (j.frontExit && j.t < 0.30 && spider.pos.z < frontLaneZ(STAND * 0.9)) {
+          spider.vel.z += 2600 * sdt;
         }
         spider.vel.y -= GRAVITY * sdt;
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt; spider.pos.z += spider.vel.z * sdt;
@@ -2952,7 +3034,12 @@ function step(dt, time) {
           if (vOut > 0) { if (vOut > 260) k.twang = Math.min(1, vOut / 1400); spider.vel = V.sub(spider.vel, V.mul(nOut, vOut)); }
         }
         if (k.twang > 0) k.twang = Math.max(0, k.twang - sdt * 2.2);
-        if (!hasMoreHops && !lesson.active) resolveSceneCollision(BODY_RAD * 0.80, destNodeSafe(k));
+        /* AND ON EVERY SWING, NOT JUST THE LAST ONE. This used to run only when the chain was
+           empty, so a multi-hop route - which is most of them - was never collision-checked at
+           all, and the recorder measured him passing through the middle of cards on 5 frames
+           of a 75 second run. The push is depth-only now, so checking it mid-chain nudges him
+           into the front lane instead of wrecking the arc. */
+        if (!lesson.active) resolveSceneCollision(BODY_RAD * 0.80, destNodeSafe(k));
 
         if (arriveT < 0.999) {
           const rNow = V.sub(spider.pos, k.anchor), rl = V.len(rNow) || 1, nR = V.mul(rNow, 1 / rl);

@@ -207,6 +207,39 @@ WEBGL_RULES = [
         'the camera and the web renderer each kept their own phase list and they drifted apart, '
         'so a new phase drew a line from a stale anchor and dragged the camera after it.',
     ),
+    (
+        'collision with a card resolves along DEPTH, not whichever axis is shallowest',
+        'spider.pos.z = WALL_Z + hz;',
+        'if (pz <= px && pz <= py)',
+        'least-penetration axis resolution shoves a falling body onto the card top, where it '
+        'falls again and is shoved again - the stutter through top and bottom planes. Depth '
+        'must win, and it must push to the FRONT lane, which is the side the camera is on.',
+    ),
+    (
+        'the front lane is the one thing flight is aimed at',
+        'function frontLaneZ(pad)',
+        None,
+        'the front lane (z above the slab) is where webs anchor, where the camera is and where '
+        'he is meant to travel. Spring jumps used to target z = WALL_Z, the card mid-plane: a '
+        'measured flight with dz = 0 on every frame, i.e. down the middle of the stack.',
+    ),
+    (
+        'a spring jump lands in the front lane',
+        "executeJump(node.x, node.y + node.h * 0.5 + STAND, frontLaneZ(4), node, 'spring');",
+        None,
+        'landing a spring on the card mid-plane is what made a spring from one card top to '
+        'another pass through every card between - measured at dz = 0 on every frame of the '
+        'flight. NOTE: the MANTLE in the hang handler still targets WALL_Z on purpose - that is '
+        'a short climb from directly underneath onto the card top, not a flight across cards.',
+    ),
+    (
+        'every swing is collision-checked, not just the last hop',
+        'if (!lesson.active) resolveSceneCollision(BODY_RAD * 0.80, destNodeSafe(k));',
+        'if (!hasMoreHops && !lesson.active) resolveSceneCollision(BODY_RAD * 0.80, destNodeSafe(k));',
+        'multi-hop swings are most swings; guarding only the final hop left them unchecked and '
+        'the recorder measured 5 frames of card-crossing in a 75 second run. Guarding all of '
+        'them took it to 0.',
+    ),
 ]
 
 CANVAS_RULES = [
