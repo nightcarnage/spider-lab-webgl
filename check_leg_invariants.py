@@ -78,6 +78,41 @@ WEBGL_RULES = [
         'footUp, so that is ~0 and normalising it puts the ankle TARS units in a random '
         'direction - one limb curls the wrong way and reads as dangling.',
     ),
+    (
+        'the card border is drawn geometry, not a baked texture stroke',
+        'const pushRing = (off, col) =>',
+        None,
+        'a 4-texel stroke blurs under LINEAR filtering, stretches over the rounded '
+        'shoulder and can never change colour, so an activated card has nothing crisp '
+        'to light up. The contour line is the border.',
+    ),
+    (
+        'a landing activates the card it lands on',
+        'node.glow = Math.max(node.glow || 0',
+        None,
+        'he arrives by web, leap and neo slam; without this the flash only ever comes '
+        'from a tripped run and a landing has no visual on the node it hit.',
+    ),
+    (
+        'visual activation never feeds the AI',
+        'if (n.glow > 0) n.glow = Math.max(0, n.glow - dt * 0.75);',
+        None,
+        'glow is the visual tail and isHot() is the brain. Wiring glow into the AI '
+        'would make lighting a card up change what he decides to do next.',
+    ),
+    (
+        'card depth follows its load',
+        'function nodeDepth(n)',
+        None,
+        'body and printed face must read the same depth or a dent peels the print off '
+        'the surface it is printed on.',
+    ),
+    (
+        'the impact shockwave reaches neighbouring cards',
+        'function shockwave(fromNode, amp)',
+        None,
+        'a slam that only shakes the card it lands on reads as a twitch, not an event.',
+    ),
 ]
 
 CANVAS_RULES = [
