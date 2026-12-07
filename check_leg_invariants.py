@@ -353,6 +353,29 @@ WEBGL_RULES = [
         'never runs, so the pose silently does nothing at all.',
     ),
     (
+        'the tightrope balances on a real inverted pendulum',
+        'E.dphi += ((GRAVITY / hB) * Math.sin(E.phi) - (E.yaw * 2600) / hB) * dt;',
+        None,
+        'the abdomen yaw has to supply the restoring torque in an unstable ODE. Measured: the '
+        'kick at 0.85s takes the lean to 0.33 rad, the yaw swings to 0.67 against it, and the '
+        'lean settles to 0.005 - if this line becomes a sine wave the recovery disappears.',
+    ),
+    (
+        'the sit-up keeps the CoM inside the support interval of the pinned feet',
+        'SU.shift = clamp(SU.shift + (wantShift - SU.shift) * Math.min(1, dt * 9), lo, hi);',
+        None,
+        'with the walking spread the interval is 236 units and a 42-unit CoM shift never reaches '
+        'the edge, so the pose does nothing. Feet are pinned in a narrow base and the hip slide '
+        'is clamped against the measured [x_min, x_max] every frame.',
+    ),
+    (
+        'the two newer physics emotes stay registered',
+        "{ id: 'edgerope',  label: 'card-edge tightrope',   dur: 2.6, face: 'flat' },",
+        None,
+        'an emote id with no EMOTES entry never reaches the perform block and its foot override '
+        'never runs, so the pose silently does nothing.',
+    ),
+    (
         'the pose button turns him to face the camera first',
         'spider.faceCam = { id: id || null, t: 0 };',
         None,
