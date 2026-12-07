@@ -121,12 +121,12 @@ function rgbaParse(str) {
 let W = 0, H = 0, DPR = 1;
 const CAM_BASE = 700;
 const WIDE_TILT = 0.18;
-/* THE DEFAULT VIEW HAS TO SHOW THE GRAPH, NOT JUST THE SPIDER. At 2.05 the visible
-   field was about 3,100 units wide while the cards are roughly 3,800 apart, so most
-   of the time the frame held the spider and empty wall and there was literally nothing
-   to click - which reads as broken clicking. At 2.9 the field is about 4,400 units: a
-   neighbour is normally in frame, and he is still the subject. */
-const FOLLOW_ZOOM = 2.9;
+/* THE FOLLOW SHOT IS THE SUBJECT, NOT THE ROOM. This is the Canvas build's number and it was
+   2.05 until it was raised to 2.9 to make off-screen cards clickable - which made the default
+   view broad and distant, and he reads as a small thing in a large room instead of the subject
+   of the shot. Reaching a distant card is the wheel's job (it travels properly now, and the
+   far end frames the whole wall); being close enough to see him is the default's job. */
+const FOLLOW_ZOOM = 2.05;
 
 let camZoom = FOLLOW_ZOOM, camZoomTarget = FOLLOW_ZOOM, wideZoom = FOLLOW_ZOOM * 1.8;
 let wideMode = false, wideMix = 0, motionZoom = 0, emoteZoom = 0, flatTilt = 0;
@@ -197,33 +197,16 @@ const cam = {
       aimY = lerp(aimY, spider.silk.anchor.y, 0.10);
     }
 
-    /* A FLOOR SHOT THAT STILL SHOWS THE GRAPH. The card wall starts at y = 2,466 and the
-       floor is at y = 0, so a spider walking the floor is about four card-heights below the
-       nearest thing he can be sent to. The follow shot aims AT HIM, which on the floor means
-       pitching down at the ground: the whole graph leaves the top of the frame. Measured over
-       22 seconds, that left 0% of walking frames and 0% of jumping frames containing even one
-       clickable card - the picture was floor and nothing else, and clicking it could not do
-       anything, because there was nothing there to click.
-
-       So when he is below the graph, aim at the midpoint between him and the bottom row and
-       pull back just far enough for both to fit. It is a bias, not a mode: it fades in over
-       ~900 units of clearance, it only ever pulls BACK (a user who has zoomed out further
-       keeps their framing), and it is gone the moment he is up on the wall. */
-    const cardLo = cardBandLo();
-    if (cardLo < 1e8) {
-      const gap = cardLo - spider.pos.y;
-      floorMix += (clamp((gap - 380) / 900, 0, 1) - floorMix) * Math.min(1, dt * 2.6);
-      if (floorMix > 0.002) {
-        const top = spider.pos.y - 500, bot = cardLo + 300;
-        /* the field height at the wall is 2 * H * CAM_BASE * zoom * tan(0.47) / lensRef(),
-           so the zoom that fits `span` is the inverse of that. */
-        const span = Math.max(600, bot - top) * 1.12;
-        const zoomFor = span * lensRef() / (2 * H * CAM_BASE * Math.tan(0.47));
-        effZoom = lerp(effZoom, Math.max(effZoom, zoomFor), floorMix);
-        aimY += ((top + bot) * 0.5 - aimY) * floorMix;
-      }
-    }
-    lastEffZoom = effZoom;
+    /* THE CAMERA IS THE SUBJECT AGAIN. When he walks the floor, the card wall is ~2,500 above
+       him, so a follow shot aimed at him has nothing clickable in frame. That was solved here by
+       pulling back and lifting the aim until the graph fitted - at floor level that is ~4.5x the
+       follow distance, which made him a dot, killed the cinematic zoom-in during the lesson, and
+       turned the default view into a wide establishing shot. Measured: effZoom 13.2, camera
+       9,268 units away, on load.
+       Reverted to the Canvas build's behaviour: the default shot is close on him. Reaching the
+       wall is the wheel's job (it travels properly and the far end frames every card), and the
+       card-centre markers plus the 170px magnet make a card clickable once it is in sight. */
+    floorMix = 0;    lastEffZoom = effZoom;
 
     const tx = aimX, ty = aimY, tz = aimZ;
     const followRate = fast ? 22.0 : 8.5;
@@ -660,7 +643,7 @@ const spider = {
   /* PETTING AND POINTING. strobe is the gentle glow after a touch on the abdomen; walkGoal is
      a CLICKED destination on the floor (as opposed to the mouse simply being nearby); inspect
      is the beat after he arrives, where he stops and looks at the spot instead of wandering off. */
-  strobe: 0, walkGoal: null, inspect: null, legs: []
+  strobe: 0, walkGoal: null, inspect: null, faceStep: null, legs: []
 };
 
 for (let i = 0; i < 8; i++) {
@@ -3528,10 +3511,35 @@ function step(dt, time) {
           wantSpeed = 300 * SP_S;
         }
       } else if (pointer.attention > 0.35 && pointer.hover === node && pointer.wallHit) {
-        const toM = V.sub(pointer.wallHit, spider.pos), tangM = V.sub(toM, V.mul(bb.u, V.dot(toM, bb.u))), dM = V.len(tangM);
-        if (dM > 20) spider.fwd = rotateInPlane(bb.f, V.mul(tangM, 1 / dM), bb.u, PERCH_TURN * dt);
-        if (dM > 110 * SP_S) wantSpeed = 195 * SP_S;
-        else { wantSpeed = 0; lockedFeet = true; wantJaw = 0.35 + Math.sin(time * 16) * 0.25; }
+        /* ANY FACE OF THIS CARD, NOT JUST THE ONE HE IS ON. The follow target used to be
+           projected into the CURRENT face plane, so pointing at the top or a side of the same
+           card did nothing at all - he circled the boundary of one face forever. Now the point
+           is resolved to the face it actually lies on, and if that is a different face he walks
+           to the shared edge, steps over it, and carries on following. */
+        const wantFace = faceNormalAt(node, pointer.wallHit);
+        if (Math.abs(V.dot(wantFace, bb.u)) < 0.95) {
+          if (!spider.faceStep || spider.faceStep.node !== node || Math.abs(V.dot(spider.faceStep.n, wantFace)) < 0.95) {
+            spider.faceStep = { node, n: wantFace, edge: sharedEdgePoint(node, bb.u, wantFace, pointer.wallHit) };
+          }
+          const toEdge = V.sub(spider.faceStep.edge, spider.pos), dE = V.len(toEdge);
+          if (dE > 70 * SP_S) {
+            const tangE = V.sub(toEdge, V.mul(bb.u, V.dot(toEdge, bb.u)));
+            if (V.len(tangE) > 1) spider.fwd = rotateInPlane(bb.f, V.norm(tangE), bb.u, PERCH_TURN * dt);
+            wantSpeed = 190 * SP_S;
+          } else {
+            /* step over the edge onto the new face - same card, new up */
+            spider.up = V.norm(spider.faceStep.n);
+            spider.pos = V.add(spider.faceStep.edge, V.mul(spider.up, STAND));
+            seatAllFeet();
+            spider.faceStep = null;
+          }
+        } else {
+          spider.faceStep = null;
+          const toM = V.sub(pointer.wallHit, spider.pos), tangM = V.sub(toM, V.mul(bb.u, V.dot(toM, bb.u))), dM = V.len(tangM);
+          if (dM > 20) spider.fwd = rotateInPlane(bb.f, V.mul(tangM, 1 / dM), bb.u, PERCH_TURN * dt);
+          if (dM > 110 * SP_S) wantSpeed = 195 * SP_S;
+          else { wantSpeed = 0; lockedFeet = true; wantJaw = 0.35 + Math.sin(time * 16) * 0.25; }
+        }
       } else if (spider.perchAction === 'munch') {
         wantSpeed = 0; lockedFeet = true; spider.biteClock += dt; wantJaw = 0.45 + 0.45 * Math.sin(time * 28);
         if (spider.biteClock > 0.24) {
@@ -4693,6 +4701,29 @@ function fireUpdate(dt) {
 
 function isHot(id) { const u = fire.hot[id]; return u !== undefined && u > timeNow; }
 
+/* WHICH FACE OF A CARD IS THAT POINT ON? Nearest box face to the point, in normalised box
+   space, so the biggest component wins. */
+function faceNormalAt(node, p) {
+  const hw = node.w * 0.5, hh = node.h * 0.5;
+  const dx = (p.x - node.x) / hw, dy = (p.y - node.y) / hh, dz = (p.z - WALL_Z) / BOX_HD;
+  const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
+  if (ax >= ay && ax >= az) return { x: Math.sign(dx) || 1, y: 0, z: 0 };
+  if (ay >= az) return { x: 0, y: Math.sign(dy) || 1, z: 0 };
+  return { x: 0, y: 0, z: Math.sign(dz) || 1 };
+}
+
+/* The point on the edge two faces share that is nearest the mouse - the place he steps over. */
+function sharedEdgePoint(node, n1, n2, p) {
+  const ext = { x: node.w * 0.5, y: node.h * 0.5, z: BOX_HD };
+  const c = { x: node.x, y: node.y, z: WALL_Z };
+  const out = { x: p.x, y: p.y, z: p.z };
+  for (const a of ['x', 'y', 'z']) {
+    const s = Math.abs(n1[a]) > 0.5 ? n1[a] : (Math.abs(n2[a]) > 0.5 ? n2[a] : 0);
+    out[a] = s ? c[a] + Math.sign(s) * ext[a] : clamp(p[a], c[a] - ext[a], c[a] + ext[a]);
+  }
+  return out;
+}
+
 function edgeCurve(A, B, t) {
   const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2 + Math.abs(A.x - B.x) * 0.045, u = 1 - t;
   return { x: u*u*A.x + 2*u*t*mx + t*t*B.x, y: u*u*A.y + 2*u*t*my + t*t*B.y, z: WALL_Z - 2 };
@@ -5691,8 +5722,11 @@ function resize() {
   /* the neighbour rule puts the next card's near edge exactly ON the frame edge, so
      in practice the wide shot still read as one card. Carry it 35% further so a
      neighbour is properly inside the frame, and let the clamp reach that far. */
-  const needWide = Math.max((2 * COL_PITCH - NODE_W) / fieldW0, (2 * ROW_PITCH - NODE_H) / fieldH0) * 1.35;
-  wideZoom = FOLLOW_ZOOM * clamp(needWide, 1.6, 3.4);
+  /* WIDE IS FOLLOW, FURTHER OUT - matched to the Canvas build. The port had drifted to a 1.35
+     factor on needWide and a 1.6..3.4 clamp ON TOP of a 2.9 follow, so `wide` was 9.9 - more
+     than twice the Canvas shot and most of the reason the scene read as distant. */
+  const needWide = Math.max((2 * COL_PITCH - NODE_W) / fieldW0, (2 * ROW_PITCH - NODE_H) / fieldH0);
+  wideZoom = FOLLOW_ZOOM * clamp(needWide, 1.35, 2.6);
   if (wideMode && camZoomTarget <= wideZoom * 1.02) { camZoomTarget = wideZoom; camZoom = wideZoom; }
 }
 
@@ -6170,6 +6204,8 @@ window.__hop = () => { keyboardHop(); return spider.mode; };
 /* picking, for tests and for anything that wants to hit-test the wall */
 window.__pick = (sx, sy) => { const n = pickNode(sx, sy); return { id: n ? n.id : null, hit: pointer.wallHit }; };
 window.__bodyHit = (sx, sy) => spiderBodyHit(sx, sy);
+window.__faceAt = (nodeId, p) => faceNormalAt(nodeById[nodeId], p);
+window.__edgeOf = (nodeId, n1, n2, p) => sharedEdgePoint(nodeById[nodeId], n1, n2, p);
 window.__ground = (sx, sy) => groundHit(sx, sy);
 window.__touch = (part) => reactToTouch({ part: part || 'abdomenFront', leg: 0, point: bodyCenter() });
 window.__walkTo = (x, z) => { spider.walkGoal = { x, z }; if (spider.mode !== 'walk') landOnGround(x, z); return { mode: spider.mode, goal: spider.walkGoal }; };

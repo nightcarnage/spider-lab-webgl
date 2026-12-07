@@ -299,6 +299,37 @@ WEBGL_RULES = [
         'all 18 emotes survived the port and the AI still picks them, but the button that used '
         'to play one on demand went missing and with it the only way for a person to see them.',
     ),
+    (
+        'the follow shot stays the Canvas build near shot',
+        'const FOLLOW_ZOOM = 2.05;',
+        'const FOLLOW_ZOOM = 2.9;',
+        'the default view is the subject, not the room. It was raised to 2.9 to make off-screen '
+        'cards clickable, which made him a small thing in a large room and killed the cinematic '
+        'zoom-in. Reaching the wall is the wheel\'s job.',
+    ),
+    (
+        'wide is follow-further-out, matched to the Canvas build',
+        'wideZoom = FOLLOW_ZOOM * clamp(needWide, 1.35, 2.6);',
+        'clamp(needWide, 1.6, 3.4)',
+        'a 1.35 factor on needWide PLUS a 1.6..3.4 clamp on top of a 2.9 follow put `wide` at '
+        '9.9 - twice the Canvas shot, and most of why the scene read as distant.',
+    ),
+    (
+        'the camera does not pull back to frame the graph',
+        'floorMix = 0;',
+        'floorMix += (clamp((gap - 380) / 900, 0, 1) - floorMix)',
+        'framing the card wall from the floor needed ~4.5x the follow distance: effZoom 13.2 and '
+        'the camera 9,268 units away on load, with the aim lifted so he sat at the bottom edge. '
+        'Reach the wall with the wheel; keep the shot on him.',
+    ),
+    (
+        'the mouse can lead him onto any face of a card',
+        'const wantFace = faceNormalAt(node, pointer.wallHit);',
+        None,
+        'the follow target used to be projected into the CURRENT face plane, so pointing at the '
+        'top or a side of the same card did nothing and he circled one face boundary forever. '
+        'He now walks to the shared edge, steps over and keeps following.',
+    ),
 ]
 
 CANVAS_RULES = [
