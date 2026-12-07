@@ -120,7 +120,12 @@ function rgbaParse(str) {
 let W = 0, H = 0, DPR = 1;
 const CAM_BASE = 700;
 const WIDE_TILT = 0.18;
-const FOLLOW_ZOOM = 2.05;
+/* THE DEFAULT VIEW HAS TO SHOW THE GRAPH, NOT JUST THE SPIDER. At 2.05 the visible
+   field was about 3,100 units wide while the cards are roughly 3,800 apart, so most
+   of the time the frame held the spider and empty wall and there was literally nothing
+   to click - which reads as broken clicking. At 2.9 the field is about 4,400 units: a
+   neighbour is normally in frame, and he is still the subject. */
+const FOLLOW_ZOOM = 2.9;
 
 let camZoom = FOLLOW_ZOOM, camZoomTarget = FOLLOW_ZOOM, wideZoom = FOLLOW_ZOOM * 1.8;
 let wideMode = false, wideMix = 0, motionZoom = 0, emoteZoom = 0, flatTilt = 0;
@@ -172,7 +177,7 @@ const cam = {
     wideMix += ((wideMode ? 1 : 0) - wideMix) * Math.min(1, dt * (wideMode ? 5.5 : 3.2));
     const e = smooth(clamp(wideMix, 0, 1));
     const aspectPull = portraitPull();
-    const effZoom = clamp((camZoom + (motionZoom + emoteZoom) * (1 - e)) * aspectPull, 0.9, 400);
+    let effZoom = clamp((camZoom + (motionZoom + emoteZoom) * (1 - e)) * aspectPull, 0.9, 400);
 
     const lead = fast ? 0.10 : 0.03;
     let aimX = spider.pos.x + spider.vel.x * lead;
@@ -184,6 +189,34 @@ const cam = {
       aimY = lerp(aimY, spider.silk.anchor.y, 0.10);
     }
 
+    /* A FLOOR SHOT THAT STILL SHOWS THE GRAPH. The card wall starts at y = 2,466 and the
+       floor is at y = 0, so a spider walking the floor is about four card-heights below the
+       nearest thing he can be sent to. The follow shot aims AT HIM, which on the floor means
+       pitching down at the ground: the whole graph leaves the top of the frame. Measured over
+       22 seconds, that left 0% of walking frames and 0% of jumping frames containing even one
+       clickable card - the picture was floor and nothing else, and clicking it could not do
+       anything, because there was nothing there to click.
+
+       So when he is below the graph, aim at the midpoint between him and the bottom row and
+       pull back just far enough for both to fit. It is a bias, not a mode: it fades in over
+       ~900 units of clearance, it only ever pulls BACK (a user who has zoomed out further
+       keeps their framing), and it is gone the moment he is up on the wall. */
+    const cardLo = cardBandLo();
+    if (cardLo < 1e8) {
+      const gap = cardLo - spider.pos.y;
+      floorMix += (clamp((gap - 380) / 900, 0, 1) - floorMix) * Math.min(1, dt * 2.6);
+      if (floorMix > 0.002) {
+        const top = spider.pos.y - 500, bot = cardLo + 300;
+        /* the field height at the wall is 2 * H * CAM_BASE * zoom * tan(0.47) / lensRef(),
+           so the zoom that fits `span` is the inverse of that. */
+        const span = Math.max(600, bot - top) * 1.12;
+        const zoomFor = span * lensRef() / (2 * H * CAM_BASE * Math.tan(0.47));
+        effZoom = lerp(effZoom, Math.max(effZoom, zoomFor), floorMix);
+        aimY += ((top + bot) * 0.5 - aimY) * floorMix;
+      }
+    }
+    lastEffZoom = effZoom;
+
     const tx = aimX, ty = aimY, tz = aimZ;
     const followRate = fast ? 22.0 : 8.5;
     const k = 1 - Math.exp(-followRate * dt);
@@ -193,7 +226,14 @@ const cam = {
 
     if (!wideMode && e < 0.1 && spider.mode !== 'silk') {
       const maxLag = 120 * effZoom;
-      const dx = spider.pos.x - nx, dy = spider.pos.y - ny;
+      /* The clamp is measured against the AIM, not against the spider. Its job is to stop the
+         follow easing falling too far behind him, and it used to compare against his position
+         directly - which meant that the moment the floor bias lifted the aim toward the graph,
+         the clamp decided the aim was badly wrong and dragged it back down to him, undoing the
+         bias and leaving the wall off the top of the screen again. Measuring against the aim
+         keeps the original behaviour exactly (they are the same point when there is no bias)
+         while letting a deliberate bias survive. */
+      const dx = tx - nx, dy = ty - ny;
       const err = Math.hypot(dx, dy);
       if (err > maxLag) {
         const pull = (err - maxLag) / err;
@@ -213,8 +253,14 @@ const cam = {
     this.tx = nx; this.ty = ny; this.tz = nz;
 
     const liftMul = performing ? 125 : 178;
-    const lift = liftMul * effZoom * (1 - e) + WIDE_TILT * CAM_BASE * effZoom * e
-      + flatTilt * 0.42 * CAM_BASE * effZoom * (1 - e);
+    /* THE LIFT IS A PITCH. `lift` raises the eye above the aim point, so it decides how far
+       DOWN the camera looks - and at the zoom the floor bias asks for, that downward pitch is
+       what kept throwing the wall out of the top of the frame even after the aim point had
+       been lifted to the midpoint. Flatten it while the bias is active: on the floor he
+       should be seen level against the graph, not from an aerial. */
+    const liftFlat = 1 - 0.72 * floorMix;
+    const lift = (liftMul * effZoom * (1 - e) + WIDE_TILT * CAM_BASE * effZoom * e
+      + flatTilt * 0.42 * CAM_BASE * effZoom * (1 - e)) * liftFlat;
     const atLift = (performing ? 28 : (18 + 45 * (effZoom - 1))) * (1 - e);
     const kickX = (Math.random() - 0.5) * this.kick;
     const kickY = (Math.random() - 0.5) * this.kick;
@@ -273,11 +319,12 @@ const cam = {
 };
 
 function groundHit(sx, sy) {
-  const d = cam.ray(sx, sy);
+  const C = pickCamera();
+  const d = C.ray(sx, sy);
   if (d.y > -0.05) return null;
-  const t = (FLOOR_Y - cam.eye.y) / d.y;
+  const t = (FLOOR_Y - C.eye.y) / d.y;
   if (t <= 0 || t > 27500) return null;
-  return { x: cam.eye.x + d.x * t, y: FLOOR_Y, z: cam.eye.z + d.z * t };
+  return { x: C.eye.x + d.x * t, y: FLOOR_Y, z: C.eye.z + d.z * t };
 }
 
 function lensRef() {
@@ -3998,6 +4045,45 @@ function edgeCurve(A, B, t) {
   return { x: u*u*A.x + 2*u*t*mx + t*t*B.x, y: u*u*A.y + 2*u*t*my + t*t*B.y, z: WALL_Z - 2 };
 }
 
+/* THE PICK MUST USE THE CAMERA THAT DREW THE PIXELS. The follow camera moves every
+   frame, and during a swing or a zoom it moves a lot, so between the frame you looked at
+   and the moment your click is handled the camera has already changed. Picking with the
+   live camera meant the hit test ran against a frame that had not been drawn yet - so a
+   card you could plainly see could miss by tens of pixels, or a neighbour could win
+   instead. The camera is snapshotted at the end of every render and everything that asks
+   "what is under the cursor" - picking, hovering, ground hits - uses that snapshot. What
+   you see and what you hit are then the same picture. */
+let pickCam = null;
+function snapshotPickCam() {
+  pickCam = {
+    eye: { x: cam.eye.x, y: cam.eye.y, z: cam.eye.z },
+    fwd: { x: cam.fwd.x, y: cam.fwd.y, z: cam.fwd.z },
+    right: { x: cam.right.x, y: cam.right.y, z: cam.right.z },
+    up: { x: cam.up.x, y: cam.up.y, z: cam.up.z },
+    f: cam.f,
+    proj: cam.proj, ray: cam.ray
+  };
+}
+/* proj and ray are the camera's own methods. Calling them on the snapshot makes them read
+   the snapshot's vectors, while W and H - which only change on resize - come from the
+   module scope exactly as they did when the frame was drawn. */
+function pickCamera() { return pickCam || cam; }
+
+/* The bottom edge of the card wall, worked out once. The camera uses it to decide whether
+   the spider is below the graph - see the floor-shot bias in cam.update. */
+let CARD_BAND_LO = 1e9;
+function cardBandLo() {
+  if (CARD_BAND_LO < 1e8) return CARD_BAND_LO;
+  let y = 1e9;
+  for (const n of graph.nodes) y = Math.min(y, n.y - n.h * 0.5);
+  if (graph.nodes.length) CARD_BAND_LO = y;
+  return CARD_BAND_LO;
+}
+/* floorMix lives beside the camera because it is camera state: how much of the floor-shot
+   bias is currently applied, and the zoom that bias produced. Both are exposed through
+   __floor() so the framing can be measured instead of eyeballed. */
+let floorMix = 0, lastEffZoom = 0;
+
 function pickNode(sx, sy) {
   /* ANY FACE, NOT JUST THE FRONT. This used to intersect the click ray with the plane
      z = WALL_Z + BOX_HD and test the card rectangles there, which only ever answers
@@ -4005,14 +4091,15 @@ function pickNode(sx, sy) {
      at all, because the ray never met that plane inside the rectangle. It is a slab
      test against the card's own solid now, so every face is clickable and the nearest
      solid along the ray wins. */
-  const d = cam.ray(sx, sy);
+  const C = pickCamera();
+  const d = C.ray(sx, sy);
   let best = null, bestT = Infinity;
   for (const n of graph.nodes) {
     const hw = n.w * 0.5, hh = n.h * 0.5;
     const bx = n.x + (n.ox || 0), by = n.y + (n.oy || 0);
     const lo = [bx - hw, by - hh, WALL_Z - BOX_HD];
     const hi = [bx + hw, by + hh, WALL_Z + BOX_HD];
-    const o = [cam.eye.x, cam.eye.y, cam.eye.z];
+    const o = [C.eye.x, C.eye.y, C.eye.z];
     const dd = [d.x, d.y, d.z];
     let t0 = 0, t1 = Infinity, ok = true;
     for (let i = 0; i < 3; i++) {
@@ -4028,9 +4115,9 @@ function pickNode(sx, sy) {
   }
   if (best) {
     pointer.wallHit = {
-      x: cam.eye.x + d.x * bestT,
-      y: cam.eye.y + d.y * bestT,
-      z: cam.eye.z + d.z * bestT
+      x: C.eye.x + d.x * bestT,
+      y: C.eye.y + d.y * bestT,
+      z: C.eye.z + d.z * bestT
     };
   }
   /* AND A MAGNET, because a slab hit is not the same as an intended click. Zoomed out
@@ -4041,10 +4128,15 @@ function pickNode(sx, sy) {
      every zoom and on every face. */
   let near = null, nearD = Infinity;
   for (const n of graph.nodes) {
-    const p = cam.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z });
+    const p = C.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z });
     if (!p) continue;
     const dd = Math.hypot(p.x - sx, p.y - sy);
-    const rad = Math.max(24, (n.w * 0.5) * cam.f / Math.max(6, p.z) * 0.8);
+    /* 24px is the marker's own size, and the radius is deliberately generous: a click
+       should ALWAYS resolve to the card you were plainly aiming at. With a tight
+       radius, missing a two-pixel card by a few pixels did nothing at all, and "I
+       cannot click nodes" is exactly what that feels like. The hover highlight uses
+       this same call, so whatever would be picked is always lit up before you click. */
+    const rad = Math.max(170, (n.w * 0.5) * C.f / Math.max(6, p.z) * 0.8);
     if (dd < rad && dd < nearD) { nearD = dd; near = n; }
   }
   return near || best;
@@ -4322,6 +4414,20 @@ function buildNodeBoxes3() {
     const backC = [0.016, 0.030, 0.036, 1.0];
     const rim = [g[0], g[1], g[2], 0.02];
     pushNodeSlab3(bx, by, a, b, rx, ry, dd, sideC, topC, botC, topC, backC, rim);
+    /* A CARD YOU CANNOT SEE IS A CARD YOU CANNOT CLICK. At the follow distance the
+       visible field is about 3,000 units wide and cards are roughly 3,800 apart, so
+       most of the time there is simply no card under the cursor - which reads exactly
+       like "clicking is broken". When a card projects smaller than a comfortable
+       target, a marker is drawn at its centre at a FLOORED pixel size, just in front
+       of its face so it is never swallowed by its own slab. It is the same colour as
+       the card's group, so the wall still reads as a map. */
+    if (c) {
+      const halfPx = a * (cam.f / Math.max(6, c.z));
+      if (halfPx < 26) {
+        const size = clamp(halfPx * 0.55, 4.5, 13);
+        ptVerts.push(bx, by, WALL_Z + BOX_HD + 6, size, g[0], g[1], g[2], 0.42 + 0.35 * (1 - clamp(halfPx / 26, 0, 1)));
+      }
+    }
   }
 }
 
@@ -4532,6 +4638,7 @@ function drawNodesWebGL() {
          load       - the card he is standing on breathes, slowly
          impact     - flash, glow and the passing shockwave drive it toward white-green */
     const hot = isHot(n.id);
+    const hovered = pointer.hover === n;
     const gg = GROUP_RGB[n.group] || [0.47, 0.78, 0.67];
     const prox = clamp(1 - (Math.hypot(n.x - spider.pos.x, n.y - spider.pos.y) - 500) / 2400, 0, 1);
     const onIt = (spider.mode === 'perch' && spider.perchNode === n) ? (0.5 + 0.5 * Math.sin(timeNow * 2.1)) : 0;
@@ -4553,6 +4660,11 @@ function drawNodesWebGL() {
       ba = Math.max(ba, 0.34 + 0.34 * prox);
     }
     if (onIt > 0) ba = Math.max(ba, 0.55 + 0.25 * onIt);
+    /* THE CARD UNDER THE CURSOR SAYS SO. Without this there is no way to tell a card
+       that will take the click from empty wall, and "I cannot click nodes" is
+       indistinguishable from "there is nothing there". White-hot, full alpha, plus a
+       second ring just outside it. */
+    if (hovered) { br = 1.0; bgc = 1.0; bbc = 0.92; ba = 1.0; }
     if (act > 0.01) {
       br += (0.91 - br) * act; bgc += (1.0 - bgc) * act; bbc += (0.97 - bbc) * act;
       ba = Math.max(ba, 0.55 + 0.45 * act);
@@ -4566,6 +4678,7 @@ function drawNodesWebGL() {
       for (let i = 0; i < r.length; i++) pushLine3(r[i], r[(i + 1) % r.length], col);
     };
     pushRing(2.6, [br, bgc, bbc, ba]);
+    if (hovered) pushRing(6.5, [br, bgc, bbc, 0.55]);
     if (act > 0.05) {
       pushRing(8, [br, bgc, bbc, ba * 0.45 * act]);
       pushRing(15, [br, bgc, bbc, ba * 0.22 * act]);
@@ -4899,6 +5012,10 @@ function render(time) {
   ctx.clearRect(0, 0, W, H);
   drawDebugOverlayHUD();
   drawLessonBubbleHUD();
+
+  /* Everything that hit-tests a screen position captures the camera HERE, after the
+     picture has been drawn with it. */
+  snapshotPickCam();
 }
 
 /* ---------------- lifecycle & controls ---------------- */
@@ -4993,7 +5110,14 @@ canvas.addEventListener('wheel', e => {
      a floor so a slow wheel still travels. */
   const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? Math.max(1, H) : 1);
   const dy = clamp(e.deltaY * unit, -900, 900) || (e.deltaY > 0 ? 40 : -40);
-  zoomBy(Math.exp(dy * 0.0021));
+  /* AND A FLOOR ON THE STEP. Normalising deltaMode still leaves the wildly different
+     magnitudes alone: a precision wheel sends 3-pixel deltas, a notched one sends 100,
+     so the same gesture moved the zoom 1% or 23%. Below about 8% per event the wheel
+     feels stuck, and "it will not zoom out far enough" is what stuck feels like. Every
+     event now travels at least 8% and at most 1.4x. */
+  let f = Math.exp(dy * 0.0021);
+  f = f > 1 ? Math.max(f, 1.08) : Math.min(f, 1 / 1.08);
+  zoomBy(clamp(f, 1 / 1.4, 1.4));
 }, { passive: false });
 
 /* HOW FAR OUT THE WHEEL CAN GO. A fixed multiple of the wide shot is wrong because
@@ -5258,6 +5382,20 @@ window.__rec = {
 };
 /* driving him by hand: plan to a card, and read back the inputs he was given */
 window.__planTo = (id, why) => planTo(nodeById[id], why || 'api');
+window.__zoomCap = () => zoomCap();
+window.__floor = () => ({
+  mix: +floorMix.toFixed(3), lo: cardBandLo(), y: Math.round(spider.pos.y),
+  effZoom: +lastEffZoom.toFixed(2), userZoom: +camZoom.toFixed(2), mode: spider.mode
+});
+window.__sproj = (p) => pickCamera().proj(p);
+window.__cardsOnScreen = () => {
+  let n = 0;
+  for (const nd of graph.nodes) {
+    const p = pickCamera().proj({ x: nd.x + (nd.ox || 0), y: nd.y + (nd.oy || 0), z: WALL_Z });
+    if (p && p.x > 4 && p.x < W - 4 && p.y > 4 && p.y < H - 4) n++;
+  }
+  return n;
+};
 window.__goal = () => brain.goal ? { to: brain.goal.node.id, legs: brain.goal.legs, secs: +(timeNow - brain.goal.t).toFixed(1) } : null;
 window.__input = () => ({ keys: Object.assign({}, input.keys), dir: inputDirCamera() });
 window.__hop = () => { keyboardHop(); return spider.mode; };
