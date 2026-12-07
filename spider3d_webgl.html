@@ -3955,20 +3955,114 @@ function buildNodeBoxes3() {
   }
 }
 
+/* A WIDE, ADDITIVE RIBBON IN SCREEN SPACE. GL will not widen a line past one device
+   pixel, so every "glowing strand" has to be a quad. These go into boneHalo, which is
+   already drawn with blendFunc(SRC_ALPHA, ONE) after the limbs - the same additive
+   pass the Canvas build gets from globalCompositeOperation='lighter'. halfPx is a
+   HALF width in CSS pixels, matching the bone ribbon convention. */
+function pushGlowRibbon(A, B, halfPx, col) {
+  const q = [0, 1, 2, 2, 1, 3];
+  for (const sd of q) {
+    boneHalo.push(
+      A.x, A.y, A.z, B.x, B.y, B.z, halfPx, halfPx, sd,
+      col[0], col[1], col[2], col[3], col[0], col[1], col[2], col[3]
+    );
+  }
+}
+
+/* NEON SILK, rebuilt in 3D. This is the Canvas build's drawElectric: a hanging
+   quadratic, three additive layers (9.5px halo, 3.4px glow, 1.25px core), two crackle
+   filaments that re-strike a few times a second from a QUANTISED time seed - so they
+   snap rather than shimmer - and two sparks running the strand.
+   The port had this as two one-pixel straight lines per web: no sag curve, no glow,
+   no crackle, no sparks, no pulse. That is the whole of what a web was. */
+function pushElectric3(A, B, alpha, bowPx, widthMul) {
+  if (alpha <= 0.01) return;
+  const dAB = V.sub(B, A);
+  const len = V.len(dAB);
+  if (!(len > 1)) return;
+  const dir = V.mul(dAB, 1 / len);
+  let perp = V.cross(dir, cam.fwd);
+  if (V.len(perp) < 1e-4) perp = V.cross(dir, cam.up);
+  if (V.len(perp) < 1e-4) return;
+  perp = V.norm(perp);
+  const mA = cam.proj(V.lerp(A, B, 0.5));
+  const wpp = (mA ? mA.z : 2000) / cam.f;          /* world units per screen pixel */
+  /* the sag, and the screen-space bow the live thread gets when it is loaded */
+  const ctl = V.add(V.lerp(A, B, 0.5), V.mul({ x: 0, y: 1, z: 0 }, -Math.min(180, len * 0.06)));
+  const ctrl = bowPx ? V.add(ctl, V.mul(perp, bowPx * wpp)) : ctl;
+  const pt = (t) => {
+    const it = 1 - t;
+    return V.add(V.mul(A, it * it), V.add(V.mul(ctrl, 2 * it * t), V.mul(B, t * t)));
+  };
+  const pulse = 0.86 + 0.14 * Math.sin(timeNow * 7.3 + len * 0.01);
+  const N = 10;
+  const layers = [
+    [4.75 * widthMul, 0.60 * pulse * 0.24, 0.549, 1.0, 0.102],
+    [1.70 * widthMul, 0.85 * pulse * 0.34, 0.729, 1.0, 0.251],
+    [0.63 * widthMul, 1.00 * 0.98, 0.933, 1.0, 0.769]
+  ];
+  for (const L of layers) {
+    const a = L[1] * alpha;
+    if (a <= 0.002) continue;
+    for (let i = 0; i < N; i++) {
+      pushGlowRibbon(pt(i / N), pt((i + 1) / N), L[0], [L[2], L[3], L[4], a]);
+    }
+  }
+  const seed = Math.floor(timeNow * 17) * 3.71;
+  for (let f = 0; f < 2; f++) {
+    const a = alpha * (f ? 0.34 : 0.46) * pulse;
+    if (a <= 0.01) continue;
+    const col = f ? [0.882, 1.0, 0.353, a] : [1.0, 1.0, 0.745, a];
+    let prev = pt(0);
+    for (let i = 1; i <= 7; i++) {
+      const t = i / 7;
+      let p = pt(t);
+      if (i < 7) {
+        const j = Math.sin(seed + i * 2.7 + f * 5.1) * 43758.5453;
+        const off = ((j - Math.floor(j)) - 0.5) * 15 * (1 - Math.abs(t - 0.5) * 1.2);
+        p = V.add(p, V.mul(perp, off * wpp));
+      }
+      pushLine3(prev, p, col);
+      prev = p;
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    const t = (timeNow * 1.35 + i * 0.47) % 1;
+    /* nudged toward the camera: the glow ribbons are drawn in the additive bone pass,
+       which writes depth, so a spark coplanar with its own strand would be rejected */
+    const raw = pt(t);
+    const p = V.add(raw, V.mul(V.norm(V.sub(cam.eye, raw)), wpp * 4));
+    ptVerts.push(p.x, p.y, p.z, 10.4 * widthMul, 0.627, 1.0, 0.157, alpha * 0.45 * pulse);
+    ptVerts.push(p.x, p.y, p.z, 3.4 * widthMul, 0.965, 1.0, 0.808, alpha * 0.95);
+  }
+}
+
 function buildWebsAndRings3() {
   if (showWebs) {
     for (const w of persistentWebs) {
       const hot = (w.idA && isHot(w.idA)) || (w.idB && isHot(w.idB));
-      const mid = V.lerp(w.a, w.b, 0.5);
-      mid.y -= Math.min(180, V.dist(w.a, w.b) * 0.06);
-      const col = hot ? [0.745, 1.0, 0.353, 0.55] : [0.588, 0.902, 0.314, 0.16];
-      pushLine3(w.a, mid, col);
-      pushLine3(mid, w.b, col);
+      if (hot) {
+        /* a live strand carries current: crackle, sparks and the full glow */
+        pushElectric3(w.a, w.b, 1.0, 0, 1.0);
+      } else {
+        /* a dead strand is the same hanging curve, drawn faint and quiet */
+        const mid = V.lerp(w.a, w.b, 0.5);
+        const ctl = V.add(mid, V.mul({ x: 0, y: 1, z: 0 }, -Math.min(180, V.dist(w.a, w.b) * 0.06)));
+        const col = [0.588, 0.902, 0.314, 0.13];
+        let prev = w.a;
+        const N = 8;
+        for (let i = 1; i <= N; i++) {
+          const t = i / N, it = 1 - t;
+          const p = V.add(V.mul(w.a, it * it), V.add(V.mul(ctl, 2 * it * t), V.mul(w.b, t * t)));
+          pushLine3(prev, p, col);
+          prev = p;
+        }
+      }
     }
   }
   for (const fw of fadingWebs) {
-    const a = clamp(fw.life / fw.maxLife, 0, 1) * 0.85;
-    pushLine3(fw.a, fw.b, [0.933, 1.0, 0.769, a]);
+    pushElectric3(fw.a, fw.b, clamp(fw.life / fw.maxLife, 0, 1) * 0.85, 0, 0.85);
   }
 
   let anchor = null;
@@ -3979,8 +4073,13 @@ function buildWebsAndRings3() {
   }
   if (anchor) {
     const s = spinneretWorld();
-    pushLine3(anchor, s, [0.933, 1.0, 0.769, 0.98]);
-    ptVerts.push(anchor.x, anchor.y, anchor.z, 12, 0.941, 1.0, 0.784, 0.98);
+    /* twang: a taut rope that was just loaded rings for a beat */
+    const tw = Math.max(0, (spider.silk ? spider.silk.twang : 0) || 0);
+    const bow = tw > 0.01 ? Math.sin(timeNow * 46) * 26 * tw : 0;
+    pushElectric3(anchor, s, 1.0, bow, 1.1);
+    /* the anchor end burns brighter than the spinneret */
+    ptVerts.push(anchor.x, anchor.y, anchor.z, 13.2, 0.667, 1.0, 0.196, 0.55 * 0.85);
+    ptVerts.push(anchor.x, anchor.y, anchor.z, 5.2, 0.941, 1.0, 0.784, 0.98);
   }
 
   for (const r of airRings) {
