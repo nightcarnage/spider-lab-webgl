@@ -757,9 +757,19 @@ const MOOD_WEIGHTS = {
   hungry:  { travel: 0.28, emote: 0.06, hang: 0.04, rest: 0.06, stunt: 0.20, hunt: 0.36 }
 };
 const MOOD_LABEL = { curious: 'curious', showoff: 'showing off', lazy: 'lazy', hungry: 'hunting' };
-const brain = { mood: 'curious', moodUntil: 0, intent: 'getting his bearings', intentAt: 0, stuntAt: -99, lastStunt: '', lastEmote: '', beats: [] };
+const brain = { mood: 'curious', moodUntil: 0, intent: 'getting his bearings', intentAt: 0, stuntAt: -99, lastStunt: '', lastEmote: '', beats: [], weights: null, recentTargets: [], recentRoutes: [], routeLog: [], lastRouteKind: '' };
 
-function brainSetMood(m) { brain.mood = m; brain.moodUntil = timeNow + 16 + Math.random() * 26; }
+/* THE SAME MOOD SHOULD NOT PLAY OUT THE SAME WAY TWICE: each mood instance gets its
+   own jittered temperament, so 'curious' leans toward travel one moment and toward
+   stunts the next. */
+function brainSetMood(m) {
+  brain.mood = m;
+  brain.moodUntil = timeNow + 14 + Math.random() * 30;
+  const base = MOOD_WEIGHTS[m] || MOOD_WEIGHTS.curious;
+  const w = {};
+  for (const k in base) w[k] = base[k] * (0.55 + Math.random() * 0.90);
+  brain.weights = w;
+}
 function brainWeighted(obj) {
   let tot = 0; for (const k in obj) tot += obj[k];
   let r = Math.random() * tot;
@@ -780,13 +790,19 @@ function brainPickTarget(fromNode) {
       if (other && nodeById[other] && !seen.has(other)) { seen.add(other); pool.push(nodeById[other]); }
     }
   }
-  const usable = pool.filter(n => n !== brain.lastTarget);
-  const list = usable.length ? usable : pool;
-  if (list.length && Math.random() < 0.88) {
-    const near = list.filter(n => Math.hypot(n.x - spider.pos.x, n.y - spider.pos.y) < SINGLE_WEB_MAX);
-    const pickPool = near.length && Math.random() < 0.85 ? near : list;
+  /* and not the five places he was just at: a spider that walks back to the same
+     neighbour every time is a state machine, not an animal */
+  const recent = brain.recentTargets || [];
+  const fresh = pool.filter(n => n !== brain.lastTarget && recent.indexOf(n.id) < 0);
+  const list = fresh.length ? fresh : pool.filter(n => n !== brain.lastTarget);
+  const order = list.length ? list : pool;
+  if (order.length && Math.random() < 0.88) {
+    const near = order.filter(n => Math.hypot(n.x - spider.pos.x, n.y - spider.pos.y) < SINGLE_WEB_MAX);
+    const pickPool = near.length && Math.random() < 0.85 ? near : order;
     const n = pickPool[(Math.random() * pickPool.length) | 0];
     brain.lastTarget = n;
+    brain.recentTargets.unshift(n.id);
+    if (brain.recentTargets.length > 5) brain.recentTargets.length = 5;
     return n;
   }
   return pickNextNode(fromNode);
@@ -802,18 +818,93 @@ function brainPickEmote(node) {
   return pick.id;
 }
 
+/* ---------------- ROUTE COOLNESS ----------------
+   Getting from one card to another can be done many ways, and the way IS the
+   content: a silk arc across two columns is the reason to watch him, a crawl is the
+   reason to look away. The route is not rolled, it is scored - the coolest feasible
+   move wins most of the time, with variety from a shallow weight over the top three
+   and a penalty for repeating the trick he just used. */
+const ROUTE_COOL = {
+  slingshot: 1.00, silk: 0.92, apex: 0.90, walljump: 0.82,
+  spring: 0.74, dash: 0.66, flip: 0.58, starfish: 0.48,
+  jump: 0.34, climb: 0.10
+};
+const ROUTE_AIR = { slingshot: 1, silk: 1, apex: 1, walljump: 1 };
+
+function routeCandidates(node) {
+  const out = [];
+  if (!node) return out;
+  const perch = spider.mode === 'perch';
+  const dxAbs = Math.abs(node.x - spider.pos.x), dy = node.y - spider.pos.y;
+  const land = { x: node.x, y: node.y + node.h * 0.5 + STAND, z: WALL_Z + BOX_HD + STAND };
+  const dist = V.dist(spider.pos, land);
+  const onTop = spider.up.y > 0.70;
+  const webReady = timeNow - spider.lastWebShot > 1.2;
+  const add = (kind, run) => out.push({ kind, cool: ROUTE_COOL[kind], run });
+  if (perch) add('climb', () => { crawlToNode(node); return true; });
+  if (!perch) return out;
+  if (webReady && dxAbs > 2400 && dxAbs < 7200 && Math.abs(spider.up.y) > 0.35) add('slingshot', () => startSlingshot(node));
+  if (webReady && dist > 1100) add('silk', () => { spider.lastWebShot = -10; startSilkChain(node); return true; });
+  if (dxAbs > 2600 && dist > 3800) add('apex', () => !!startSpunt(node));
+  if (Math.abs(spider.up.y) < 0.6 && dxAbs > 2100 && dxAbs < 4800 && Math.abs(dy) < 900) add('walljump', () => startWallJump(node));
+  if (onTop && dy > -300 && dxAbs < 3600) add('spring', () => startSpringJump(node));
+  if (dxAbs > 900 && dxAbs < 3200 && Math.abs(dy) < 900) add('dash', () => startDash(node));
+  if (dist < 2600) {
+    add('flip', () => { requestJump(land.x, land.y, land.z, node, 'flip'); return true; });
+    add('starfish', () => { requestJump(land.x, land.y, land.z, node, 'starfish'); return true; });
+    add('jump', () => { requestJump(land.x, land.y, land.z, node); return true; });
+  }
+  return out;
+}
+
+function routePick(node, opts) {
+  opts = opts || {};
+  let cands = routeCandidates(node);
+  if (opts.minCool !== undefined) cands = cands.filter(c => c.cool >= opts.minCool);
+  if (!cands.length) return null;
+  for (const c of cands) {
+    let s = c.cool;
+    if (c.kind === brain.lastRouteKind) s *= 0.50;
+    if (brain.recentRoutes.indexOf(c.kind) >= 0) s *= 0.82;
+    if (opts.showy) s *= ROUTE_AIR[c.kind] ? 1.30 : 0.90;
+    if (opts.direct) s *= ROUTE_AIR[c.kind] ? 0.90 : 1.05;
+    c.score = s * (0.90 + Math.random() * 0.20);
+  }
+  cands.sort((a, b) => b.score - a.score);
+  const W = [0.74, 0.19, 0.07];
+  let r = Math.random(), first = cands[0];
+  for (let i = 0; i < cands.length && i < W.length; i++) {
+    if (i > 0 && cands[i].score < cands[0].score * 0.62) break;
+    r -= W[i];
+    if (r <= 0) { first = cands[i]; break; }
+  }
+  const order = [first].concat(cands.filter(c => c !== first));
+  for (const c of order) {
+    let ok = false;
+    try { ok = c.run() !== false; } catch (e) { ok = false; }
+    if (!ok) continue;
+    brain.lastRouteKind = c.kind;
+    brain.recentRoutes.unshift(c.kind);
+    if (brain.recentRoutes.length > 3) brain.recentRoutes.length = 3;
+    brain.routeLog.push({ t: +timeNow.toFixed(1), to: node.id, kind: c.kind, cool: c.cool, score: +c.score.toFixed(3), chosen: c === first });
+    if (brain.routeLog.length > 60) brain.routeLog.shift();
+    return c.kind;
+  }
+  return null;
+}
+
 function brainChooseTravel(node) {
   if (!node || spider.mode !== 'perch') return false;
-  const dxAbs = Math.abs(node.x - spider.pos.x), dy = node.y - spider.pos.y;
-  const onTop = spider.up.y > 0.70, cooledDown = timeNow - brain.stuntAt > 5.5;
-  const keen = brain.mood === 'showoff' ? 0.75 : (brain.mood === 'lazy' ? 0.12 : 0.40);
-  if (!cooledDown || Math.random() > keen) return false;
-  if (onTop && dy > -300 && dxAbs < 3600 && startSpringJump(node)) { brain.stuntAt = timeNow; brain.lastStunt = 'spring'; brainIntent('spring', `spring to [${node.id}]`); return true; }
-  if (dxAbs > 900 && dxAbs < 3200 && Math.abs(dy) < 900 && startDash(node)) { brain.stuntAt = timeNow; brain.lastStunt = 'dash'; brainIntent('dash', `dash to [${node.id}]`); return true; }
-  if (Math.abs(spider.up.y) < 0.6 && dxAbs > 2100 && dxAbs < 4800 && Math.abs(dy) < 700 && startWallJump(node)) { brain.stuntAt = timeNow; brain.lastStunt = 'walljump'; brainIntent('walljump', `wall jump to [${node.id}]`); return true; }
-  if (dxAbs > 2600 && Math.hypot(node.x - spider.pos.x, dy) > 3800 && startSpunt(node)) { brain.stuntAt = timeNow; brain.lastStunt = 'apex'; brainIntent('apex stunt', `stunt over [${node.id}]`); return true; }
-  if (dxAbs > 2400 && dxAbs < 7200 && startSlingshot(node)) { brain.stuntAt = timeNow; brain.lastStunt = 'slingshot'; brainIntent('slingshot', `slingshot to [${node.id}]`); return true; }
-  return false;
+  if (timeNow - brain.stuntAt < 5.5) return false;
+  const showy = brain.mood === 'showoff';
+  const keen = showy ? 0.92 : (brain.mood === 'lazy' ? 0.26 : 0.60);
+  if (Math.random() > keen) return false;
+  const kind = routePick(node, { showy, minCool: showy ? 0.55 : 0.30 });
+  if (!kind) return false;
+  brain.stuntAt = timeNow;
+  brain.lastStunt = kind;
+  brainIntent(kind, `${kind} to [${node.id}]`);
+  return true;
 }
 
 function brainQueueBeats(list, gap = 0.95) { brain.beats = list.slice(); brain.beatGap = gap; brain.beatAt = timeNow + gap; }
@@ -843,7 +934,7 @@ function brainOnLand(node, stomp) {
 
 function brainChoosePerchAction(node) {
   if (brain.beats.length) return;
-  const what = brainWeighted(MOOD_WEIGHTS[brain.mood] || MOOD_WEIGHTS.curious);
+  const what = brainWeighted(brain.weights || MOOD_WEIGHTS[brain.mood] || MOOD_WEIGHTS.curious);
   if (what === 'hunt') { const t = brainPickTarget(node); if (t) { brainIntent('hunting', `stalking the fly via [${t.id}]`); travelToNode(t); return; } }
   if (what === 'emote') { const id = brainPickEmote(node); if (playEmote(id, false)) { brainIntent('emote', id); return; } }
   if (what === 'hang') { spider.perchAction = 'toUnderside'; spider.undersideT = 0; brainIntent('hanging', `crawling under [${node.id}]`); return; }
@@ -1114,19 +1205,17 @@ function placeOnNode(node) {
   cam.tx = spider.pos.x; cam.ty = spider.pos.y; cam.tz = spider.pos.z;
 }
 
+/* travel for a lesson: the coolest route, not a dice roll. A lesson is a performance
+   and the way he gets to the next card is part of it. Every candidate is a single
+   move that ENDS on the target card, so nothing can stop halfway. */
 function lessonGoTo(node) {
   if (!node) return;
   const p = { x: node.x, y: node.y, z: WALL_Z + BOX_HD + STAND };
   if (spider.mode === 'walk') { spider.lastWebShot = -10; startSilkChain(node); return; }
   if (spider.mode !== 'perch') return;
-  const dist = V.dist(spider.pos, p), dxAbs = Math.abs(node.x - spider.pos.x), dy = node.y - spider.pos.y;
-  if (dy < -700 && dxAbs < 2400) { requestJump(p.x, p.y, p.z, node, 'starfish'); return; }
+  if (routePick(node, { direct: true, minCool: ROUTE_COOL.flip })) return;
+  const dist = V.dist(spider.pos, p), dy = node.y - spider.pos.y;
   if (dist > 2400 || dy > 950) { spider.lastWebShot = -10; startSilkChain(node); return; }
-  const r = Math.random();
-  if (r < 0.22 && spider.up && Math.abs(spider.up.y) > 0.9) { executeJump(p.x, p.y, p.z, node, 'spring'); return; }
-  if (r < 0.40) { requestJump(p.x, p.y, p.z, node, 'flip'); return; }
-  if (r < 0.55) { requestJump(p.x, p.y, p.z, node, 'starfish'); return; }
-  if (r < 0.66) { startDash(node); return; }
   requestJump(p.x, p.y, p.z, node);
 }
 
@@ -1201,6 +1290,52 @@ function lessonClimbOnTop() {
   spider.perchAction = 'toTop'; spider.actionTimer = 999;
 }
 
+/* THE MARK. The approach is different every beat - different route, different
+   landing, different spot on the card - but the moment he starts talking is
+   repeatable: top face, the beat's standing point, square to the lens within that
+   beat's yaw offset, feet down, dead still. */
+function lessonMarkPose() {
+  const n = lesson.node;
+  if (!n) return null;
+  const j = lesson.jitter || { dx: 0, dz: 0, yaw: 0, pitch: 0, roll: 0 };
+  return { x: n.x + j.dx, y: n.y + n.h * 0.5 + STAND, z: WALL_Z + j.dz, yaw: j.yaw };
+}
+
+/* MOVE THE WHOLE ANIMAL, FEET INCLUDED. Easing spider.pos alone leaves the planted
+   feet behind, the hips walk away from their own legs, and the bone ribbons drawn
+   hip-to-foot come away from the body - the legs detach while he slides onto the
+   mark. Translating the footholds by the same delta keeps the pose rigid. */
+function lessonShiftBody(dx, dy, dz) {
+  if (!dx && !dy && !dz) return;
+  spider.pos.x += dx; spider.pos.y += dy; spider.pos.z += dz;
+  const moved = new Set();
+  for (const leg of spider.legs) {
+    for (const p of [leg.foot, leg.footN, leg.start, leg.startN, leg.goal, leg.goalN, leg.ideal]) {
+      if (!p || moved.has(p)) continue;
+      moved.add(p);
+      p.x += dx; p.y += dy; p.z += dz;
+    }
+  }
+}
+
+function lessonSnapToMark() {
+  const n = lesson.node, mark = lessonMarkPose();
+  if (!mark || !n) return;
+  spider.mode = 'perch';
+  spider.perchNode = n;
+  spider.perchAction = 'roam';
+  spider.actionTimer = 999;
+  spider.pos = { x: mark.x, y: mark.y, z: mark.z };
+  spider.up = { x: 0, y: 1, z: 0 };
+  spider.vel = { x: 0, y: 0, z: 0 };
+  spider.speed = 0;
+  let want = lessonFaceWant();
+  want = V.norm(rotAxis(want, spider.up, mark.yaw));
+  const flat = V.sub(want, V.mul(spider.up, V.dot(want, spider.up)));
+  if (V.len(flat) > 1e-3) spider.fwd = V.norm(flat);
+  seatAllFeet();
+}
+
 function lessonTick(dt) {
   if (!lesson.active) return;
   if (lesson.awaitDrop) {
@@ -1225,6 +1360,11 @@ function lessonTick(dt) {
       const want = lessonFaceWant(), bb = baseBasis(), facing = V.dot(bb.f, want);
       if (spider.pos.y < FLOOR_Y + STAND + 4) spider.pos.y = FLOOR_Y + STAND;
       if (facing > 0.965 || lesson.t > 3.2) {
+        /* the floor mark: feet down, exactly square to the lens, no residual drift */
+        spider.pos.y = FLOOR_Y + STAND;
+        const groundFlat = V.sub(want, V.mul(spider.up, V.dot(want, spider.up)));
+        if (V.len(groundFlat) > 1e-3) spider.fwd = V.norm(groundFlat);
+        spider.speed = 0;
         lesson.phase = 'talk'; lesson.t = 0; lesson.shown = 0;
         brainIntent('teaching', `lesson ${lesson.i + 1}/${LESSON.beats.length} · the floor`);
         return;
@@ -1279,8 +1419,16 @@ function lessonTick(dt) {
   }
 
   if (lesson.phase === 'settle') {
+    /* the settle beat is also the business of stepping onto the mark, so the snap at
+       the end is a rounding rather than a teleport */
     spider.speed = 0;
+    const mark = lessonMarkPose();
+    if (mark) {
+      const k = 1 - Math.exp(-7 * dt);
+      lessonShiftBody((mark.x - spider.pos.x) * k, (mark.y - spider.pos.y) * k, (mark.z - spider.pos.z) * k);
+    }
     if (lesson.t > ((lesson.jitter && lesson.jitter.settle) || 0.55)) {
+      lessonSnapToMark();
       lesson.phase = 'talk'; lesson.t = 0; lesson.shown = 0;
       brainIntent('teaching', `lesson ${lesson.i + 1}/${LESSON.beats.length} · [${lesson.node.id}]`);
       if (b.gate) { matrixCascade(lesson.node); shakeNode(lesson.node, 12); }
@@ -1667,15 +1815,25 @@ function pickNextNode(exclude, preferFar = false) {
   return pool[(Math.random() * pool.length) | 0];
 }
 
-function travelToNode(node) {
+/* the direct way, with no route choice in it: what 'climb' means, kept separate so
+   the crawl candidate can never call the scorer and pick itself */
+function crawlToNode(node) {
   const targetPt = { x: node.x, y: node.y, z: WALL_Z + BOX_HD + STAND };
   const dist = V.dist(spider.pos, targetPt), dy = node.y - spider.pos.y, dxAbs = Math.abs(node.x - spider.pos.x);
-  if (brainChooseTravel(node)) return;
   if (dy < -700 && dxAbs < 2400) { requestJump(targetPt.x, targetPt.y, targetPt.z, node, 'starfish'); return; }
-  if (dist > 2600 || dy > 950) {
-    if (spider.mode === 'perch' && dist > 3800 && Math.random() < 0.1 && startSpunt(node)) return;
-    startSilkChain(node);
-  } else requestJump(targetPt.x, targetPt.y, targetPt.z, node);
+  if (dist > 2600 || dy > 950) startSilkChain(node);
+  else requestJump(targetPt.x, targetPt.y, targetPt.z, node);
+}
+
+/* EVERY TRIP IS A ROUTE: the same scorer the staged tricks use picks the coolest
+   feasible move, so a short trip is a flip rather than a shuffle and a long one is
+   an arc. The old hard-coded behaviour survives as the 'climb' candidate. */
+function travelToNode(node) {
+  if (brainChooseTravel(node)) return;
+  if (spider.mode === 'perch' && routePick(node, { minCool: ROUTE_COOL.jump })) return;
+  brain.routeLog.push({ t: +timeNow.toFixed(1), to: node.id, kind: 'climb', cool: ROUTE_COOL.climb, score: 0, chosen: false });
+  if (brain.routeLog.length > 60) brain.routeLog.shift();
+  crawlToNode(node);
 }
 
 /* ---------------- gait updater ---------------- */
@@ -2651,9 +2809,12 @@ const boneProg = linkProgram(
    attribute vec4 aStroke;
    uniform mat4 uVP;
    uniform vec2 uRes;
+   uniform float uZBias;
    varying vec4 vFill;
    varying vec4 vStroke;
    varying float vEdge;
+   varying float vHalfW;
+   varying float vAcross;
    void main(){
      vec4 cA = uVP * vec4(aA, 1.0);
      vec4 cB = uVP * vec4(aB, 1.0);
@@ -2675,15 +2836,28 @@ const boneProg = linkProgram(
      vFill = aFill;
      vStroke = aStroke;
      vEdge = abs(mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0);
-     gl_Position = vec4(baseClip.xy + ndcOff * baseClip.w, baseClip.z, baseClip.w);
+     /* +1 on one shoulder, -1 on the other, and the half-width in pixels, so the
+        fragment stage can work out how far it is from the edge of the ribbon */
+     vHalfW = w;
+     vAcross = mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0;
+     gl_Position = vec4(baseClip.xy + ndcOff * baseClip.w, baseClip.z - uZBias * baseClip.w, baseClip.w);
    }`,
   `precision mediump float;
    varying vec4 vFill;
    varying vec4 vStroke;
    varying float vEdge;
+   varying float vHalfW;
+   varying float vAcross;
    void main(){
      float border = smoothstep(0.55, 0.98, vEdge);
      vec4 col = mix(vFill, vStroke, border * vStroke.a);
+     /* ONE PIXEL OF FEATHER ON EVERY RIBBON EDGE. A bright band thinner than a pixel
+        otherwise rasterises as a dotted line: the quad only covers the pixels whose
+        centres it happens to cross, which is exactly the stipple the Canvas build
+        never shows because ctx.stroke() antialiases. Distance to the edge is
+        (1-|across|) * halfWidth pixels, and alpha ramps over the last one. */
+     float fromEdge = (1.0 - abs(vAcross)) * max(vHalfW, 0.0);
+     col.a *= clamp(fromEdge + 0.5, 0.0, 1.0);
      gl_FragColor = col;
    }`
 );
@@ -2840,7 +3014,16 @@ function bakeNodeTextures() {
 /* Geometry collectors flushed per frame into WebGL 1 buffers */
 const meshVerts = []; /* 14 floats per vertex: x,y,z, nx,ny,nz, r,g,b,a, er,eg,eb,ea */
 const lineVerts = []; /* 7 floats per vertex: x,y,z, r,g,b,a */
-const boneVerts = []; /* 18 floats per vertex: ax,ay,az, bx,by,bz, w1,w2, side, fr,fg,fb,fa, sr,sg,sb,sa */
+/* THE THREE RIBBONS OF A BONE ARE COPLANAR, SO THEY MUST NOT DEPEND ON DEPTH.
+   Halo, stroke and fill are three quads over the same segment at the same world
+   position, offset only sideways in screen space. Their interpolated depth differs
+   by a few ulps across each quad's own barycentric grid, so with LEQUAL they fight
+   pixel by pixel: the dark fill punched bright-green dashes and notches out of the
+   stroke, which is the "legs wide in the wrong places" that kept coming back no
+   matter how the widths were tuned. One array per layer, drawn in order with an
+   explicit clip-space depth bias, removes the contest entirely. */
+const boneLayers = [[], [], []]; /* 0 halo, 1 bright edge, 2 dark fill */
+const BONE_ZBIAS = [0, 4e-6, 8e-6]; /* NDC; later layers sit in front */
 const ptVerts = [];   /* 8 floats per vertex: x,y,z, size, r,g,b,a */
 
 function pushLine3(a, b, rgba) {
@@ -2886,15 +3069,26 @@ function pushBone3(A, B, w1, w2, min1, min2, strokeCol) {
      all four vertices, so every fragment took the stroke colour and the legs came
      out as solid green tubes. Draw the stroke ribbon slightly wider, then the fill
      ribbon inside it. */
-  const cw = clamp(0.34 * (sw1 + sw2), 0.30, 2.2);
+  /* A DEVICE PIXEL IS THE FLOOR, AND THE EDGE MUST CARRY THE LIMB. The Canvas
+     formula bottoms out at a 0.30px hairline and 0.34*(sw1+sw2) at a distance,
+     because ctx.stroke() antialiases that into a soft line that still reads as a
+     leg. GL rasterises the same 0.78px band into hard single pixels with the dark
+     core - a colour that is almost exactly this port's card colour - between them,
+     so the limb reads as two floating hairlines and, at small sizes, as a dotted
+     one. Floored at 1.2px the bright band is not lost, the core stays thin, and the
+     leg reads as the solid outlined line the Canvas build draws. Verified against
+     the fill painted pure red: the ribbon is continuous, only the contrast was
+     wrong. */
+  const cw = clamp(0.34 * (sw1 + sw2), 1.2, 2.2);
   const halo = [st[0] * 0.55, st[1] * 0.55, st[2] * 0.55, 0.15];
-  const ribbon = (o1, o2, c) => {
+  const ribbon = (o1, o2, c, layer) => {
     const q = [
       [A, B, o1, o2, 0], [A, B, o1, o2, 1], [A, B, o1, o2, 2],
       [A, B, o1, o2, 2], [A, B, o1, o2, 1], [A, B, o1, o2, 3]
     ];
+    const dst = boneLayers[layer];
     for (const [pA, pB, ww1, ww2, sd] of q) {
-      boneVerts.push(
+      dst.push(
         pA.x, pA.y, pA.z, pB.x, pB.y, pB.z, ww1, ww2, sd,
         c[0], c[1], c[2], c[3], c[0], c[1], c[2], c[3]
       );
@@ -2908,10 +3102,36 @@ function pushBone3(A, B, w1, w2, min1, min2, strokeCol) {
        stroke : the path stroked at lineWidth cw, so it sits on the edge, from
                 sw - cw/2 to sw + cw/2
      Draw order is the Canvas order: halo under, then stroke, then fill inside. */
+  /* THE CANVAS STROKE IS A BAND, NOT A QUAD. ctx.stroke() on the bone path paints
+     cw/2 either side of the silhouette edge; the fill stays visible inside it. So the
+     way to reproduce it with quads is a solid bright quad out to sw + cw/2 and then
+     the dark fill quad back over the middle, out to sw - cw/2 - leaving a band cw
+     wide on each edge and a dark core of 2*(sw - cw/2). The fill MUST be last or the
+     bright quad paints over its own interior and the leg becomes a solid green tube.
+     Order is therefore halo, bright, dark, with the depth bias making that order
+     deterministic instead of a per-pixel fight. */
+  /* THE OUTLINE IS A LINE, NOT A QUAD. This is the bug that kept coming back. A
+     ribbon a pixel or two wide is a QUAD, and a narrow quad crossing pixel columns
+     at an angle only covers the pixels whose centres it happens to hit - so the
+     bright edge rasterises as a dotted line, and with the dark core sitting at
+     almost exactly the card's own colour the limb disappears into two floating
+     hairlines. The Canvas build never has this problem because it STROKES the path:
+     ctx.stroke() is antialiased and gap-free. The GL analogue of a stroke is a
+     gl.LINES primitive - guaranteed to rasterise as a connected 1px line - so the
+     bright edge is emitted as two OFFSET LINES, one on each silhouette, laid on the
+     quad's own boundary. The fill stays a quad, the halo stays a quad. */
   const haloHalf = (s, c) => s + c * 1.35;
-  ribbon(haloHalf(sw1, cw), haloHalf(sw2, cw), halo);
-  ribbon(sw1 + cw * 0.5, sw2 + cw * 0.5, st);
-  ribbon(Math.max(0.35, sw1 - cw * 0.5), Math.max(0.35, sw2 - cw * 0.5), fill);
+  ribbon(haloHalf(sw1, cw), haloHalf(sw2, cw), halo, 0);
+  ribbon(sw1, sw2, fill, 2);
+  /* one line per silhouette: (A+,B+) and (A-,B-), sides 0/2 and 1/3 */
+  boneLayers[1].push(
+    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 0, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3],
+    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 2, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3]
+  );
+  boneLayers[1].push(
+    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 1, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3],
+    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 3, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3]
+  );
 }
 
 function addPart3(c, f, u, r, sx, sy, sz, col, edge) {
@@ -3706,7 +3926,9 @@ function render(time) {
 
   meshVerts.length = 0;
   lineVerts.length = 0;
-  boneVerts.length = 0;
+  boneLayers[0].length = 0;
+  boneLayers[1].length = 0;
+  boneLayers[2].length = 0;
   ptVerts.length = 0;
 
   buildGrid3();
@@ -3770,7 +3992,7 @@ function render(time) {
   }
 
   /* Pass 5: screen-space-extruded 3D bones & mandibles */
-  if (boneVerts.length) {
+  if (boneLayers[0].length || boneLayers[1].length || boneLayers[2].length) {
     gl.useProgram(boneProg);
     gl.uniformMatrix4fv(gl.getUniformLocation(boneProg, 'uVP'), false, cam.vp);
     /* uRes is CSS PIXELS, not backing-store pixels. cam.f, cam.proj and every
@@ -3791,15 +4013,23 @@ function render(time) {
     gl.enableVertexAttribArray(aW1); gl.enableVertexAttribArray(aW2);
     gl.enableVertexAttribArray(aSd); gl.enableVertexAttribArray(aFl); gl.enableVertexAttribArray(aSt);
     gl.bindBuffer(gl.ARRAY_BUFFER, boneBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(boneVerts), gl.DYNAMIC_DRAW);
-    gl.vertexAttribPointer(aA, 3, gl.FLOAT, false, 68, 0);
-    gl.vertexAttribPointer(aB, 3, gl.FLOAT, false, 68, 12);
-    gl.vertexAttribPointer(aW1, 1, gl.FLOAT, false, 68, 24);
-    gl.vertexAttribPointer(aW2, 1, gl.FLOAT, false, 68, 28);
-    gl.vertexAttribPointer(aSd, 1, gl.FLOAT, false, 68, 32);
-    gl.vertexAttribPointer(aFl, 4, gl.FLOAT, false, 68, 36);
-    gl.vertexAttribPointer(aSt, 4, gl.FLOAT, false, 68, 52);
-    gl.drawArrays(gl.TRIANGLES, 0, boneVerts.length / 17);
+    const uZBiasLoc = gl.getUniformLocation(boneProg, 'uZBias');
+    for (let layer = 0; layer < 3; layer++) {
+      const arr = boneLayers[layer];
+      if (!arr.length) continue;
+      gl.uniform1f(uZBiasLoc, BONE_ZBIAS[layer]);
+      gl.blendFunc(gl.SRC_ALPHA, layer === 0 ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
+      gl.vertexAttribPointer(aA, 3, gl.FLOAT, false, 68, 0);
+      gl.vertexAttribPointer(aB, 3, gl.FLOAT, false, 68, 12);
+      gl.vertexAttribPointer(aW1, 1, gl.FLOAT, false, 68, 24);
+      gl.vertexAttribPointer(aW2, 1, gl.FLOAT, false, 68, 28);
+      gl.vertexAttribPointer(aSd, 1, gl.FLOAT, false, 68, 32);
+      gl.vertexAttribPointer(aFl, 4, gl.FLOAT, false, 68, 36);
+      gl.vertexAttribPointer(aSt, 4, gl.FLOAT, false, 68, 52);
+      gl.drawArrays(layer === 1 ? gl.LINES : gl.TRIANGLES, 0, arr.length / 17);
+    }
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.disableVertexAttribArray(aA); gl.disableVertexAttribArray(aB);
     gl.disableVertexAttribArray(aW1); gl.disableVertexAttribArray(aW2);
     gl.disableVertexAttribArray(aSd); gl.disableVertexAttribArray(aFl); gl.disableVertexAttribArray(aSt);
@@ -3992,6 +4222,36 @@ window.__emoteById = (id) => playEmote(id, true);
 window.__lesson = () => ({ active: lesson.active, i: lesson.i, phase: lesson.phase, node: lesson.node ? lesson.node.id : null, of: LESSON.beats.length, act: lessonActName(), say: lesson.text, shown: Math.round(lesson.shown), talk: +spider.talkAmt.toFixed(2), gate: lessonBeat() && lessonBeat().gate ? lessonBeat().gate.name : null });
 window.__lessonStart = () => { startLesson(); return window.__lesson(); };
 window.__lessonStop = () => { lessonStop(false); return true; };
+window.__layerCounts = () => boneLayers.map(a => a.length);
+/* Ribbons are screen-space: a bone's half-width is in pixels, its length is also in
+   pixels, and nothing stops the first from exceeding the second. When a leg points
+   at the lens its projected length collapses toward zero while `w` stays large (z is
+   small, so w1*f/z is large), and the quad becomes a slab whose orientation is
+   decided by a nearly-zero vector - legs that bulge and flip direction with the pose.
+   This reports how often that happens, so the fix can be measured and not guessed. */
+window.__boneStats = () => {
+  const rows = [];
+  const src = boneLayers[2];
+  const n = Math.floor(src.length / 17);
+  for (let i = 0; i + 5 < n; i += 6) {
+    const o = i * 17;
+    const A = { x: src[o], y: src[o + 1], z: src[o + 2] };
+    const B = { x: src[o + 3], y: src[o + 4], z: src[o + 5] };
+    const w1 = src[o + 6], w2 = src[o + 7];
+    const p1 = cam.proj(A), p2 = cam.proj(B);
+    if (!p1 || !p2) continue;
+    const l = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const w = Math.max(w1, w2);
+    rows.push({ l: +l.toFixed(1), w: +w.toFixed(1), ratio: l > 0.05 ? +(w / l).toFixed(2) : 999 });
+  }
+  rows.sort((a, b) => b.ratio - a.ratio);
+  return { total: rows.length, over1: rows.filter(r => r.ratio > 1).length, worst: rows.slice(0, 5) };
+};
+window.__routes = () => ({
+  log: brain.routeLog.slice(), lastKind: brain.lastRouteKind,
+  recent: brain.recentRoutes.slice(), recentTargets: brain.recentTargets.slice(),
+  mark: lesson.active ? lessonMarkPose() : null, phase: lesson.phase
+});
 window.__lessonGo = (i) => { if (!lesson.active) startLesson(); lessonEnter(i); return window.__lesson(); };
 window.__lessonNext = () => { lessonEnter(lesson.i + 1); return window.__lesson(); };
 window.__cute = (id) => { if (id === 'off') { cute.id = null; spider.hatScratch = 0; } else { cute.id = id; cute.t = 0; cute.dur = (CUTE_IDLES.find(c => c.id === id) || CUTE_IDLES[0]).dur; } return { id: cute.id, t: cute.t }; };
