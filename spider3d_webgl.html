@@ -614,7 +614,11 @@ const hat = {
 
 function hatAnchorWorld() {
   const bb = bodyBasis(), bc = bodyCenter();
-  return V.add(V.add(bc, V.mul(bb.f, 20 * SP_S)), { x: 0, y: 40 * SP_S, z: 0 });
+  /* ON HIS BACK, ALONG HIS OWN UP. This used to add (0,40,0), a world-vertical
+     offset: it only sat on his back while he was the right way up, so once he
+     latched onto a side face or hung under a card the anchor stayed in the air
+     behind him while he turned underneath it. */
+  return V.add(V.add(bc, V.mul(bb.f, 20 * SP_S)), V.mul(bb.u, 40 * SP_S));
 }
 function hatWear() {
   hat.state = 'worn'; hat.tip = 0; hat.ang = 0; hat.angVel = 0;
@@ -3017,9 +3021,14 @@ function pushHat3() {
   let c, U, F;
   if (hat.state === 'worn' || hat.state === 'tipped') {
     c = hatAnchorWorld();
-    U = { x: 0, y: 1, z: 0 };
+    /* THE HAT RIDES THE BODY. Its axis is his dorsal axis and its facing is his
+       forward flattened into that plane, so it pitches, rolls and spins with him.
+       It was pinned to world +Y, which meant a kept hat stayed level while he hung
+       under a card, climbed a wall or rolled through a flip - the brim always
+       parallel to the floor, as if it were floating over him rather than on him. */
+    U = V.norm(bb.u);
     F = V.sub(bb.f, V.mul(U, V.dot(bb.f, U)));
-    F = V.len(F) > 1e-3 ? V.norm(F) : { x: 0, y: 0, z: 1 };
+    F = V.len(F) > 1e-3 ? V.norm(F) : V.norm(V.cross(U, bb.r));
     if (hat.tip > 0) {
       const r = V.norm(V.cross(U, F));
       U = V.norm(rotAxis(U, r, -hat.tip * 1.05));
