@@ -2583,23 +2583,37 @@ const meshProg = linkProgram(
    attribute vec4 aCol;
    attribute vec4 aEdge;
    uniform mat4 uVP;
+   uniform vec3 uLight;
+   uniform vec3 uEye;
    varying vec4 vCol;
    varying vec4 vEdge;
    varying float vShade;
-   uniform vec3 uLight;
+   varying float vRim;
    void main(){
      vCol = aCol;
      vEdge = aEdge;
-     vShade = 0.30 + 0.70 * abs(dot(normalize(aNorm), normalize(uLight)));
+     vec3 n = normalize(aNorm);
+     vec3 L = normalize(uLight);
+     vec3 V = normalize(uEye - aPos);
+     /* key from the light, a cool fill from the other side, and a rim that picks the
+        silhouette out of a near-black wall. abs() was the whole problem: it made a
+        face pointing away from the light as bright as one pointing at it, so nothing
+        had a direction and every solid read flat. */
+     float key = max(dot(n, L), 0.0);
+     float fill = max(dot(n, normalize(vec3(-L.x * 0.8, 0.55, -L.z * 0.8))), 0.0) * 0.42;
+     vShade = 0.16 + 0.84 * min(1.0, key + fill);
+     vRim = pow(1.0 - max(dot(n, V), 0.0), 2.6);
      gl_Position = uVP * vec4(aPos, 1.0);
    }`,
   `precision mediump float;
    varying vec4 vCol;
    varying vec4 vEdge;
    varying float vShade;
+   varying float vRim;
    void main(){
-     vec3 base = vCol.rgb * (0.52 + 0.68 * vShade);
+     vec3 base = vCol.rgb * vShade;
      vec3 col = mix(base, vEdge.rgb, vEdge.a);
+     col += mix(vCol.rgb, vEdge.rgb, 0.5) * vRim * 0.40;
      gl_FragColor = vec4(col, vCol.a);
    }`
 );
@@ -2713,10 +2727,17 @@ const ptBuf = gl.createBuffer();
 
 /* Bake offscreen textures for all 50 nodes so 3D cards have crisp typography & badges in WebGL */
 const nodeTexMap = {};
+/* POWER-OF-TWO, ALWAYS. The card art is 512x300, so it is drawn into the top of a
+   512x512 canvas and the quads map v to CARD_V. A 512x300 texture is NPOT, and in
+   WebGL 1 an NPOT texture is INCOMPLETE unless it is filtered without mipmaps AND
+   wrapped with CLAMP_TO_EDGE - an incomplete texture samples as (0,0,0,1), which is
+   an opaque black card with the type gone. That is exactly what the whole wall did. */
+const CARD_TEX_W = 512, CARD_TEX_H = 512, CARD_ART_H = 300;
+const CARD_V = CARD_ART_H / CARD_TEX_H;
 function bakeNodeTextures() {
-  const cw = 512, ch = 300;
+  const cw = CARD_TEX_W, ch = CARD_ART_H;
   const off = document.createElement('canvas');
-  off.width = cw; off.height = ch;
+  off.width = CARD_TEX_W; off.height = CARD_TEX_H;
   const ox = off.getContext('2d');
 
   const rrPath = (x, y, w, h, r) => {
@@ -2737,10 +2758,10 @@ function bakeNodeTextures() {
 
   for (const n of graph.nodes) {
     const col = GROUP_COL[n.group] || 'rgba(120,200,170,0.8)';
-    ox.clearRect(0, 0, cw, ch);
+    ox.clearRect(0, 0, CARD_TEX_W, CARD_TEX_H);
     const pad = 12, r = 34;
     rrPath(pad, pad, cw - pad * 2, ch - pad * 2, r);
-    ox.fillStyle = 'rgba(7,14,18,0.96)';
+    ox.fillStyle = 'rgba(9,19,24,0.97)';
     ox.fill();
     ox.strokeStyle = col;
     ox.lineWidth = 4;
@@ -2786,10 +2807,14 @@ function bakeNodeTextures() {
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, off);
+    /* the wrap calls below used to read `TEXTURE_WRAP_S` instead of gl.TEXTURE_WRAP_S,
+       so they never ran and the texture stayed on the default REPEAT - which makes a
+       non-power-of-two texture INCOMPLETE in WebGL 1, and an incomplete texture
+       samples as opaque black. Every card in the wall was being drawn, black. */
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     nodeTexMap[n.id] = tex;
   }
   gl.bindTexture(gl.TEXTURE_2D, null);
@@ -2843,7 +2868,7 @@ function pushBone3(A, B, w1, w2, min1, min2, strokeCol) {
   }
 }
 
-function addPart3(c, f, u, r, sx, sy, sz) {
+function addPart3(c, f, u, r, sx, sy, sz, col, edge) {
   const verts = new Array(12);
   for (let i = 0; i < 12; i++) {
     const v = ICO_V[i];
@@ -2853,9 +2878,74 @@ function addPart3(c, f, u, r, sx, sy, sz) {
       z: c.z + f.z * v.x * sx + u.z * v.y * sy + r.z * v.z * sz
     };
   }
+  const bodyCol = col || [0.07, 0.22, 0.10, 0.96];
+  const bodyEdge = edge || [0.20, 0.73, 0.41, 0.34];
   for (const face of ICO_F) {
-    pushMeshTri(verts[face[0]], verts[face[1]], verts[face[2]], [0.07, 0.22, 0.10, 0.96], [0.20, 0.73, 0.41, 0.34]);
+    pushMeshTri(verts[face[0]], verts[face[1]], verts[face[2]], bodyCol, bodyEdge);
   }
+}
+
+function addFace3(bb, headPos) {
+  /* the mood / colour-word tint lives on spider.eye (0..255) and is still updated
+     every frame by the brain, so the face is wired to the same state the Canvas
+     build used - only the geometry had gone missing in the port */
+  const er = clamp(spider.eye.r / 255, 0, 1), eg = clamp(spider.eye.g / 255, 0, 1), eb = clamp(spider.eye.b / 255, 0, 1);
+  const iris = [0.20 + 0.72 * er, 0.20 + 0.78 * eg, 0.18 + 0.70 * eb, 0.98];
+  const irisEdge = [0.45 + 0.55 * er, 0.45 + 0.55 * eg, 0.45 + 0.50 * eb, 0.55];
+  const pupil = [0.02, 0.03, 0.04, 0.99];
+  const glow = [1.0, 0.94, 0.62, 0.95];
+  const eyes = [];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const lat = (i === 0 ? 15 : i === 1 ? 27 : 21) * side * SP_S;
+      const up = (i === 0 ? 13 : i === 1 ? 4 : -9) * SP_S;
+      const fwd = (i === 0 ? 33 : i === 1 ? 24 : 30) * SP_S;
+      const rad = (i === 0 ? 12 : i === 1 ? 8.6 : 7.4) * SP_S;
+      const p = V.add(headPos, V.add(V.mul(bb.f, fwd), V.add(V.mul(bb.r, lat), V.mul(bb.u, up))));
+      addPart3(p, bb.f, bb.u, bb.r, rad, rad * 0.92, rad, iris, irisEdge);
+      addPart3(V.add(p, V.mul(bb.f, rad * 0.80)), bb.f, bb.u, bb.r, rad * 0.46, rad * 0.46, rad * 0.46, pupil, pupil);
+      /* a tiny highlight bead on the big eye so the face catches light at distance */
+      if (i === 0) {
+        const hp = V.add(p, V.add(V.mul(bb.f, rad * 0.95), V.add(V.mul(bb.r, rad * 0.34 * side), V.mul(bb.u, rad * 0.36))));
+        addPart3(hp, bb.f, bb.u, bb.r, rad * 0.14, rad * 0.14, rad * 0.14, [0.92, 0.98, 0.96, 0.9], [0.9, 1, 0.95, 0.5]);
+      }
+      if (side > 0 && i === 0) eyes.big = { p, rad };
+    }
+  }
+
+  /* MONOCLE on the right big eye: a gold ring standing proud of the head, a faint
+     lens, and a chain that loops back over the abdomen. It is his one prop, so it
+     has to survive the port. */
+  const big = eyes.big;
+  if (!big) return;
+  const ringC = V.add(big.p, V.mul(bb.f, big.rad * 1.25));
+  const R = big.rad * 1.85;
+  const gold = [1.0, 0.84, 0.34, 0.95];
+  const goldDim = [1.0, 0.78, 0.28, 0.55];
+  const NSEG = 26;
+  const at = (a) => V.add(ringC, V.add(V.mul(bb.r, Math.cos(a) * R), V.mul(bb.u, Math.sin(a) * R)));
+  let prev = at(0);
+  for (let i = 1; i <= NSEG; i++) {
+    const cur = at((i / NSEG) * Math.PI * 2);
+    pushLine3(prev, cur, gold);
+    /* lens: a fan of very faint tinted triangles so it reads as glass */
+    pushMeshTri(ringC, prev, cur, [0.62, 0.82, 1.0, 0.10], [0.62, 0.82, 1.0, 0.16]);
+    prev = cur;
+  }
+  /* glint while he polishes it */
+  if (spider.polish > 0.02) {
+    const pr = cam.proj(ringC);
+    if (pr) ptVerts.push(ringC.x, ringC.y, ringC.z, 16 * spider.polish + 4, glow[0], glow[1], glow[2], 0.85 * spider.polish);
+  }
+  /* chain: down the outside of the ring, then a lazy drape toward the abdomen */
+  const chainFrom = at(-Math.PI * 0.5);
+  const chainPts = [
+    chainFrom,
+    V.add(chainFrom, V.add(V.mul(bb.u, -26 * SP_S), V.mul(bb.r, 10 * SP_S))),
+    V.add(chainFrom, V.add(V.mul(bb.u, -48 * SP_S), V.mul(bb.r, 22 * SP_S))),
+    V.add(chainFrom, V.add(V.mul(bb.u, -62 * SP_S), V.mul(bb.r, 34 * SP_S)))
+  ];
+  for (let i = 1; i < chainPts.length; i++) pushLine3(chainPts[i - 1], chainPts[i], goldDim);
 }
 
 function addMandibles3(bb, bc) {
@@ -3103,9 +3193,9 @@ function buildSpider3() {
       if (dl < need) { const dir = dl > 1e-3 ? V.mul(dk, 1 / dl) : pole; knee = V.add(c.p, V.mul(V.norm(dir), need)); }
     }
 
-    pushBone3(hip, knee, 5.4 * SP_S, 3.6 * SP_S, 0.34, 0.26, 'rgba(58,196,108,0.96)');
-    pushBone3(knee, ankle, 3.6 * SP_S, 2.0 * SP_S, 0.26, 0.20, 'rgba(58,196,108,0.96)');
-    pushBone3(ankle, toe, 2.0 * SP_S, 1.2 * SP_S, 0.20, 0.15, 'rgba(58,196,108,0.96)');
+    pushBone3(hip, knee, 8.2 * SP_S, 5.6 * SP_S, 0.60, 0.46, 'rgba(58,196,108,0.96)');
+    pushBone3(knee, ankle, 5.6 * SP_S, 3.2 * SP_S, 0.46, 0.34, 'rgba(58,196,108,0.96)');
+    pushBone3(ankle, toe, 3.2 * SP_S, 1.7 * SP_S, 0.34, 0.24, 'rgba(58,196,108,0.96)');
 
     const addPt = (pp, worldR, rgba) => {
       const pr = cam.proj(pp);
@@ -3122,6 +3212,7 @@ function buildSpider3() {
   addMandibles3(bb, bc);
   addPart3(headPos, bb.f, bb.u, bb.r, 58 * SP_S, 33 * SP_S, 37 * SP_S);
   addPart3(buttPos, bt.f, bt.u, bt.r, 40 * SP_S, 25 * SP_S, 31 * SP_S);
+  addFace3(bb, headPos);
 }
 
 /* ---------------- graph firing ---------------- */
@@ -3203,7 +3294,7 @@ function buildEdges3() {
     const A = nodeById[e[0]], B = nodeById[e[1]];
     if (!A || !B) continue;
     const hot = isHot(e[0]) || isHot(e[1]);
-    const col = hot ? [0.588, 1.0, 0.839, 0.55] : [0.376, 0.745, 0.588, 0.15];
+    const col = hot ? [0.588, 1.0, 0.839, 0.62] : [0.376, 0.745, 0.588, 0.26];
     let prev = edgeCurve(A, B, 0);
     for (let i = 1; i <= 10; i++) {
       const cur = edgeCurve(A, B, i / 10);
@@ -3230,6 +3321,42 @@ function buildTargetRing3(x, y, z, time) {
     const cur = { x: x + Math.cos(a) * R, y, z: z + Math.sin(a) * R };
     if (i % 2 === 1) pushLine3(prev, cur, [0.502, 1.0, 0.808, 0.55]);
     prev = cur;
+  }
+}
+
+/* a card is a BOX, not a poster. With only the front quad he stood on top of a
+   billboard and floated: the eye had no thickness to sit on. Five flat lit faces
+   per card, inset a hair so the rounded corners of the baked art still cut the
+   silhouette and the square box corners hide behind it. */
+/* GROUP_COL is CSS strings (the 2D card bake strokes with them); the lit box faces
+   need numbers, and indexing a string gave NaN - which the shader rendered black. */
+const GROUP_RGB = {
+  plant: [1.00, 0.82, 0.40], fw: [0.55, 0.77, 1.00], wire: [0.49, 1.00, 0.81],
+  soc: [0.76, 0.65, 1.00], fx: [1.00, 0.60, 0.84], btn: [1.00, 0.70, 0.52],
+  led: [1.00, 0.93, 0.59], i2c: [0.55, 0.91, 1.00], sys: [0.66, 1.00, 0.74],
+  gap: [1.00, 0.47, 0.47]
+};
+function buildNodeBoxes3() {
+  for (const n of graph.nodes) {
+    const bx = n.x + n.ox, by = n.y + n.oy;
+    const hw = n.w * 0.5 - 9, hh = n.h * 0.5 - 9, hd = BOX_HD - 9;
+    const zf = WALL_Z + hd, zb = WALL_Z - hd;
+    const g = GROUP_RGB[n.group] || [0.47, 0.78, 0.67];
+    const C = (sx, sy, z) => ({ x: bx + sx * hw, y: by + sy * hh, z });
+    const sideC = [0.030 + g[0] * 0.022, 0.046 + g[1] * 0.028, 0.043 + g[2] * 0.026, 1.0];
+    const topC = [0.070 + g[0] * 0.045, 0.100 + g[1] * 0.055, 0.090 + g[2] * 0.050, 1.0];
+    const botC = [0.012, 0.024, 0.026, 1.0];
+    const backC = [0.016, 0.030, 0.036, 1.0];
+    const rim = [g[0], g[1], g[2], 0.16];
+    const quad = (a, b, c, d, col) => {
+      pushMeshTri(a, b, c, col, rim);
+      pushMeshTri(a, c, d, col, rim);
+    };
+    quad(C(-1, 1, zf), C(1, 1, zf), C(1, 1, zb), C(-1, 1, zb), topC);       /* top */
+    quad(C(-1, -1, zb), C(1, -1, zb), C(1, -1, zf), C(-1, -1, zf), botC);   /* bottom */
+    quad(C(-1, -1, zf), C(-1, 1, zf), C(-1, 1, zb), C(-1, -1, zb), sideC);  /* left */
+    quad(C(1, -1, zb), C(1, 1, zb), C(1, 1, zf), C(1, -1, zf), sideC);      /* right */
+    quad(C(-1, -1, zb), C(1, -1, zb), C(1, 1, zb), C(-1, 1, zb), backC);    /* back */
   }
 }
 
@@ -3311,11 +3438,11 @@ function drawNodesWebGL() {
     const bx = n.x + n.ox, by = n.y + n.oy;
     const hw = n.w * 0.5, hh = n.h * 0.5, z = WALL_Z + BOX_HD;
     const verts = new Float32Array([
-      bx - hw, by - hh, z, 0, 1,
-      bx + hw, by - hh, z, 1, 1,
+      bx - hw, by - hh, z, 0, CARD_V,
+      bx + hw, by - hh, z, 1, CARD_V,
       bx - hw, by + hh, z, 0, 0,
       bx - hw, by + hh, z, 0, 0,
-      bx + hw, by - hh, z, 1, 1,
+      bx + hw, by - hh, z, 1, CARD_V,
       bx + hw, by + hh, z, 1, 0
     ]);
     gl.bindBuffer(gl.ARRAY_BUFFER, cardQuadBuf);
@@ -3515,6 +3642,7 @@ function render(time) {
 
   buildGrid3();
   buildEdges3();
+  buildNodeBoxes3();
 
   if (spider.mode === 'walk' && spider.target && !spider.emote) buildTargetRing3(spider.target.x, 0.4, spider.target.z, time);
   else if (spider.mode === 'jump' && spider.jump) buildTargetRing3(spider.jump.to.x, spider.jump.to.y, spider.jump.to.z, time);
@@ -3549,6 +3677,7 @@ function render(time) {
     gl.useProgram(meshProg);
     gl.uniformMatrix4fv(gl.getUniformLocation(meshProg, 'uVP'), false, cam.vp);
     gl.uniform3f(gl.getUniformLocation(meshProg, 'uLight'), LIGHT.x, LIGHT.y, LIGHT.z);
+    gl.uniform3f(gl.getUniformLocation(meshProg, 'uEye'), cam.eye.x, cam.eye.y, cam.eye.z);
     const aP = gl.getAttribLocation(meshProg, 'aPos');
     const aN = gl.getAttribLocation(meshProg, 'aNorm');
     const aC = gl.getAttribLocation(meshProg, 'aCol');
@@ -3635,8 +3764,11 @@ function resize() {
   const f0 = (lensRef() * 0.5) / Math.tan(0.47);
   const fieldW0 = Math.max(1, (W || 1) * z0 / f0);
   const fieldH0 = Math.max(1, (H || 1) * z0 / f0);
-  const needWide = Math.max((2 * COL_PITCH - NODE_W) / fieldW0, (2 * ROW_PITCH - NODE_H) / fieldH0);
-  wideZoom = FOLLOW_ZOOM * clamp(needWide, 1.35, 2.6);
+  /* the neighbour rule puts the next card's near edge exactly ON the frame edge, so
+     in practice the wide shot still read as one card. Carry it 35% further so a
+     neighbour is properly inside the frame, and let the clamp reach that far. */
+  const needWide = Math.max((2 * COL_PITCH - NODE_W) / fieldW0, (2 * ROW_PITCH - NODE_H) / fieldH0) * 1.35;
+  wideZoom = FOLLOW_ZOOM * clamp(needWide, 1.6, 3.4);
   if (wideMode) { camZoomTarget = wideZoom; camZoom = wideZoom; }
 }
 
