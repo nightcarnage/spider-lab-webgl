@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Hard guard for the leg-rendering fixes.
+
+Every rule below exists because the invariant was broken at least once, and in
+several cases silently reverted by a later edit that looked unrelated. Run this
+BEFORE believing any screenshot: if a rule fails, the render cannot be right and
+there is no point looking at pixels.
+
+    python check_leg_invariants.py            # check the repo files
+    python check_leg_invariants.py --webgl X  # check a candidate copy (used by tests)
+    python check_leg_invariants.py --selftest # prove the guard actually fails
+
+Exit code 0 = all invariants present, 1 = at least one is broken.
+"""
+import argparse
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+DEFAULT_WEBGL = HERE / 'spider3d_webgl.html'
+DEFAULT_CANVAS = HERE.parent / 'spider-lab' / 'spider3d.html'
+
+
+def norm(text):
+    """Collapse whitespace so rules survive reformatting."""
+    return re.sub(r'\s+', ' ', text)
+
+
+# (name, must_contain, must_not_contain, remedy)
+WEBGL_RULES = [
+    (
+        'boneProg POSITION test uses the same end threshold as the width test',
+        'vec4 baseClip = aSide > 1.5 ? cB : cA;',
+        'vec4 baseClip = aSide > 0.5 ? cB : cA;',
+        'side 1 is the A end, so it must resolve to cA. With > 0.5 it is placed at cB '
+        'and the quad pinches into a triangle: three corners at one end.',
+    ),
+    (
+        'boneProg WIDTH test uses the same end threshold',
+        'float w = mix(aW1, aW2, step(1.5, aSide));',
+        'float w = mix(aW1, aW2, step(0.5, aSide));',
+        'side 1 must read aW1, not aW2, or one edge tapers and the other does not.',
+    ),
+    (
+        'lessonShiftBody shifts POSITIONS only, never surface normals',
+        '[leg.foot, leg.start, leg.goal, leg.ideal]',
+        'leg.footN, leg.start',
+        'footN/startN/goalN are unit normals. Adding a world delta makes them huge, and '
+        'ankle = foot + footUp * TARS * 0.20 throws every ankle off-screen during settle.',
+    ),
+    (
+        'bone shader receives uRes in CSS pixels',
+        "boneProg, 'uRes'), W, H);",
+        "boneProg, 'uRes'), canvas.width",
+        'w1*k1 is computed in CSS px; feeding the backing store narrows every ribbon by DPR. '
+        '(bgProg keeps canvas.width on purpose - it only uses the aspect ratio.)',
+    ),
+    (
+        'limb glow is an additive pass over the opaque layers',
+        'gl.blendFunc(gl.SRC_ALPHA, gl.ONE);',
+        None,
+        "the Canvas painter uses globalCompositeOperation 'lighter' AFTER the fill; "
+        'drawing the halo first erases the glow inside the limb.',
+    ),
+    (
+        'joint beads have no point-size floor',
+        'gl_PointSize = min(aSize, 96.0);',
+        'gl_PointSize = clamp(aSize, 1.5, 96.0);',
+        'a floor keeps knees fat while the bones shrink with distance - thin strings '
+        'with wide lumps, which the Canvas bead() comment warns about explicitly.',
+    ),
+]
+
+CANVAS_RULES = [
+    (
+        'lessonShiftBody shifts POSITIONS only, never surface normals',
+        '[leg.foot, leg.start, leg.goal, leg.ideal]',
+        'leg.footN, leg.start',
+        'same bug as the port; the normals must not be translated.',
+    ),
+    (
+        'footUp is normalised before the ankle is built',
+        'if (V.len(footUp) > 1e-4) footUp = V.norm(footUp);',
+        None,
+        'ankle = foot + footUp * TARS * 0.20, so a non-unit footUp throws the ankle away.',
+    ),
+    (
+        'airborne IK pole is dorsal-dominant',
+        'pole = V.add(V.mul(bb.u, 1.15), V.mul(sectorDir, 0.45));',
+        'pole = V.add(V.mul(bb.u, 0.45), V.mul(sectorDir, 1.25));',
+        'a sector-dominant pole goes collinear with ch and flips 180 degrees in a frame.',
+    ),
+    (
+        'gait stride lead is capped',
+        'leadLen > 520 ?',
+        None,
+        'lead = vel * 0.13 is 2,600 units during a slingshot and drags the footholds away.',
+    ),
+    (
+        'air-pose trail is capped',
+        'avLen > 2500 ?',
+        None,
+        'a slingshot trail longer than the leg saturates the IK clamp on all eight legs.',
+    ),
+]
+
+
+def check(path, rules, label):
+    if not path.exists():
+        return [f'{label}: FILE MISSING -> {path}']
+    raw = path.read_text(encoding='utf-8', errors='replace')
+    text = norm(raw)
+    failures = []
+    for name, must, must_not, remedy in rules:
+        if norm(must) not in text:
+            failures.append(f'{label}: MISSING  {name}\n    expected to find: {must}\n    why it matters:   {remedy}')
+        if must_not and norm(must_not) in text:
+            failures.append(f'{label}: PRESENT  {name}\n    must not contain: {must_not}\n    why it matters:   {remedy}')
+    return failures
+
+
+def selftest(webgl_path):
+    """Prove the guard fails on a deliberately reverted copy."""
+    import shutil
+    import tempfile
+    src = webgl_path.read_text(encoding='utf-8')
+    broken = src.replace('aSide > 1.5 ? cB : cA', 'aSide > 0.5 ? cB : cA')
+    if broken == src:
+        print('SELFTEST INCONCLUSIVE: could not rewrite the position test')
+        return 1
+    with tempfile.NamedTemporaryFile('w', suffix='.html', delete=False, encoding='utf-8') as fh:
+        fh.write(broken)
+        tmp = pathlib.Path(fh.name)
+    try:
+        fails = check(tmp, WEBGL_RULES, 'selftest')
+    finally:
+        tmp.unlink(missing_ok=True)
+    if not fails:
+        print('SELFTEST FAILED: the guard did not notice a reverted position test')
+        return 1
+    print(f'SELFTEST PASSED: guard caught the revert ({len(fails)} rule(s) fired)')
+    print('   e.g. ' + fails[0].splitlines()[0])
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--webgl', type=pathlib.Path, default=DEFAULT_WEBGL)
+    ap.add_argument('--canvas', type=pathlib.Path, default=DEFAULT_CANVAS)
+    ap.add_argument('--selftest', action='store_true')
+    args = ap.parse_args()
+
+    if args.selftest:
+        return selftest(args.webgl)
+
+    failures = check(args.webgl, WEBGL_RULES, 'webgl') + check(args.canvas, CANVAS_RULES, 'canvas')
+    total = len(WEBGL_RULES) + len(CANVAS_RULES)
+    if failures:
+        print(f'LEG INVARIANTS: {len(failures)} BROKEN of {total}\n')
+        for f in failures:
+            print(' * ' + f + '\n')
+        print('DO NOT trust any screenshot until these are fixed.')
+        return 1
+    print(f'LEG INVARIANTS OK: {total}/{total} present in both builds.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
