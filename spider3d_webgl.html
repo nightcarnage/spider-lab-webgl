@@ -2658,7 +2658,14 @@ const boneProg = linkProgram(
      vec2 delta = (sB - sA) * uRes * 0.5;
      float l = max(0.0001, length(delta));
      vec2 perp = vec2(-delta.y, delta.x) / l;
-     float w = mix(aW1, aW2, step(0.5, aSide));
+     /* WHICH END AM I. aSide is 0,1 = the A end, 2,3 = the B end, so the test is
+        >= 1.5, not >= 0.5. With step(0.5,...) side 1 - the A end's other shoulder -
+        read aW2, so every quad had one edge tapering A->B and the other carrying B's
+        width all the way back to A. A bone with w1=1.55,w2=0.83 is then a wedge with
+        a 1.55 px edge on one side and a 0.83 px edge on the other instead of a
+        symmetric taper, and the fattest bones (hip->knee, w1-w2 largest) showed the
+        worst bulge - legs "wide in the wrong places" that moved with the pose. */
+     float w = mix(aW1, aW2, step(1.5, aSide));
      vec2 ndcOff = (perp * w * (mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0)) / (uRes * 0.5);
      vec4 baseClip = aSide > 0.5 ? cB : cA;
      vFill = aFill;
