@@ -3170,38 +3170,118 @@ function addFace3(bb, headPos) {
   }
   if (!mono) return;
 
-  /* THE MONOCLE IS A SMALL, FAT GOLD RING. The Canvas build draws it at 5.8*K
-     pixels - about 11.6 world units - with a 1.45*K stroke, roughly 3 units wide:
-     a fat little lens over one eye, not a thin hoop round the whole face. */
+  /* THE MONOCLE IS A ROUNDED GOLD RING WITH DEPTH - a torus, not a washer.
+     What shipped was two triangles per segment, all of them coplanar, so every
+     facet shared one normal, the mesh shader gave them all the same shade and the
+     ring read as a gold decal stuck on his face. It is now a tube of circular
+     cross-section swept round the ring: the normals turn a full turn round the
+     cross-section, so the lighting lays a bright band down one side and a dark one
+     down the other, and the tube straddles `bb.f` so the ring has real thickness
+     front to back that shows as he turns his head.
+     Footprint is unchanged - outer edge 11.6, band 3.2, same as before - only the
+     cross-section changed, so the size he is happy with stayed put. */
   const ringC = V.add(mono, V.mul(bb.f, eyeR * 0.75));
-  const R = 11.6 * SP_S, RW = 3.2 * SP_S, innerR = R - RW;
-  const gold = [1.0, 0.86, 0.38, 0.98];
-  const goldEdge = [1.0, 0.95, 0.70, 0.85];
-  const NSEG = 22;
-  const at = (rad, a) => V.add(ringC, V.add(V.mul(bb.r, Math.cos(a) * rad), V.mul(bb.u, Math.sin(a) * rad)));
+  const ringR = 11.6 * SP_S, ringW = 3.2 * SP_S;
+  const tubeR = ringW * 0.5;              /* band width is now the tube DIAMETER */
+  const ringMid = ringR - tubeR;
+  const ringInner = ringMid - tubeR;      /* == ringR - ringW, as before */
+  const gold = [1.0, 0.82, 0.30, 1.0];
+  const goldEdge = [1.0, 0.94, 0.66, 0.24];
+  const NSEG = 24, NTUBE = 7;
+  /* a: round the ring. b: round the cross-section. */
+  const ringDir = (a) => V.add(V.mul(bb.r, Math.cos(a)), V.mul(bb.u, Math.sin(a)));
+  const tubeAt = (a, b) => V.add(ringC, V.add(
+    V.mul(ringDir(a), ringMid + tubeR * Math.cos(b)),
+    V.mul(bb.f, tubeR * Math.sin(b))));
+  /* SHINY, NOT MATTE. The mesh shader is key + fill + rim with no specular term -
+     it was tuned for the felt hat - so the polish is baked into each facet's colour
+     here: a tight Blinn lobe against the same LIGHT the shader uses. That is what
+     puts one hard white band on the tube where a gold ring catches the room, and it
+     is the difference between "gold object" and "yellow shape". */
+  const facetTri = (A, B, C) => {
+    const n = V.norm(V.cross(V.sub(B, A), V.sub(C, A)));
+    const mid = V.mul(V.add(A, V.add(B, C)), 1 / 3);
+    const vd = V.norm(V.sub(cam.eye, mid));
+    const hh = V.norm(V.add(LIGHT, vd));
+    const spec = Math.pow(Math.max(0, V.dot(n, hh)), 24);
+    pushMeshTri(A, B, C, [
+      Math.min(1, gold[0] + spec * 1.30),
+      Math.min(1, gold[1] + spec * 1.34),
+      Math.min(1, gold[2] + spec * 1.05),
+      1.0
+    ], goldEdge, null);
+  };
   for (let i = 0; i < NSEG; i++) {
     const a0 = (i / NSEG) * Math.PI * 2, a1 = ((i + 1) / NSEG) * Math.PI * 2;
-    pushMeshTri(at(R, a0), at(R, a1), at(innerR, a1), gold, goldEdge, goldEdge);
-    pushMeshTri(at(R, a0), at(innerR, a1), at(innerR, a0), gold, goldEdge, goldEdge);
-    /* lens: a faint tinted fan behind the band, so it reads as glass. No stroke:
+    for (let j = 0; j < NTUBE; j++) {
+      const b0 = (j / NTUBE) * Math.PI * 2, b1 = ((j + 1) / NTUBE) * Math.PI * 2;
+      const p00 = tubeAt(a0, b0), p10 = tubeAt(a1, b0);
+      const p11 = tubeAt(a1, b1), p01 = tubeAt(a0, b1);
+      facetTri(p00, p10, p11);
+      facetTri(p00, p11, p01);
+    }
+    /* lens: a faint tinted fan across the hole, so it reads as glass. No stroke:
        glass has no edge, and outlining it would draw a second gold ring. */
-    pushMeshTri(ringC, at(innerR, a0), at(innerR, a1), [0.58, 0.80, 1.0, 0.09], [0.58, 0.80, 1.0, 0.14]);
+    const d0 = ringDir(a0), d1 = ringDir(a1);
+    pushMeshTri(ringC, V.add(ringC, V.mul(d0, ringInner)), V.add(ringC, V.mul(d1, ringInner)),
+      [0.58, 0.80, 1.0, 0.10], [0.58, 0.80, 1.0, 0.14]);
+    /* THE SILHOUETTE, DRAWN. The Canvas build strokes this ellipse, and that
+       outline is half of what makes it read as a ring once it is small on screen.
+       A torus has no facet edges to trace - the outline IS the outer and inner
+       circles - so those two are pushed explicitly. */
+    pushLine3(V.add(ringC, V.mul(d0, ringR)), V.add(ringC, V.mul(d1, ringR)), [1.0, 0.94, 0.62, 0.60]);
+    pushLine3(V.add(ringC, V.mul(d0, ringInner)), V.add(ringC, V.mul(d1, ringInner)), [0.90, 0.72, 0.30, 0.38]);
+  }
+  /* the highlight bead the Canvas puts at the top-left of the ring: a sprite, so it
+     stays round at any angle, sitting proud of the tube so depth cannot swallow it */
+  {
+    const aH = Math.PI * 0.72, bH = 0.55;
+    const nH = V.add(V.mul(ringDir(aH), Math.cos(bH)), V.mul(bb.f, Math.sin(bH)));
+    const pH = V.add(tubeAt(aH, bH), V.mul(nH, tubeR * 0.6));
+    const pr = cam.proj(pH);
+    if (pr) {
+      const rPx = ringR * cam.f / Math.max(6, pr.z);
+      ptVerts.push(pH.x, pH.y, pH.z, clamp(rPx * 0.38, 1.2, 5.5), 1.0, 0.97, 0.82, 0.92);
+    }
   }
   /* glint while he polishes it */
   if (spider.polish > 0.02) {
     const pr = cam.proj(ringC);
     if (pr) ptVerts.push(ringC.x, ringC.y, ringC.z, 14 * spider.polish + 3, glow[0], glow[1], glow[2], 0.85 * spider.polish);
   }
-  /* chain: two short links down the side of the head, then a bead, as the Canvas
-     build draws it with a quadratic curve and a dot at the end */
-  const chainFrom = at(innerR, -Math.PI * 0.62);
-  const chainPts = [
-    chainFrom,
-    V.add(chainFrom, V.add(V.mul(bb.u, -14 * SP_S), V.mul(bb.r, 7 * SP_S))),
-    V.add(chainFrom, V.add(V.mul(bb.u, -26 * SP_S), V.mul(bb.r, 18 * SP_S)))
-  ];
-  for (let i = 1; i < chainPts.length; i++) pushLine3(chainPts[i - 1], chainPts[i], goldEdge);
-  addPart3(chainPts[chainPts.length - 1], bb.f, bb.u, bb.r, 2.2 * SP_S, 2.2 * SP_S, 2.2 * SP_S, gold, goldEdge);
+  /* THE CHAIN GOES TO HIS EAR. It used to drop straight down off the ring and stop
+     in mid-air - a bead hanging beside his jaw with nothing to hang from.
+     IT HAS TO HANG, NOT RUN TAUT. A chain pulled straight from the ring to the ear
+     is a hidden chain: the head is 58 long and 37 wide, so that chord passes over the
+     cheek at a couple of units of clearance and the links are lost against it. It now
+     sags - down and out of the silhouette first, then back to the stud - so the middle
+     of it reads against the background, which is exactly how a monocle chain looks.
+     The sag point is chosen outside the head ellipsoid, so no part of it can end up
+     buried in his face. */
+  const earPt = V.add(headPos, V.add(V.mul(bb.f, 30 * SP_S),
+    V.add(V.mul(bb.r, 25 * SP_S), V.mul(bb.u, -18 * SP_S))));
+  const linkFrom = tubeAt(-0.45, 0);       /* hangs off the ring's lower outer edge */
+  const linkSag = V.add(headPos, V.add(V.mul(bb.f, 44 * SP_S),
+    V.add(V.mul(bb.r, 30 * SP_S), V.mul(bb.u, -25 * SP_S))));
+  /* a quadratic passes through its control point's "twice minus endpoints" mirror,
+     so choosing the CONTROL from the intended sag is what puts the dip where it was
+     designed rather than somewhere near it */
+  const linkMid = V.sub(V.mul(linkSag, 2), V.mul(V.add(linkFrom, earPt), 0.5));
+  const chainAt = (t) => {
+    const it = 1 - t;
+    return V.add(V.mul(linkFrom, it * it), V.add(V.mul(linkMid, 2 * it * t), V.mul(earPt, t * t)));
+  };
+  const CHN = 12;
+  for (let i = 0; i < CHN; i++) {
+    pushLine3(chainAt(i / CHN), chainAt((i + 1) / CHN), [1.0, 0.90, 0.50, 0.90]);
+  }
+  for (const t of [0.22, 0.46, 0.70]) {
+    const p = chainAt(t), lr = (1.70 - t * 0.45) * SP_S;
+    addPart3(p, bb.f, bb.u, bb.r, lr, lr, lr, [1.0, 0.82, 0.30, 1.0], [1.0, 0.92, 0.60, 0.50]);
+  }
+  /* the earring itself, a shade heavier so the chain visibly has a destination */
+  addPart3(earPt, bb.f, bb.u, bb.r, 2.1 * SP_S, 2.1 * SP_S, 2.1 * SP_S,
+    [1.0, 0.84, 0.32, 1.0], [1.0, 0.93, 0.62, 0.58]);
 }
 
 function addMandibles3(bb, bc) {
