@@ -3984,20 +3984,41 @@ function edgeCurve(A, B, t) {
 }
 
 function pickNode(sx, sy) {
+  /* ANY FACE, NOT JUST THE FRONT. This used to intersect the click ray with the plane
+     z = WALL_Z + BOX_HD and test the card rectangles there, which only ever answers
+     for the printed face: clicking the top, a side or the back of a card hit nothing
+     at all, because the ray never met that plane inside the rectangle. It is a slab
+     test against the card's own solid now, so every face is clickable and the nearest
+     solid along the ray wins. */
   const d = cam.ray(sx, sy);
-  if (d.z > -1e-4) return null;
-  const frontZ = WALL_Z + BOX_HD, t = (frontZ - cam.eye.z) / d.z;
-  if (t <= 0) return null;
-  const px = cam.eye.x + d.x * t, py = cam.eye.y + d.y * t;
-  pointer.wallHit = { x: px, y: py, z: frontZ };
-  let best = null;
+  let best = null, bestT = Infinity;
   for (const n of graph.nodes) {
-    if (Math.abs(px - n.x) <= n.w / 2 && Math.abs(py - n.y) <= n.h / 2) {
-      const dd = Math.abs(px - n.x) + Math.abs(py - n.y);
-      if (!best || dd < best.dd) best = { node: n, dd };
+    const hw = n.w * 0.5, hh = n.h * 0.5;
+    const bx = n.x + (n.ox || 0), by = n.y + (n.oy || 0);
+    const lo = [bx - hw, by - hh, WALL_Z - BOX_HD];
+    const hi = [bx + hw, by + hh, WALL_Z + BOX_HD];
+    const o = [cam.eye.x, cam.eye.y, cam.eye.z];
+    const dd = [d.x, d.y, d.z];
+    let t0 = 0, t1 = Infinity, ok = true;
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs(dd[i]) < 1e-6) { if (o[i] < lo[i] || o[i] > hi[i]) { ok = false; break; } continue; }
+      let ta = (lo[i] - o[i]) / dd[i], tb = (hi[i] - o[i]) / dd[i];
+      if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+      if (ta > t0) t0 = ta;
+      if (tb < t1) t1 = tb;
+      if (t0 > t1) { ok = false; break; }
     }
+    if (!ok || t1 <= 0) continue;
+    if (t0 < bestT) { bestT = t0; best = n; }
   }
-  return best ? best.node : null;
+  if (best) {
+    pointer.wallHit = {
+      x: cam.eye.x + d.x * bestT,
+      y: cam.eye.y + d.y * bestT,
+      z: cam.eye.z + d.z * bestT
+    };
+  }
+  return best;
 }
 
 /* ---------------- WebGL 1 3D scene builders ---------------- */
@@ -4933,7 +4954,7 @@ window.addEventListener('pointermove', e => {
   pointer.ground = groundHit(e.clientX, e.clientY);
 });
 
-canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(e.deltaY * 0.0016)); }, { passive: false });
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(e.deltaY * 0.0024)); }, { passive: false });
 
 function zoomBy(f) {
   /* THE WHEEL GOES PAST THE WIDE SHOT. Wide used to be a hard wall, so the whole wall
@@ -4951,7 +4972,7 @@ function zoomBy(f) {
   }
   syncCamButtons();
 }
-const ZOOM_OUT_MAX = 2.2;
+const ZOOM_OUT_MAX = 6.0;
 
 const touches = new Map();
 let pinch = null, tapTimer = 0, tapMoved = 0;
@@ -5180,6 +5201,11 @@ window.__planTo = (id, why) => planTo(nodeById[id], why || 'api');
 window.__goal = () => brain.goal ? { to: brain.goal.node.id, legs: brain.goal.legs, secs: +(timeNow - brain.goal.t).toFixed(1) } : null;
 window.__input = () => ({ keys: Object.assign({}, input.keys), dir: inputDirCamera() });
 window.__hop = () => { keyboardHop(); return spider.mode; };
+/* picking, for tests and for anything that wants to hit-test the wall */
+window.__pick = (sx, sy) => { const n = pickNode(sx, sy); return { id: n ? n.id : null, hit: pointer.wallHit }; };
+window.__proj = (p) => cam.proj(p);
+window.__fire = () => manualFire();
+window.__release = () => manualRelease();
 
 window.__spider = spider; window.__cam = cam; window.__graph = graph; window.__fire = fire;
 window.__emote = () => triggerRandomEmote(true); window.__fly = () => spawnFly(true);
