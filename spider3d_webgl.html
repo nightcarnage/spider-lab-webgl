@@ -2846,7 +2846,7 @@ function pushLine3(a, b, rgba) {
   );
 }
 
-function pushMeshTri(A, B, C, col, edge) {
+function pushMeshTri(A, B, C, col, edge, stroke) {
   const n = V.norm(V.cross(V.sub(B, A), V.sub(C, A)));
   for (const P of [A, B, C]) {
     meshVerts.push(
@@ -2854,6 +2854,18 @@ function pushMeshTri(A, B, C, col, edge) {
       col[0], col[1], col[2], col[3],
       edge[0], edge[1], edge[2], edge[3]
     );
+  }
+  /* A FACET IS A SHADED FILL *AND* AN OUTLINE. That is the whole reason the Canvas
+     creature reads as something drawn: addPart/pushHat stroke every triangle at
+     lw 0.9-1.2 in a bright colour on top of the fill. Do it here, in the primitive,
+     so nothing can be shipped as a solid unoutlined block again - aEdged-only
+     facets are exactly how the hat collapsed into a dark drum while the Canvas hat
+     was a ribbed cylinder. `edge` stays a rim hint for the shader; `stroke` is the
+     line colour and is deliberately separate, so outlining cannot re-tint the fill. */
+  if (stroke && stroke[3] > 0.05) {
+    pushLine3(A, B, stroke);
+    pushLine3(B, C, stroke);
+    pushLine3(C, A, stroke);
   }
 }
 
@@ -2910,18 +2922,12 @@ function addPart3(c, f, u, r, sx, sy, sz, col, edge) {
   }
   const bodyCol = col || [0.13, 0.30, 0.14, 0.96];
   const bodyEdge = edge || [0.20, 0.73, 0.41, 0.26];
+  /* WebGL 1 will not widen a line past one device pixel, so the stroke carries by
+     alpha instead of by lineWidth: same three edges, boosted so they survive at 1px
+     the way the Canvas stroked them at 0.9px. */
+  const stroke = [bodyEdge[0], bodyEdge[1], bodyEdge[2], Math.min(1, bodyEdge[3] * 2.6)];
   for (const face of ICO_F) {
-    pushMeshTri(verts[face[0]], verts[face[1]], verts[face[2]], bodyCol, bodyEdge);
-    /* the Canvas build strokes every icosphere triangle, and that faceted wireframe
-       is why the body reads as a creature rather than a blob. WebGL has no thin
-       stroke, so the edges go in as lines. */
-    const e = bodyEdge;
-    if (e[3] > 0.05) {
-      const ec = [e[0], e[1], e[2], Math.min(1, e[3] * 2.6)];
-      pushLine3(verts[face[0]], verts[face[1]], ec);
-      pushLine3(verts[face[1]], verts[face[2]], ec);
-      pushLine3(verts[face[2]], verts[face[0]], ec);
-    }
+    pushMeshTri(verts[face[0]], verts[face[1]], verts[face[2]], bodyCol, bodyEdge, stroke);
   }
 }
 
@@ -2962,9 +2968,10 @@ function addFace3(bb, headPos) {
   const at = (rad, a) => V.add(ringC, V.add(V.mul(bb.r, Math.cos(a) * rad), V.mul(bb.u, Math.sin(a) * rad)));
   for (let i = 0; i < NSEG; i++) {
     const a0 = (i / NSEG) * Math.PI * 2, a1 = ((i + 1) / NSEG) * Math.PI * 2;
-    pushMeshTri(at(R, a0), at(R, a1), at(innerR, a1), gold, goldEdge);
-    pushMeshTri(at(R, a0), at(innerR, a1), at(innerR, a0), gold, goldEdge);
-    /* lens: a faint tinted fan behind the band, so it reads as glass */
+    pushMeshTri(at(R, a0), at(R, a1), at(innerR, a1), gold, goldEdge, goldEdge);
+    pushMeshTri(at(R, a0), at(innerR, a1), at(innerR, a0), gold, goldEdge, goldEdge);
+    /* lens: a faint tinted fan behind the band, so it reads as glass. No stroke:
+       glass has no edge, and outlining it would draw a second gold ring. */
     pushMeshTri(ringC, at(innerR, a0), at(innerR, a1), [0.58, 0.80, 1.0, 0.09], [0.58, 0.80, 1.0, 0.14]);
   }
   /* glint while he polishes it */
@@ -3026,19 +3033,30 @@ function pushHat3() {
     const ca = Math.cos(ang), sa = Math.sin(ang);
     return V.add(c, V.add(V.mul(F, ca * rad), V.add(V.mul(Rr, sa * rad), V.mul(U, upY))));
   };
-  /* the fill is what you see: aEdge is interpolated across the whole triangle, not
-     stroked thinly like a Canvas path, so a 0.45-alpha gold edge turned the charcoal
-     felt into a tan drum. Edges are hints at this size. */
-  const N = 10, felt = [0.17, 0.19, 0.145, 0.99], gold = [1.0, 0.80, 0.40, 0.99];
+  /* THE CANVAS HAT, hole for hole. pushHat fills each facet from the light term -
+     felt rgb 58..148, brim 62..156, gold 255/214/124 - and strokes every triangle,
+     felt in (255,209,102) at 0.30-0.66, brim in (206,160,72) at 0.50-0.90, the band
+     in (255,232,168) at 0.92. Those strokes are the verticals and rings that make it
+     read as a ribbed cylinder. The port had the same 10 segments but no strokes, and
+     had darkened the fill to charcoal to compensate, so it rendered as a solid drum.
+     Fill is now the Canvas mid-tone (the shader does the shading per triangle, as
+     sh did) and the strokes are separate, so they cannot tint it. */
+  const N = 10;
+  const feltFill = [0.404, 0.424, 0.325, 0.99];
+  const brimFill = [0.427, 0.447, 0.341, 0.99];
+  const goldFill = [1.0, 0.80, 0.40, 0.99];
+  const feltStroke = [1.0, 0.82, 0.40, 0.48];
+  const brimStroke = [0.81, 0.63, 0.28, 0.70];
+  const goldStroke = [1.0, 0.91, 0.66, 0.92];
   for (let i = 0; i < N; i++) {
     const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
-    pushMeshTri(radial(R, a0, 0), radial(BR, a0, -2 * SP_S), radial(BR, a1, -2 * SP_S), felt, [0.62, 0.48, 0.22, 0.12]);
-    pushMeshTri(radial(R, a0, 0), radial(BR, a1, -2 * SP_S), radial(R, a1, 0), felt, [0.62, 0.48, 0.22, 0.12]);
-    pushMeshTri(radial(R, a0, 0), radial(R, a0, BAND), radial(R, a1, BAND), gold, [1.0, 0.88, 0.58, 0.22]);
-    pushMeshTri(radial(R, a0, 0), radial(R, a1, BAND), radial(R, a1, 0), gold, [1.0, 0.88, 0.58, 0.22]);
-    pushMeshTri(radial(R, a0, BAND), radial(R, a0, HH), radial(R, a1, HH), felt, [1.0, 0.80, 0.38, 0.09]);
-    pushMeshTri(radial(R, a0, BAND), radial(R, a1, HH), radial(R, a1, BAND), felt, [1.0, 0.80, 0.38, 0.09]);
-    pushMeshTri(V.add(c, V.mul(U, HH)), radial(R, a0, HH), radial(R, a1, HH), felt, [1.0, 0.80, 0.38, 0.09]);
+    pushMeshTri(radial(R, a0, 0), radial(BR, a0, -2 * SP_S), radial(BR, a1, -2 * SP_S), brimFill, [0.62, 0.48, 0.22, 0.12], brimStroke);
+    pushMeshTri(radial(R, a0, 0), radial(BR, a1, -2 * SP_S), radial(R, a1, 0), brimFill, [0.62, 0.48, 0.22, 0.12], brimStroke);
+    pushMeshTri(radial(R, a0, 0), radial(R, a0, BAND), radial(R, a1, BAND), goldFill, [1.0, 0.88, 0.58, 0.22], goldStroke);
+    pushMeshTri(radial(R, a0, 0), radial(R, a1, BAND), radial(R, a1, 0), goldFill, [1.0, 0.88, 0.58, 0.22], goldStroke);
+    pushMeshTri(radial(R, a0, BAND), radial(R, a0, HH), radial(R, a1, HH), feltFill, [1.0, 0.80, 0.38, 0.09], feltStroke);
+    pushMeshTri(radial(R, a0, BAND), radial(R, a1, HH), radial(R, a1, BAND), feltFill, [1.0, 0.80, 0.38, 0.09], feltStroke);
+    pushMeshTri(V.add(c, V.mul(U, HH)), radial(R, a0, HH), radial(R, a1, HH), feltFill, [1.0, 0.80, 0.38, 0.09], feltStroke);
   }
 }
 
@@ -3697,20 +3715,6 @@ function render(time) {
   pushHat3();
   buildSpider3();
 
-  /* Pass 2: 3D lines */
-  if (lineVerts.length) {
-    gl.useProgram(lineProg);
-    gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uVP'), false, cam.vp);
-    const aP = gl.getAttribLocation(lineProg, 'aPos'), aC = gl.getAttribLocation(lineProg, 'aCol');
-    gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aC);
-    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineVerts), gl.DYNAMIC_DRAW);
-    gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 28, 0);
-    gl.vertexAttribPointer(aC, 4, gl.FLOAT, false, 28, 12);
-    gl.drawArrays(gl.LINES, 0, lineVerts.length / 7);
-    gl.disableVertexAttribArray(aP); gl.disableVertexAttribArray(aC);
-  }
-
   /* Pass 3: textured 3D node cards */
   drawNodesWebGL();
 
@@ -3735,6 +3739,25 @@ function render(time) {
     gl.drawArrays(gl.TRIANGLES, 0, meshVerts.length / 14);
     gl.disableVertexAttribArray(aP); gl.disableVertexAttribArray(aN);
     gl.disableVertexAttribArray(aC); gl.disableVertexAttribArray(aE);
+  }
+
+  /* Pass 4b: 3D lines, AFTER the meshes.
+     The Canvas build fills a facet and then strokes its outline on top; a GL line
+     drawn before its own triangle is overwritten by it everywhere except the seam a
+     pixel happens to fall on, which is the sort of half-visible, angle-dependent
+     detail that looks like the renderer changing its mind. Depth testing already
+     decides occlusion, so drawing the outlines last is both correct and stable. */
+  if (lineVerts.length) {
+    gl.useProgram(lineProg);
+    gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uVP'), false, cam.vp);
+    const aP = gl.getAttribLocation(lineProg, 'aPos'), aC = gl.getAttribLocation(lineProg, 'aCol');
+    gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aC);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineVerts), gl.DYNAMIC_DRAW);
+    gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 28, 0);
+    gl.vertexAttribPointer(aC, 4, gl.FLOAT, false, 28, 12);
+    gl.drawArrays(gl.LINES, 0, lineVerts.length / 7);
+    gl.disableVertexAttribArray(aP); gl.disableVertexAttribArray(aC);
   }
 
   /* Pass 5: screen-space-extruded 3D bones & mandibles */
