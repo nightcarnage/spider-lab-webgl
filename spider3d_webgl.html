@@ -2809,12 +2809,9 @@ const boneProg = linkProgram(
    attribute vec4 aStroke;
    uniform mat4 uVP;
    uniform vec2 uRes;
-   uniform float uZBias;
    varying vec4 vFill;
    varying vec4 vStroke;
    varying float vEdge;
-   varying float vHalfW;
-   varying float vAcross;
    void main(){
      vec4 cA = uVP * vec4(aA, 1.0);
      vec4 cB = uVP * vec4(aB, 1.0);
@@ -2823,41 +2820,21 @@ const boneProg = linkProgram(
      vec2 delta = (sB - sA) * uRes * 0.5;
      float l = max(0.0001, length(delta));
      vec2 perp = vec2(-delta.y, delta.x) / l;
-     /* WHICH END AM I. aSide is 0,1 = the A end, 2,3 = the B end, so the test is
-        >= 1.5, not >= 0.5. With step(0.5,...) side 1 - the A end's other shoulder -
-        read aW2, so every quad had one edge tapering A->B and the other carrying B's
-        width all the way back to A. A bone with w1=1.55,w2=0.83 is then a wedge with
-        a 1.55 px edge on one side and a 0.83 px edge on the other instead of a
-        symmetric taper, and the fattest bones (hip->knee, w1-w2 largest) showed the
-        worst bulge - legs "wide in the wrong places" that moved with the pose. */
-     float w = mix(aW1, aW2, step(1.5, aSide));
+     float w = mix(aW1, aW2, step(0.5, aSide));
      vec2 ndcOff = (perp * w * (mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0)) / (uRes * 0.5);
      vec4 baseClip = aSide > 0.5 ? cB : cA;
      vFill = aFill;
      vStroke = aStroke;
      vEdge = abs(mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0);
-     /* +1 on one shoulder, -1 on the other, and the half-width in pixels, so the
-        fragment stage can work out how far it is from the edge of the ribbon */
-     vHalfW = w;
-     vAcross = mod(aSide, 2.0) < 0.5 ? 1.0 : -1.0;
-     gl_Position = vec4(baseClip.xy + ndcOff * baseClip.w, baseClip.z - uZBias * baseClip.w, baseClip.w);
+     gl_Position = vec4(baseClip.xy + ndcOff * baseClip.w, baseClip.z, baseClip.w);
    }`,
   `precision mediump float;
    varying vec4 vFill;
    varying vec4 vStroke;
    varying float vEdge;
-   varying float vHalfW;
-   varying float vAcross;
    void main(){
      float border = smoothstep(0.55, 0.98, vEdge);
      vec4 col = mix(vFill, vStroke, border * vStroke.a);
-     /* ONE PIXEL OF FEATHER ON EVERY RIBBON EDGE. A bright band thinner than a pixel
-        otherwise rasterises as a dotted line: the quad only covers the pixels whose
-        centres it happens to cross, which is exactly the stipple the Canvas build
-        never shows because ctx.stroke() antialiases. Distance to the edge is
-        (1-|across|) * halfWidth pixels, and alpha ramps over the last one. */
-     float fromEdge = (1.0 - abs(vAcross)) * max(vHalfW, 0.0);
-     col.a *= clamp(fromEdge + 0.5, 0.0, 1.0);
      gl_FragColor = col;
    }`
 );
@@ -3022,8 +2999,7 @@ const lineVerts = []; /* 7 floats per vertex: x,y,z, r,g,b,a */
    stroke, which is the "legs wide in the wrong places" that kept coming back no
    matter how the widths were tuned. One array per layer, drawn in order with an
    explicit clip-space depth bias, removes the contest entirely. */
-const boneLayers = [[], [], []]; /* 0 halo, 1 bright edge, 2 dark fill */
-const BONE_ZBIAS = [0, 4e-6, 8e-6]; /* NDC; later layers sit in front */
+const boneVerts = []; /* 18 floats per vertex: ax,ay,az, bx,by,bz, w1,w2, side, fr,fg,fb,fa, sr,sg,sb,sa */
 const ptVerts = [];   /* 8 floats per vertex: x,y,z, size, r,g,b,a */
 
 function pushLine3(a, b, rgba) {
@@ -3069,26 +3045,15 @@ function pushBone3(A, B, w1, w2, min1, min2, strokeCol) {
      all four vertices, so every fragment took the stroke colour and the legs came
      out as solid green tubes. Draw the stroke ribbon slightly wider, then the fill
      ribbon inside it. */
-  /* A DEVICE PIXEL IS THE FLOOR, AND THE EDGE MUST CARRY THE LIMB. The Canvas
-     formula bottoms out at a 0.30px hairline and 0.34*(sw1+sw2) at a distance,
-     because ctx.stroke() antialiases that into a soft line that still reads as a
-     leg. GL rasterises the same 0.78px band into hard single pixels with the dark
-     core - a colour that is almost exactly this port's card colour - between them,
-     so the limb reads as two floating hairlines and, at small sizes, as a dotted
-     one. Floored at 1.2px the bright band is not lost, the core stays thin, and the
-     leg reads as the solid outlined line the Canvas build draws. Verified against
-     the fill painted pure red: the ribbon is continuous, only the contrast was
-     wrong. */
-  const cw = clamp(0.34 * (sw1 + sw2), 1.2, 2.2);
+  const cw = clamp(0.34 * (sw1 + sw2), 0.30, 2.2);
   const halo = [st[0] * 0.55, st[1] * 0.55, st[2] * 0.55, 0.15];
-  const ribbon = (o1, o2, c, layer) => {
+  const ribbon = (o1, o2, c) => {
     const q = [
       [A, B, o1, o2, 0], [A, B, o1, o2, 1], [A, B, o1, o2, 2],
       [A, B, o1, o2, 2], [A, B, o1, o2, 1], [A, B, o1, o2, 3]
     ];
-    const dst = boneLayers[layer];
     for (const [pA, pB, ww1, ww2, sd] of q) {
-      dst.push(
+      boneVerts.push(
         pA.x, pA.y, pA.z, pB.x, pB.y, pB.z, ww1, ww2, sd,
         c[0], c[1], c[2], c[3], c[0], c[1], c[2], c[3]
       );
@@ -3102,36 +3067,10 @@ function pushBone3(A, B, w1, w2, min1, min2, strokeCol) {
        stroke : the path stroked at lineWidth cw, so it sits on the edge, from
                 sw - cw/2 to sw + cw/2
      Draw order is the Canvas order: halo under, then stroke, then fill inside. */
-  /* THE CANVAS STROKE IS A BAND, NOT A QUAD. ctx.stroke() on the bone path paints
-     cw/2 either side of the silhouette edge; the fill stays visible inside it. So the
-     way to reproduce it with quads is a solid bright quad out to sw + cw/2 and then
-     the dark fill quad back over the middle, out to sw - cw/2 - leaving a band cw
-     wide on each edge and a dark core of 2*(sw - cw/2). The fill MUST be last or the
-     bright quad paints over its own interior and the leg becomes a solid green tube.
-     Order is therefore halo, bright, dark, with the depth bias making that order
-     deterministic instead of a per-pixel fight. */
-  /* THE OUTLINE IS A LINE, NOT A QUAD. This is the bug that kept coming back. A
-     ribbon a pixel or two wide is a QUAD, and a narrow quad crossing pixel columns
-     at an angle only covers the pixels whose centres it happens to hit - so the
-     bright edge rasterises as a dotted line, and with the dark core sitting at
-     almost exactly the card's own colour the limb disappears into two floating
-     hairlines. The Canvas build never has this problem because it STROKES the path:
-     ctx.stroke() is antialiased and gap-free. The GL analogue of a stroke is a
-     gl.LINES primitive - guaranteed to rasterise as a connected 1px line - so the
-     bright edge is emitted as two OFFSET LINES, one on each silhouette, laid on the
-     quad's own boundary. The fill stays a quad, the halo stays a quad. */
   const haloHalf = (s, c) => s + c * 1.35;
-  ribbon(haloHalf(sw1, cw), haloHalf(sw2, cw), halo, 0);
-  ribbon(sw1, sw2, fill, 2);
-  /* one line per silhouette: (A+,B+) and (A-,B-), sides 0/2 and 1/3 */
-  boneLayers[1].push(
-    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 0, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3],
-    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 2, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3]
-  );
-  boneLayers[1].push(
-    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 1, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3],
-    A.x, A.y, A.z, B.x, B.y, B.z, sw1, sw2, 3, st[0], st[1], st[2], st[3], st[0], st[1], st[2], st[3]
-  );
+  ribbon(haloHalf(sw1, cw), haloHalf(sw2, cw), halo);
+  ribbon(sw1 + cw * 0.5, sw2 + cw * 0.5, st);
+  ribbon(Math.max(0.35, sw1 - cw * 0.5), Math.max(0.35, sw2 - cw * 0.5), fill);
 }
 
 function addPart3(c, f, u, r, sx, sy, sz, col, edge) {
@@ -3926,9 +3865,7 @@ function render(time) {
 
   meshVerts.length = 0;
   lineVerts.length = 0;
-  boneLayers[0].length = 0;
-  boneLayers[1].length = 0;
-  boneLayers[2].length = 0;
+  boneVerts.length = 0;
   ptVerts.length = 0;
 
   buildGrid3();
@@ -3992,7 +3929,7 @@ function render(time) {
   }
 
   /* Pass 5: screen-space-extruded 3D bones & mandibles */
-  if (boneLayers[0].length || boneLayers[1].length || boneLayers[2].length) {
+  if (boneVerts.length) {
     gl.useProgram(boneProg);
     gl.uniformMatrix4fv(gl.getUniformLocation(boneProg, 'uVP'), false, cam.vp);
     /* uRes is CSS PIXELS, not backing-store pixels. cam.f, cam.proj and every
@@ -4013,23 +3950,15 @@ function render(time) {
     gl.enableVertexAttribArray(aW1); gl.enableVertexAttribArray(aW2);
     gl.enableVertexAttribArray(aSd); gl.enableVertexAttribArray(aFl); gl.enableVertexAttribArray(aSt);
     gl.bindBuffer(gl.ARRAY_BUFFER, boneBuf);
-    const uZBiasLoc = gl.getUniformLocation(boneProg, 'uZBias');
-    for (let layer = 0; layer < 3; layer++) {
-      const arr = boneLayers[layer];
-      if (!arr.length) continue;
-      gl.uniform1f(uZBiasLoc, BONE_ZBIAS[layer]);
-      gl.blendFunc(gl.SRC_ALPHA, layer === 0 ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
-      gl.vertexAttribPointer(aA, 3, gl.FLOAT, false, 68, 0);
-      gl.vertexAttribPointer(aB, 3, gl.FLOAT, false, 68, 12);
-      gl.vertexAttribPointer(aW1, 1, gl.FLOAT, false, 68, 24);
-      gl.vertexAttribPointer(aW2, 1, gl.FLOAT, false, 68, 28);
-      gl.vertexAttribPointer(aSd, 1, gl.FLOAT, false, 68, 32);
-      gl.vertexAttribPointer(aFl, 4, gl.FLOAT, false, 68, 36);
-      gl.vertexAttribPointer(aSt, 4, gl.FLOAT, false, 68, 52);
-      gl.drawArrays(layer === 1 ? gl.LINES : gl.TRIANGLES, 0, arr.length / 17);
-    }
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(boneVerts), gl.DYNAMIC_DRAW);
+    gl.vertexAttribPointer(aA, 3, gl.FLOAT, false, 68, 0);
+    gl.vertexAttribPointer(aB, 3, gl.FLOAT, false, 68, 12);
+    gl.vertexAttribPointer(aW1, 1, gl.FLOAT, false, 68, 24);
+    gl.vertexAttribPointer(aW2, 1, gl.FLOAT, false, 68, 28);
+    gl.vertexAttribPointer(aSd, 1, gl.FLOAT, false, 68, 32);
+    gl.vertexAttribPointer(aFl, 4, gl.FLOAT, false, 68, 36);
+    gl.vertexAttribPointer(aSt, 4, gl.FLOAT, false, 68, 52);
+    gl.drawArrays(gl.TRIANGLES, 0, boneVerts.length / 17);
     gl.disableVertexAttribArray(aA); gl.disableVertexAttribArray(aB);
     gl.disableVertexAttribArray(aW1); gl.disableVertexAttribArray(aW2);
     gl.disableVertexAttribArray(aSd); gl.disableVertexAttribArray(aFl); gl.disableVertexAttribArray(aSt);
@@ -4222,31 +4151,6 @@ window.__emoteById = (id) => playEmote(id, true);
 window.__lesson = () => ({ active: lesson.active, i: lesson.i, phase: lesson.phase, node: lesson.node ? lesson.node.id : null, of: LESSON.beats.length, act: lessonActName(), say: lesson.text, shown: Math.round(lesson.shown), talk: +spider.talkAmt.toFixed(2), gate: lessonBeat() && lessonBeat().gate ? lessonBeat().gate.name : null });
 window.__lessonStart = () => { startLesson(); return window.__lesson(); };
 window.__lessonStop = () => { lessonStop(false); return true; };
-window.__layerCounts = () => boneLayers.map(a => a.length);
-/* Ribbons are screen-space: a bone's half-width is in pixels, its length is also in
-   pixels, and nothing stops the first from exceeding the second. When a leg points
-   at the lens its projected length collapses toward zero while `w` stays large (z is
-   small, so w1*f/z is large), and the quad becomes a slab whose orientation is
-   decided by a nearly-zero vector - legs that bulge and flip direction with the pose.
-   This reports how often that happens, so the fix can be measured and not guessed. */
-window.__boneStats = () => {
-  const rows = [];
-  const src = boneLayers[2];
-  const n = Math.floor(src.length / 17);
-  for (let i = 0; i + 5 < n; i += 6) {
-    const o = i * 17;
-    const A = { x: src[o], y: src[o + 1], z: src[o + 2] };
-    const B = { x: src[o + 3], y: src[o + 4], z: src[o + 5] };
-    const w1 = src[o + 6], w2 = src[o + 7];
-    const p1 = cam.proj(A), p2 = cam.proj(B);
-    if (!p1 || !p2) continue;
-    const l = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    const w = Math.max(w1, w2);
-    rows.push({ l: +l.toFixed(1), w: +w.toFixed(1), ratio: l > 0.05 ? +(w / l).toFixed(2) : 999 });
-  }
-  rows.sort((a, b) => b.ratio - a.ratio);
-  return { total: rows.length, over1: rows.filter(r => r.ratio > 1).length, worst: rows.slice(0, 5) };
-};
 window.__routes = () => ({
   log: brain.routeLog.slice(), lastKind: brain.lastRouteKind,
   recent: brain.recentRoutes.slice(), recentTargets: brain.recentTargets.slice(),
