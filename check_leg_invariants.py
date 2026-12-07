@@ -70,6 +70,14 @@ WEBGL_RULES = [
         'a floor keeps knees fat while the bones shrink with distance - thin strings '
         'with wide lumps, which the Canvas bead() comment warns about explicitly.',
     ),
+    (
+        'the tarsus tangent has a fallback when the leg points along footUp',
+        'V.sub(sectorDir, V.mul(footUp, V.dot(sectorDir, footUp)))',
+        None,
+        'tan = foot-hip minus its footUp component. A tucked leg mid-flip points along '
+        'footUp, so that is ~0 and normalising it puts the ankle TARS units in a random '
+        'direction - one limb curls the wrong way and reads as dangling.',
+    ),
 ]
 
 CANVAS_RULES = [
@@ -90,6 +98,13 @@ CANVAS_RULES = [
         'pole = V.add(V.mul(bb.u, 1.15), V.mul(sectorDir, 0.45));',
         'pole = V.add(V.mul(bb.u, 0.45), V.mul(sectorDir, 1.25));',
         'a sector-dominant pole goes collinear with ch and flips 180 degrees in a frame.',
+    ),
+    (
+        'the tarsus tangent has a fallback when the leg points along footUp',
+        'V.sub(sectorDir, V.mul(footUp, V.dot(sectorDir, footUp)))',
+        None,
+        'same degenerate case as the port: a leg parallel to footUp has no tangent, and '
+        'the ankle lands somewhere arbitrary.',
     ),
     (
         'gait stride lead is capped',
