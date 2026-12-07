@@ -719,17 +719,96 @@ function updateKeyboardIntent() {
   return true;
 }
 
+/* ---------------- THE MATRIX PATH ----------------
+   A route is a sequence of CARDS, not a sequence of tricks. buildSwingChain answers
+   "what is the next web anchor" one hop at a time and never looks at the shape of the
+   whole trip, so a long journey wanders. This is a small beam search over the node
+   graph instead: it scores a whole path BEFORE he leaves, and the score is about what
+   the path looks like - swings in the range silk actually works at, continuity of
+   direction so the trip reads as an arc instead of a pinball, and falling preferred
+   over climbing. Every term is a number and the chosen path is logged.
+   The path only says which cards, in which order. The MOVE for each hop is still
+   chosen at runtime from what is feasible where he actually is. */
+const PATH_SWING_MIN = 1500, PATH_SWING_MAX = 7400, PATH_SWING_IDEAL = 4200;
+function pathHopCost(a, b, prevDir, showy) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const d = Math.hypot(dx, dy) || 1;
+  let c = Math.abs(d - PATH_SWING_IDEAL) / 2600;
+  if (d > PATH_SWING_MAX) c += (d - PATH_SWING_MAX) / 700;
+  if (d < PATH_SWING_MIN) c += (PATH_SWING_MIN - d) / 500;
+  const nx = dx / d, ny = dy / d;
+  if (prevDir) c += (1 - (nx * prevDir.x + ny * prevDir.y)) * 0.85;
+  if (dy < -400) c -= 0.22;
+  else if (dy > 900) c += 0.30;
+  if (showy) {
+    /* SHOW OFF IS A COST TERM, NOT A MOOD. The plain model prefers a tidy hop near
+       the ideal swing length, which is correct and dull. For a deliberate trip the
+       distance preference inverts across the top half of the silk range - a long arc
+       is the shot people watch - arriving from above is worth a detour, a visible
+       turn is worth a little, and each hop carries a small credit so a scenic three
+       hop arc beats a beeline when both reach the card. The beam depth bounds it, so
+       it can never prefer an endless wander. */
+    c -= clamp((d - 2400) / 4600, 0, 1) * 0.85;
+    if (dy < -1100) c -= 0.30;
+    if (prevDir && (1 - (nx * prevDir.x + ny * prevDir.y)) > 0.5) c -= 0.18;
+    c -= 0.14;
+  }
+  return c;
+}
+
+function planMatrixPath(fromNode, toNode, beam, depth, showy) {
+  if (!toNode) return null;
+  const sx = fromNode ? fromNode.x : spider.pos.x, sy = fromNode ? fromNode.y : spider.pos.y;
+  const goal = { x: toNode.x, y: toNode.y };
+  const pool = graph.nodes.filter(n => n !== toNode && n !== fromNode);
+  let beams = [{ path: [], nx: sx, ny: sy, cost: 0, dir: null }];
+  const K = beam || 5, D = depth || 4;
+  let best = null;
+  for (let step = 0; step < D; step++) {
+    const next = [];
+    for (const b of beams) {
+      const gd = Math.hypot(goal.x - b.nx, goal.y - b.ny);
+      if (gd <= PATH_SWING_MAX) {
+        const total = b.cost + pathHopCost({ x: b.nx, y: b.ny }, goal, b.dir, showy);
+        if (!best || total < best.cost) best = { cost: total, path: b.path.concat([toNode]) };
+      }
+      const near = pool
+        .filter(n => Math.hypot(n.x - b.nx, n.y - b.ny) <= PATH_SWING_MAX)
+        .sort((p, q) => Math.abs(Math.hypot(p.x - b.nx, p.y - b.ny) - PATH_SWING_IDEAL) -
+                        Math.abs(Math.hypot(q.x - b.nx, q.y - b.ny) - PATH_SWING_IDEAL))
+        .slice(0, 7);
+      for (const n of near) {
+        if (b.path.indexOf(n) >= 0) continue;
+        const dx = n.x - b.nx, dy = n.y - b.ny, dl = Math.hypot(dx, dy) || 1;
+        next.push({
+          path: b.path.concat([n]), nx: n.x, ny: n.y,
+          dir: { x: dx / dl, y: dy / dl },
+          cost: b.cost + pathHopCost({ x: b.nx, y: b.ny }, n, b.dir, showy)
+        });
+      }
+    }
+    if (!next.length) break;
+    next.sort((p, q) => (p.cost + Math.hypot(goal.x - p.nx, goal.y - p.ny) / 6000) -
+                        (q.cost + Math.hypot(goal.x - q.nx, goal.y - q.ny) / 6000));
+    beams = next.slice(0, K);
+  }
+  return best || { cost: 99, path: [toNode] };
+}
+
 /* A GOAL IS A PLACE, NOT A SCRIPT. Click a card and he keeps making scored moves
    toward it - each leg chosen fresh from what is feasible where he actually is -
    until he is standing on it. The plan is logged with every leg, so "did he plan
    that, or did the script stop him somewhere" is answerable. */
 function planTo(node, why) {
   if (!node) return null;
-  brain.goal = { node, t: timeNow, legs: 0, why: why || 'click' };
+  const route = planMatrixPath(spider.perchNode, node, 5, 4, true);
+  brain.goal = { node, t: timeNow, legs: 0, why: why || 'click', route, hop: 0, showy: true };
   motionRec.event('plan', {
     to: node.id, why: brain.goal.why,
     from: spider.perchNode ? spider.perchNode.id : spider.mode,
-    dist: Math.round(Math.hypot(node.x - spider.pos.x, node.y - spider.pos.y))
+    dist: Math.round(Math.hypot(node.x - spider.pos.x, node.y - spider.pos.y)),
+    path: route ? route.path.map(n => n.id) : null,
+    cost: route ? +route.cost.toFixed(2) : null
   });
   stepGoal();
   return brain.goal;
@@ -740,13 +819,22 @@ function stepGoal() {
   if (!g) return;
   if (spider.mode === 'perch' && spider.perchNode === g.node) {
     motionRec.event('planDone', { to: g.node.id, legs: g.legs, secs: +(timeNow - g.t).toFixed(1) });
-    brain.goal = null;
+    brain.goal = null; brain.route = null;
     return;
   }
   if (spider.mode !== 'perch') return;
-  if (g.legs >= 10) { brain.goal = null; return; }
+  if (!g.route) g.route = planMatrixPath(spider.perchNode, g.node, 5, 4, g.showy);
+  /* the next card on the planned path, and skip any we are already standing on */
+  while (g.route && g.route.path.length && g.route.path[0] === spider.perchNode) g.route.path.shift();
+  if (g.legs >= 10 || !g.route || !g.route.path.length) { brain.goal = null; brain.route = null; return; }
   g.legs++;
-  travelToNode(g.node);
+  brain.route = g.route;
+  const nextNode = g.route.path[0];
+  /* SHOW OFF ON EVERY LEG. The path only chose the cards; the move is still picked
+     fresh here, but with the coolest feasible option weighted up rather than the
+     brain's mood deciding. If nothing showy is possible he crawls. */
+  if (g.showy && routePick(nextNode, { showy: true, minCool: 0.30 })) return;
+  travelToNode(nextNode);
 }
 let nextWanderTime = 1.6, timeNow = 0;
 const BUTT_YAW_ROM = 20 * Math.PI / 180, BUTT_PITCH_ROM = 9 * Math.PI / 180;
@@ -2072,8 +2160,6 @@ function step(dt, time) {
   spider.timeScale = 1;
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toastEl.classList.remove('show'); }
   if (time - pointer.lastMove > 0.35) pointer.attention = Math.max(0, pointer.attention - dt * 0.25);
-  /* the keys write into the same intent the mouse does, before any mode reads it */
-  updateKeyboardIntent();
   updateFly(dt, time);
 
   const avK = Math.min(1, dt * 10);
@@ -2660,7 +2746,7 @@ function step(dt, time) {
         const minSwing = clamp(quarter, 0.55, 1.5);
         k.bottomY = Math.min(k.bottomY === undefined ? spider.pos.y : k.bottomY, spider.pos.y);
         k.topY = Math.max(k.topY === undefined ? spider.pos.y : k.topY, spider.pos.y);
-        const apexNow = (k.t > minSwing && spider.pos.y > k.bottomY + 300 && k.topY - spider.pos.y > 55) || k.t > minSwing + 0.9;
+        const apexNow = k.forceRelease || (k.t > minSwing && spider.pos.y > k.bottomY + 300 && k.topY - spider.pos.y > 55) || k.t > minSwing + 0.9;
 
         let spuntSlam = false;
         if (k.spunt2 && k.t > minSwing) {
@@ -4919,6 +5005,31 @@ window.addEventListener('pointercancel', endTouch);
    the body's response land in the same log and can be read back together. */
 const KEYMAP = { w: 'w', a: 'a', s: 's', d: 'd', arrowup: 'w', arrowleft: 'a', arrowdown: 's', arrowright: 'd' };
 
+/* ---------------- the web is YOURS ----------------
+   He flies himself: the route is planned, the move for each hop is chosen by the same
+   scorer the AI uses, and the legs do their own thing. What you drive is the SILK.
+   SHOOT (F or right click) fires at the next card on the planned path - or, with no
+   goal, at a sensible nearby card - instead of waiting for the trigger. RELEASE
+   (space) lets go NOW instead of at the apex. Both fall back to the AI's own timing
+   when you do nothing, so an unattended run still works. */
+function manualFire() {
+  if (spider.mode !== 'perch' && spider.mode !== 'walk') return false;
+  const planned = (brain.route && brain.route.path.length) ? brain.route.path[0] : null;
+  const target = planned || pickNextNode(spider.perchNode);
+  if (!target) return false;
+  spider.lastWebShot = -10;
+  motionRec.event('web', { fire: 1, to: target.id, planned: !!planned });
+  startSilkChain(target);
+  return true;
+}
+
+function manualRelease() {
+  if (spider.mode !== 'silk' || !spider.silk) return false;
+  spider.silk.forceRelease = true;
+  motionRec.event('web', { release: 1, phase: spider.silk.phase });
+  return true;
+}
+
 function keyboardHop() {
   const dir = inputDirCamera();
   if (spider.mode === 'perch' && spider.perchNode) {
@@ -4939,23 +5050,22 @@ function keyboardHop() {
 window.addEventListener('keydown', e => {
   if (e.repeat) return;
   const k = (e.key || '').toLowerCase();
-  const dir = KEYMAP[k];
-  if (dir) {
-    input.keys[dir] = true;
-    motionRec.event('input', { k: dir, on: 1 });
+  if (k === 'f') {
+    motionRec.event('input', { k: 'fire', on: 1 });
+    manualFire();
     e.preventDefault();
     return;
   }
   if (k === ' ' || k === 'spacebar') {
-    motionRec.event('input', { k: 'hop', on: 1 });
-    keyboardHop();
+    motionRec.event('input', { k: 'release', on: 1 });
+    if (!manualRelease()) keyboardHop();
     e.preventDefault();
   }
 });
 window.addEventListener('keyup', e => {
   const k = (e.key || '').toLowerCase();
   const dir = KEYMAP[k];
-  if (dir) { input.keys[dir] = false; motionRec.event('input', { k: dir, on: 0 }); }
+  if (dir) { input.keys[dir] = false; }
 });
 window.addEventListener('blur', () => { for (const k in input.keys) input.keys[k] = false; });
 

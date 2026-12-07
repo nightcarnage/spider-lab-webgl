@@ -150,11 +150,31 @@ WEBGL_RULES = [
         'extra steps.',
     ),
     (
-        'the keyboard drives the same intent the mouse does',
+        'the keys drive the silk, not the legs',
+        'if (!manualRelease()) keyboardHop();',
         'updateKeyboardIntent();',
+        'the route and the moves are the AI\'s to choose; the human\'s input is the web '
+        'timing. Re-binding the keys to locomotion puts two drivers on one body.',
+    ),
+    (
+        'a clicked goal is planned as a whole path, not one hop',
+        'planMatrixPath(spider.perchNode, node, 5, 4, true)',
         None,
-        'two control schemes over one body is how the hand-flown spider and the AI '
-        'start disagreeing about what a foot is doing.',
+        'one-hop-at-a-time planning never looks at the shape of the trip, so a long '
+        'journey wanders. The path is scored before he leaves and logged.',
+    ),
+    (
+        'the route model prefers a show-off arc',
+        'c -= clamp((d - 2400) / 4600, 0, 1) * 0.85;',
+        None,
+        'the plain distance preference is correct and dull; a deliberate trip should '
+        'choose the big arc, the dive and the visible turn.',
+    ),
+    (
+        'the player can fire and release the web',
+        'function manualRelease()',
+        None,
+        'the route and the moves are the AI\'s; the silk timing is the human\'s.',
     ),
 ]
 
