@@ -2984,18 +2984,27 @@ function bakeNodeTextures() {
     ox.fillStyle = 'rgba(216,246,238,0.97)';
     ox.fillText(fit(n.title, cw - 52), cw * 0.5, ch * 0.42);
 
-    const bottomY = ch - 26;
-    /* THE TYPE HAS TO CLEAR THE ARC. The sub-line used to start at a fixed 28px, which
-       was safe while the corner radius was 34; at 78 the bottom-left arc crosses x=40
-       at this height and swallowed the first two letters of every sub-line. Inset the
-       text by a share of the radius instead, so changing the radius cannot clip it. */
-    const textX = pad + r * 0.42;
+    /* THE TYPE HAS TO CLEAR THE ARC AND THE ROLL. The sub-line used to start at a
+       fixed 28px and sit 26px off the bottom, which was safe while the face was flat
+       to the panel edge. It is not any more: the print wraps over a shoulder of radius
+       rho, so the outer 15px of the panel are already curving away and anything placed
+       there is foreshortened into the roll - the sub-line was being sliced through the
+       middle of its glyphs. Place the type from the FLAT face instead, and derive that
+       inset from the same profile the geometry uses. */
+    const ddG = BOX_HD - 9;
+    const aW = (CARD_TEX_W * 0.5 - pad) * (n.w / CARD_TEX_W);
+    const bW = (CARD_ART_H * 0.5 - pad) * (n.h / CARD_ART_H);
+    const rhoT = nodeSlabDims(aW, bW, ddG).rho;
+    const rhoTx = rhoT / (n.w / CARD_TEX_W);
+    const rhoTy = rhoT / (n.h / CARD_ART_H);
+    const flatBottom = ch - pad - rhoTy - 6;
+    const textX = pad + Math.max(r * 0.42, rhoTx + 4);
     let subMaxW = cw - textX - 34;
     if (n.badge) {
       const bs = 18;
       ox.font = `600 ${bs}px ui-monospace, monospace`;
       const bw = ox.measureText(n.badge).width + 18, bh = bs + 12;
-      const bxx = cw - 24 - bw, byy = bottomY - bh * 0.5;
+      const bxx = cw - pad - rhoTx - 8 - bw, byy = flatBottom - bh;
       ox.fillStyle = 'rgba(18,38,34,0.96)';
       rrPath(bxx, byy, bw, bh, 6);
       ox.fill();
@@ -3010,7 +3019,7 @@ function bakeNodeTextures() {
     ox.font = '20px ui-monospace, monospace';
     ox.textAlign = 'left';
     ox.fillStyle = 'rgba(150,205,190,0.80)';
-    ox.fillText(fit(n.sub, subMaxW), textX, bottomY - 4);
+    ox.fillText(fit(n.sub, subMaxW), textX, flatBottom);
     ox.restore();
 
     const tex = gl.createTexture();
@@ -3786,19 +3795,87 @@ function cardContour(a, b, rx, ry, perCorner) {
    one, because one chamfer reads as a cut corner and two read as a rounded one.
    Everything is built from bx/by, which are the node's shaken position, so the munch
    vibration is untouched. */
+/* THE PROFILE, IN ONE PLACE. The body and the printed face have to roll over the same
+   shoulder or the stamp will not sit on it, so both read their numbers from here: rho
+   is the edge radius, and each ring is {d, z} - how far inside the planform, how far
+   through the depth. Ring order runs back face -> wall -> front face. */
+function nodeSlabDims(a, b, dd) {
+  const rho = Math.min(dd * 0.5, Math.min(a, b) * 0.11, 30);
+  const M = 0.2929;                        /* 1 - cos 45 */
+  return {
+    rho,
+    rings: [
+      { d: rho, z: -dd },                  /* face edge, back */
+      { d: rho * M, z: -dd + rho * (1 - M) },
+      { d: 0, z: -dd + rho },              /* wall starts */
+      { d: 0, z: dd - rho },               /* wall ends */
+      { d: rho * M, z: dd - rho * (1 - M) },   /* = ring 4, mirrored */
+      { d: rho, z: dd }                    /* face edge, front */
+    ]
+  };
+}
+
+/* THE STAMP WRAPS THE FRONT FACE AND ITS ROUNDED EDGE.
+   It used to be one flat quad at the full card size, drawn 9 units in front of the
+   body. On a flat box that was invisible, because the two were parallel and the same
+   shape. On a pill it is not: the face is inset by rho and the corners are rolled
+   over, so the quad hung out past the face edge in mid-air and its rounded corners
+   pointed straight through the curve - the stamp did not follow the shape at all.
+   The mesh below is the front face plus the front shoulder plus a small skirt down
+   the wall, sampled with the same planar UVs, so the print bends round the corner
+   instead of floating over it. */
+const artVerts = new Float32Array(4096);
+function buildNodeArt(n, bx, by, a, b, rx, ry, dd) {
+  const pts = cardContour(a, b, rx, ry, 6);
+  const NU = pts.length;
+  const prof = nodeSlabDims(a, b, dd);
+  const rho = prof.rho, M = 0.2929;
+  const hw = n.w * 0.5, hh = n.h * 0.5;
+  const EPS = 1.6;                 /* lifted off the body so the two cannot z-fight */
+  let k = 0;
+  const put = (x, y, z, px, py) => {
+    artVerts[k++] = x; artVerts[k++] = y; artVerts[k++] = z;
+    artVerts[k++] = (px + hw) / (2 * hw);
+    artVerts[k++] = CARD_V * (hh - py) / (2 * hh);
+  };
+  /* a point on the print surface: the ring pulled outward along the profile normal */
+  const vtx = (p, d0, z0, nd, nz) => {
+    const d = d0 - nd * EPS;
+    const px = p.x - p.ux * d, py = p.y - p.uy * d;
+    put(bx + px, by + py, WALL_Z + z0 + nz * EPS, px, py);
+  };
+  /* skirt down the wall, so the border's outer half is not cut off at the crease */
+  const SK = 6;
+  const A0 = { d: 0, z: dd - rho - SK }, nA = [-1, 0];
+  const B0 = { d: 0, z: dd - rho }, nB = [-1, 0];
+  const C0 = { d: rho * M, z: dd - rho * (1 - M) }, nC = [-(1 - M), 1 - M];
+  const D0 = { d: rho, z: dd }, nD = [0, 1];
+  const band = (r0, n0, r1, n1) => {
+    for (let i = 0; i < NU; i++) {
+      const p = pts[i], q = pts[(i + 1) % NU];
+      vtx(p, r0.d, r0.z, n0[0], n0[1]); vtx(q, r0.d, r0.z, n0[0], n0[1]); vtx(q, r1.d, r1.z, n1[0], n1[1]);
+      vtx(p, r0.d, r0.z, n0[0], n0[1]); vtx(q, r1.d, r1.z, n1[0], n1[1]); vtx(p, r1.d, r1.z, n1[0], n1[1]);
+    }
+  };
+  band(A0, nA, B0, nB);
+  band(B0, nB, C0, nC);
+  band(C0, nC, D0, nD);
+  /* the face itself: a fan from the centre, flat, sharing the face-edge ring */
+  for (let i = 0; i < NU; i++) {
+    const p = pts[i], q = pts[(i + 1) % NU];
+    put(bx, by, WALL_Z + dd + EPS, 0, 0);
+    vtx(p, D0.d, D0.z, 0, 1);
+    vtx(q, D0.d, D0.z, 0, 1);
+  }
+  return k / 5;
+}
+
 function pushNodeSlab3(bx, by, a, b, rx, ry, dd, colWall, colTop, colBot, colCap, colBack, rim) {
   const pts = cardContour(a, b, rx, ry, 6);
   const NU = pts.length;
-  const rho = Math.min(dd * 0.5, Math.min(a, b) * 0.11, 30);
+  const rho = nodeSlabDims(a, b, dd).rho;
   const M = 0.2929;                        /* 1 - cos 45 */
-  const rings = [
-    { d: rho, z: -dd },                    /* face edge, back */
-    { d: rho * M, z: -dd + rho * (1 - M) },
-    { d: 0, z: -dd + rho },                /* wall starts */
-    { d: 0, z: dd - rho },                 /* wall ends */
-    { d: rho * M, z: dd - rho * (1 - M) },
-    { d: rho, z: dd }                      /* face edge, front */
-  ];
+  const rings = nodeSlabDims(a, b, dd).rings;
   /* THE WALL IS NOT ONE COLOUR. The flat box this replaced had a bright top face
      (topC) and a near-black underside (botC), and those two colours - not the
      shader, whose shade term only spans 0.16..1 anyway - are what told you which way
@@ -3940,22 +4017,25 @@ function drawNodesWebGL() {
     const tex = nodeTexMap[n.id];
     if (!tex) continue;
     const bx = n.x + n.ox, by = n.y + n.oy;
-    const hw = n.w * 0.5, hh = n.h * 0.5, z = WALL_Z + BOX_HD;
-    const verts = new Float32Array([
-      bx - hw, by - hh, z, 0, CARD_V,
-      bx + hw, by - hh, z, 1, CARD_V,
-      bx - hw, by + hh, z, 0, 0,
-      bx - hw, by + hh, z, 0, 0,
-      bx + hw, by - hh, z, 1, CARD_V,
-      bx + hw, by + hh, z, 1, 0
-    ]);
+    const sx = n.w / CARD_TEX_W, sy = n.h / CARD_ART_H;
+    const a = (CARD_TEX_W * 0.5 - CARD_PAD) * sx;
+    const b = (CARD_ART_H * 0.5 - CARD_PAD) * sy;
+    const rx = CARD_RAD * sx, ry = CARD_RAD * sy;
+    const dd = BOX_HD - 9;
+    /* same culling as the body: nothing off-screen gets a mesh built for it */
+    const cp = cam.proj({ x: bx, y: by, z: WALL_Z });
+    if (!cp) continue;
+    const rpx = Math.max(n.w, n.h) * 0.5 * (cam.f / Math.max(6, cp.z)) + 260;
+    if (cp.x < -rpx || cp.x > W + rpx || cp.y < -rpx || cp.y > H + rpx) continue;
+    const count = buildNodeArt(n, bx, by, a, b, rx, ry, dd);
+    if (!count) continue;
     gl.bindBuffer(gl.ARRAY_BUFFER, cardQuadBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, artVerts.subarray(0, count * 5), gl.DYNAMIC_DRAW);
     gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 20, 0);
     gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 20, 12);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniform1f(uFlash, clamp(n.flash || 0, 0, 1));
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.drawArrays(gl.TRIANGLES, 0, count);
   }
   gl.disableVertexAttribArray(aPos);
   gl.disableVertexAttribArray(aUv);
