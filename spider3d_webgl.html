@@ -6614,27 +6614,73 @@ function frame(now) {
 }
 
 bakeNodeTextures();
-/* THE TOOLBAR IS TAKEN BACK ON THE FIRST REAL TAP, NOT ON LOAD.
-   Android Chrome deliberately ignores a programmatic scroll on load, so the only moment the
-   Fullscreen API is allowed to fire is a user gesture. One attempt, then the listener comes
-   off: a browser that refuses (iOS Safari has no element fullscreen) must not be asked again
-   on every tap. The frame loop picks the new size up by itself, and fullscreenchange forces a
-   resize immediately so the backing store is right on the first rendered frame. */
+/* THE TOOLBAR IS TAKEN BACK ON A REAL GESTURE, AND IT KEEPS TRYING.
+   Android Chrome ignores a programmatic scroll on load, so the Fullscreen API is the only way to
+   hide the browser UI - and it fires only from a user gesture. The first version of this had two
+   faults that made it look broken on a phone: the listener was on the CANVAS, so tapping the
+   button bar did nothing at all, and the single attempt was marked spent BEFORE the request
+   resolved, so one rejected promise disabled fullscreen for the whole session. It now listens on
+   the window in the capture phase, gives up only after three tries or one success, and says what
+   is happening instead of silently doing nothing. */
 (function reclaimMobileToolbar() {
-  let asked = false;
-  const ask = () => {
-    if (asked) return;
-    asked = true;
-    canvas.removeEventListener('pointerdown', ask);
-    const el = document.documentElement;
-    const req = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (!req) return;
-    try {
-      const p = req.call(el, { navigationUI: 'hide' });
-      if (p && p.catch) p.catch(() => {});
-    } catch (e) { /* refused: stay windowed, the layout is already dvh */ }
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  let tries = 0, pending = false, stopped = false, lastTryAt = 0;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    window.removeEventListener('pointerdown', go, true);
+    window.removeEventListener('touchend', go, true);
   };
-  canvas.addEventListener('pointerdown', ask, { passive: true });
+  const say = (m) => { try { showToast(m, 5); } catch (e) {} };
+  if (!req || document.fullscreenEnabled === false) {
+    /* iOS SAFARI HAS NO ELEMENT FULLSCREEN AT ALL, so there is nothing to call and the tap used
+       to vanish. The honest answer is the home-screen app, which has no browser UI from frame 1. */
+    let told = false;
+    window.addEventListener('pointerdown', () => {
+      if (told) return;
+      told = true;
+      say('this browser has no page fullscreen — Add to Home Screen for the bar-free version');
+    }, true);
+    return;
+  }
+  const go = (e) => {
+    if (pending || stopped) return;
+    if (document.fullscreenElement) { stop(); return; }
+    /* ONE PHYSICAL TAP IS ONE TRY. pointerdown and touchend both arrive for the same tap, so
+       without this a single refused tap would burn two of the three attempts. */
+    const now = performance.now();
+    if (now - lastTryAt < 350) return;
+    lastTryAt = now;
+    /* button taps count as gestures too, and a drag that starts on the canvas must not eat the
+       activation: both are handled by listening on the window, in capture, before anything else */
+    pending = true; tries++;
+    const settle = (ok, why) => {
+      pending = false;
+      if (ok) { stop(); return; }
+      if (tries < 3) return;
+      stop();
+      const framed = window.self !== window.top;
+      say(framed
+        ? 'fullscreen is blocked inside a frame — open the page directly'
+        : 'fullscreen refused' + (why ? ' (' + why + ')' : '') + ' — tap again or use the browser menu');
+    };
+    let p = null;
+    try { p = req.call(el, { navigationUI: 'hide' }); } catch (err) { settle(false, err && err.name); return; }
+    if (p && typeof p.then === 'function') p.then(() => settle(true), (err) => settle(false, err && err.name));
+    else if (!p && req !== el.requestFullscreen) settle(true);   /* webkit variant: no promise, success if it did not throw */
+    else settle(!p, 'no promise');
+  };
+  window.addEventListener('pointerdown', go, true);
+  window.addEventListener('touchend', go, true);
+  /* LEAVING FULLSCREEN RE-ARMS IT. Otherwise the successful first entry is also the last: the
+     listener is gone and the only way back is a page reload, which reads as "it worked once". */
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) return;
+    stopped = false; tries = 0;
+    window.addEventListener('pointerdown', go, true);
+    window.addEventListener('touchend', go, true);
+  });
 })();
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 140));

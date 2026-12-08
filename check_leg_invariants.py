@@ -492,13 +492,14 @@ WEBGL_RULES = [
         'screen and it tracks the bar coming and going.',
     ),
     (
-        'the toolbar pixels are reclaimed on a real gesture',
-        "canvas.addEventListener('pointerdown', ask, { passive: true });",
-        None,
+        'the toolbar pixels are reclaimed on a real gesture, from anywhere on the page',
+        "window.addEventListener('pointerdown', go, true);",
+        "canvas.addEventListener('pointerdown', ask",
         'Android Chrome ignores a programmatic scroll on load, so the Fullscreen API is the only '
-        'way to hide the browser UI - and it only fires from a user gesture. One attempt, then '
-        'the listener is removed: iOS Safari has no element fullscreen and must not be asked '
-        'again on every tap.',
+        'way to hide the browser UI - and it only fires from a user gesture. It has to listen on '
+        'the WINDOW: bound to the canvas, tapping the button bar did nothing, and the single '
+        'attempt was marked spent before the request resolved, so one rejected promise killed '
+        'fullscreen for the session. It now tries three times and reports the failure.',
     ),
 ]
 
