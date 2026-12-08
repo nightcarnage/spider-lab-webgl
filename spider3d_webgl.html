@@ -18,16 +18,24 @@
             -webkit-user-select:none;user-select:none}
   #glc{display:block;position:fixed;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
   #hud{display:block;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
-  /* THE STATUS IS A DOCK AT THE BOTTOM EDGE, AND IT IS THE ONLY THING DOWN THERE.
-     There used to be a chip beside the strip - "▴ status", which folded into a notch when the
-     strip was open - and it cost a row of height under the line, so the line was never really on
-     the bottom edge and every pixel of it was scene. The strip is a DEV READOUT: it is for us,
-     not for the player. So the strip is the whole dock, it sits on the bottom edge, and the
-     control that used to bring it back is gone. window.__dock(true|false) is the switch, which is
-     where a dev-only control belongs. One line only - the dock is a status line, not a transcript. */
+  /* THE STATUS IS A DOCK AT THE BOTTOM EDGE, AND IT IS CLOSED UNTIL YOU ASK FOR IT.
+     Two things live down there: a 28x3 handle on the very bottom edge, and - once you tap it -
+     the status strip just above it. The strip used to share the dock with a labelled chip, and
+     that chip reserved a row of height, which pushed the strip up off the edge and took scene
+     with it. The handle reserves NOTHING: it is absolutely positioned inside the dock's bottom
+     padding, so the strip's position does not depend on whether it is showing. */
   #dock{position:fixed;left:50%;transform:translateX(-50%);
-        bottom:calc(2px + env(safe-area-inset-bottom, 0px));z-index:6;
-        display:flex;flex-direction:column;align-items:center;max-width:94vw;pointer-events:none}
+        bottom:calc(3px + env(safe-area-inset-bottom, 0px));z-index:6;
+        display:flex;flex-direction:column;align-items:center;max-width:94vw;
+        padding-bottom:7px;pointer-events:none}
+  /* THE HANDLE. 28x3 - the same bar the old open dock drew under its line - and the only thing
+     on screen until someone asks for the line. Zero layout height by construction. */
+  #docktab{position:absolute;left:50%;transform:translateX(-50%);bottom:0;
+           width:28px;height:3px;padding:0;margin:0;border:0;border-radius:2px;
+           background:rgba(150,255,220,.60);box-shadow:0 0 8px rgba(60,220,170,.40);
+           pointer-events:auto;cursor:pointer;font-size:0;line-height:0;overflow:hidden;letter-spacing:0}
+  #docktab:hover{background:rgba(200,255,240,.95)}
+  #dock.open #status{pointer-events:auto;cursor:pointer}
   /* the strip: 10px type, 2px of padding, and a .22 plate. It is a status line, not a panel -
      every pixel of height it holds is a pixel of scene it takes. */
   #status{max-width:min(780px, 90vw);text-align:center;
@@ -75,6 +83,7 @@
 <div id="dock">
   <div id="toast"></div>
   <div id="status">oracle: initializing…</div>
+  <button id="docktab" aria-label="show the oracle status"></button>
 </div>
 <div id="bar">
   <button id="teachbtn" title="the whole sys MCU, taught: intro, 6 acts, 13 gated tests">teach</button>
@@ -7118,23 +7127,30 @@ function syncCamButtons() {
 }
 
 /* ---------------- the status dock ----------------
-   Bottom edge, ONE line, and it is the only thing down there.
-   The strip used to share the dock with a chip - "▴ status" that folded into a notch when the
-   strip was open - which reserved a row of height under the line and pushed the line up off the
-   bottom edge. The strip is a DEV READOUT: it is for us, not for the player. So the strip is the
-   whole dock, it sits on the bottom edge, and the control that used to bring it back is gone.
-   window.__dock(true|false) is the switch, which is where a dev-only control belongs. */
-let dockOpen = true;
+   CLOSED until someone asks, and closed again by every button. The line is a DEV READOUT - it is
+   for us, not for the player - so nothing in the UI opens it on its own and pressing teach, hunt
+   or the camera takes it away. The one tap target when it is closed is the 28x3 handle on the
+   very bottom edge: tap the handle to read the line, tap the line to put it away.
+   window.__dock(true|false) does the same thing from the console. */
+let dockOpen = false;
 function setDock(open) {
   dockOpen = !!open;
   const st = document.getElementById('status'), dock = document.getElementById('dock');
   if (st) st.classList.toggle('closed', !dockOpen);
   if (dock) dock.classList.toggle('open', dockOpen);
 }
-setDock(true);
-if (teachBtn) teachBtn.addEventListener('click', () => { if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
-if (huntBtn) huntBtn.addEventListener('click', () => { if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
-if (camBtn) camBtn.addEventListener('click', () => { wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
+setDock(false);
+const dockTabEl = document.getElementById('docktab');
+if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); setDock(true); });
+/* the line is its own close button: it is the only thing that can be tapped to hide it, which is
+   what keeps the handle down to a bar and stops the dock growing a second row of controls */
+{
+  const stEl = document.getElementById('status');
+  if (stEl) stEl.addEventListener('click', () => { if (dockOpen) setDock(false); });
+}
+if (teachBtn) teachBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
+if (huntBtn) huntBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
+if (camBtn) camBtn.addEventListener('click', () => { setDock(false); wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
 /* NO POSE BUTTON. The repertoire is the character now: 37 poses, and which one he does is a
    property of his mood rather than of a button. Every trigger - the perch beat, the landing
    beat, the console hooks - goes through brainPickEmote(), so a pose on screen is always a
