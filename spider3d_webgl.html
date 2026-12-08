@@ -53,7 +53,6 @@
   <button id="teachbtn" title="the whole sys MCU, taught: intro, 6 acts, 13 gated tests">teach</button>
   <button id="huntbtn" class="on" title="the ordinary spider AI: wander, hunt, stunt">hunt</button>
   <button id="cambtn" title="camera: switch to the near follow shot / the wide follow shot">follow</button>
-  <button id="emotebtn" title="pose: play one of the 18 emotes">pose</button>
 </div>
 <div id="err"></div>
 
@@ -652,7 +651,6 @@ const EMOTES = [
   { id: 'edgerope',  label: 'card-edge tightrope',   dur: 2.6, face: 'flat' },
   { id: 'situp',     label: 'CoM-constrained sit-up', dur: 2.4, face: 'flat' }
 ];
-let lastEmoteIdx = -1;
 /* ZERO-CLIP PROBE. How deep the worst drawn toe went into the card, in units, with the
    emote and the leg that did it. Cleared by __footProbe('reset'). */
 const FOOT_PROBE = { pen: 0, id: null, u: -1, k: -1, side: 0 };
@@ -1061,10 +1059,9 @@ function triggerRandomEmote(announce = true) {
     return;
   }
   if (spider.emote) return;
-  let idx = (Math.random() * EMOTES.length) | 0;
-  if (idx === lastEmoteIdx) idx = (idx + 1 + ((Math.random() * (EMOTES.length - 1)) | 0)) % EMOTES.length;
-  lastEmoteIdx = idx;
-  playEmote(EMOTES[idx].id, announce);
+  /* MOOD PICKS THE POSE. This used to roll a uniform index, which made every trigger a
+     different lottery from the one the brain runs; there is exactly one picker now. */
+  playEmote(brainPickEmote(spider.perchNode), announce);
 }
 
 function triggerUndersideHang(announce = true) {
@@ -1086,6 +1083,18 @@ const MOOD_WEIGHTS = {
   hungry:  { travel: 0.28, emote: 0.06, hang: 0.04, rest: 0.06, stunt: 0.20, hunt: 0.36 }
 };
 const MOOD_LABEL = { curious: 'curious', showoff: 'showing off', lazy: 'lazy', hungry: 'hunting' };
+/* WHICH POSES BELONG TO WHICH MOOD. Showing off is gymnastics and dances; curious is props and
+   fiddling (the monocle, the prophecy, plucking the web); lazy settles in and sulks; hungry
+   threatens, drums and shakes the silk. Listed twice means twice as likely. */
+const MOOD_POSES = {
+  showoff: ['backflip', 'layoutflip', 'fulltwist', 'toetouch', 'pikejump', 'herkie', 'bboy',
+            'cartwheel', 'amflip', 'catflip', 'handstand', 'kipup', 'victory', 'spinfeint',
+            'ymca', 'robot', 'disco', 'cossack', 'crabrave', 'drummer', 'faketrip', 'taunt'],
+  curious: ['monocle', 'prophecy', 'pluck', 'groom', 'wave', 'shuffle', 'floss', 'moonwalk',
+            'situp', 'edgerope', 'invpend', 'yarn'],
+  lazy:    ['sulk', 'shiver', 'moonwalk', 'situp', 'groom', 'yarn', 'floss', 'sulk', 'shiver'],
+  hungry:  ['threat', 'pluck', 'yarn', 'shuffle', 'floss', 'groom', 'drummer', 'faketrip', 'threat']
+};
 const brain = { mood: 'curious', moodUntil: 0, intent: 'getting his bearings', intentAt: 0, stuntAt: -99, lastStunt: '', lastEmote: '', beats: [], weights: null, recentTargets: [], recentRoutes: [], routeLog: [], lastRouteKind: '' };
 
 /* THE SAME MOOD SHOULD NOT PLAY OUT THE SAME WAY TWICE: each mood instance gets its
@@ -1140,8 +1149,22 @@ function brainPickTarget(fromNode) {
 function brainPickEmote(node) {
   const flat = Math.abs((spider.up && spider.up.y) || 0) > 0.8;
   const pool = EMOTES.filter(e => (e.face === 'flat' ? flat : true));
-  const fresh = pool.filter(e => e.id !== brain.lastEmote);
-  const list = fresh.length ? fresh : pool;
+  if (!pool.length) return EMOTES[0].id;
+  /* MOOD FIRST, THEN VARIETY. A uniform pick out of 37 is a lottery: he sulks while showing off
+     and does a full twist while sulking. These lists are the character sheet, and they are
+     WEIGHTS, not gates - anything not listed is still reachable through the fallback, and a
+     pose listed twice is simply twice as likely. If the mood owns nothing playable on this
+     surface, the whole pool is used, so a mood can never leave him with nothing to do. */
+  const wanted = MOOD_POSES[brain.mood] || [];
+  const preferred = pool.filter(e => wanted.indexOf(e.id) >= 0);
+  const bag = [];
+  for (const e of (preferred.length ? preferred : pool)) {
+    let n = 0;
+    for (const id of wanted) if (id === e.id) n++;
+    for (let i = 0; i < Math.max(1, n); i++) bag.push(e);
+  }
+  const fresh = bag.filter(e => e.id !== brain.lastEmote);
+  const list = fresh.length ? fresh : bag;
   const pick = list[(Math.random() * list.length) | 0];
   brain.lastEmote = pick.id;
   return pick.id;
@@ -6638,11 +6661,10 @@ function syncCamButtons() {
 if (teachBtn) teachBtn.addEventListener('click', () => { if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
 if (huntBtn) huntBtn.addEventListener('click', () => { if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
 if (camBtn) camBtn.addEventListener('click', () => { wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
-/* THE POSE BUTTON IS BACK. The 18 emotes never went away - the AI still picks from them after
-   every landing - but the button that used to play them on demand did, and with it the only
-   obvious way for a human to see the set. */
-const emoteBtn = document.getElementById('emotebtn');
-if (emoteBtn) emoteBtn.addEventListener('click', () => { poseForCamera(null); });
+/* NO POSE BUTTON. The repertoire is the character now: 37 poses, and which one he does is a
+   property of his mood rather than of a button. Every trigger - the perch beat, the landing
+   beat, the console hooks - goes through brainPickEmote(), so a pose on screen is always a
+   choice the AI made. */
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && lesson.active) { lessonStop(false); syncCamButtons(); } });
 
 SP_S = 1;

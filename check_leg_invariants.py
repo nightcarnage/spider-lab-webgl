@@ -293,11 +293,13 @@ WEBGL_RULES = [
         'until he arrives, and then become the inspect beat.',
     ),
     (
-        'the emote set keeps a button',
+        'the pose button stays gone and the mood picks the pose',
+        'const wanted = MOOD_POSES[brain.mood] || [];',
         "document.getElementById('emotebtn')",
-        None,
-        'all 18 emotes survived the port and the AI still picks them, but the button that used '
-        'to play one on demand went missing and with it the only way for a person to see them.',
+        'the repertoire is the character now: which pose he does is a property of his mood, not '
+        'of a button. A uniform roll out of 37 made him sulk while showing off and do a full '
+        'twist while sulking. MOOD_POSES is the character sheet and it is a weighting, not a '
+        'gate - anything unlisted is still reachable through the fallback pool.',
     ),
     (
         'the follow shot stays the Canvas build near shot',
