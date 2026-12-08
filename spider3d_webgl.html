@@ -225,6 +225,15 @@
            bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
            flex-direction:column;gap:1px}
   #pad-web .webicon{width:17px;height:17px;display:block;flex:0 0 auto;color:rgba(198,255,236,.95)}
+  /* THE GLYPH HAS THE SAME THREE STATES THE BUTTON DOES. The word underneath said shoot / wind /
+     let go while the icon said web in all three, so the one thing a thumb actually reads at a
+     glance never changed. Three groups in one svg, switched by a class - no DOM swapping, no
+     second image to load, and each is a stroke drawing so it stays crisp at any scale. */
+  #pad-web .ico{display:none}
+  #pad-web .ico-shoot{display:block}
+  #pad-web.st-wind .ico-shoot,#pad-web.st-go .ico-shoot{display:none}
+  #pad-web.st-wind .ico-wind{display:block}
+  #pad-web.st-go .ico-go{display:block}
   #pad-jump{right:calc(12px + env(safe-area-inset-right,0px));
             bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
@@ -292,7 +301,7 @@
   </svg>
   <div id="stick-r" class="stick"><i></i></div>
 </div>
-<button id="pad-web" class="pad" aria-label="shoot, wind up or release a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/></g><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg><span>web</span></button>
+<button id="pad-web" class="pad" aria-label="shoot, wind up or release a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g></svg><span>web</span></button>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <div id="err"></div>
 
@@ -2559,7 +2568,11 @@ function ctrlCutWeb(withBoost) {
    the worst possible outcome of pressing the button twice. */
 function beginWindup() {
   const k = spider.silk;
-  if (!k || k.windup || k.cling || k.phase !== 'swing') return false;
+  if (!k || k.windup || k.cling) return false;
+  /* IT CAN BE ARMED MID-FLIGHT. The rope is attached from the frame the web leaves, so a press
+     during the 55ms hop is a wind, not a miss - the clock simply waits for the swing to start.
+     That is what keeps the button at three states: there is no fourth press that means "cancel"
+     because there is nothing for a cancel to do. */
   k.windup = true; k.windupT = 0; k.windCharge = 0;
   try { motionRec.event('web', { windup: 1, len: Math.round(k.len) }); } catch (e) { }
   showToast('cocked — press again to let go', 1.3);
@@ -9423,7 +9436,7 @@ if (arcHit && dialEl) {
   arcHit.addEventListener('pointercancel', arcEnd);
 }
 const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null,
-                    qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null, word: '' };
+                    qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null, wState: '' };
 function dialTick(dt) {
   const frameDt = Math.max(0.001, Math.min(0.05, dt || 0.016));
   if (!dialEl) return;
@@ -9477,14 +9490,18 @@ function dialTick(dt) {
   }
   /* THE PAD SAYS WHICH PRESS IT IS ON. shoot -> wind -> let go on one button: a control with three
      states and one name is a control you fire by accident. */
+  /* THE PAD SAYS WHICH PRESS IT IS ON, IN BOTH HALVES OF ITS FACE. shoot -> wind -> let go: the
+     word and the glyph carry the same state, because a control with three states and one name is
+     a control you fire by accident. */
   const woundUp = !!(live && spider.silk && spider.silk.windup);
-  if (padWord) {
-    /* "wind" is only the truth once there is an arc to wind - mid-flight a press still cuts, and
-       a button that invites a press it will not honour is worse than one with no label at all. */
-    const word = !live ? 'web'
-      : woundUp ? 'let go'
-      : (spider.silk.phase === 'swing' ? 'wind' : 'cut');
-    if (word !== dialCache.word) { dialCache.word = word; padWord.textContent = word; }
+  const wState = !live ? 'st-shoot' : (woundUp ? 'st-go' : 'st-wind');
+  if (wState !== dialCache.wState) {
+    dialCache.wState = wState;
+    if (elWeb) {
+      elWeb.classList.remove('st-shoot', 'st-wind', 'st-go');
+      elWeb.classList.add(wState);
+    }
+    if (padWord) padWord.textContent = wState === 'st-shoot' ? 'web' : (wState === 'st-go' ? 'let go' : 'wind');
   }
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {
@@ -9583,7 +9600,7 @@ if (elWeb) {
        jump button's job, and a cock that turned into a latch would be the worst possible surprise. */
     if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
       const kLive = spider.silk;
-      if (kLive.phase === 'swing' && !kLive.windup && !kLive.cling) { beginWindup(); return; }
+      if (!kLive.windup && !kLive.cling) { beginWindup(); return; }
       ctrlCutWeb(false);
       return;
     }
@@ -9911,7 +9928,7 @@ window.addEventListener('keydown', e => {
     /* SAME STATE MACHINE AS THE PAD, all three presses: shoot, wind, let go. */
     if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
       const kLive = spider.silk;
-      if (kLive.phase === 'swing' && !kLive.windup && !kLive.cling) { beginWindup(); return; }
+      if (!kLive.windup && !kLive.cling) { beginWindup(); return; }
       ctrlCutWeb(false);
       return;
     }
