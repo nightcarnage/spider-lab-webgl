@@ -374,12 +374,39 @@ WEBGL_RULES = [
     ),
     (
         'the dial acts on contact, never on the lift',
-        'const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26, RETARGET_MS: 0.11 };',
+        'const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26 };',
         'bindThumbStick(document.getElementById(\'stick-r\'), ctrl.r)',
         'every version of this control that fired on pointerup felt like a button answering late: '
-        'the press has to shoot on contact, and the same held press has to reel. The right stick is '
-        'bound by the gesture machine now; binding it as a plain thumb stick again would bring back '
-        'aim-at-rest and the release-to-fire it caused.',
+        'the press has to act on contact. The right stick is bound by the gesture machine now; '
+        'binding it as a plain thumb stick again would bring back aim-at-rest and the '
+        'release-to-fire it caused.',
+    ),
+    (
+        'the web aim reaches across the wall, not just the nearest ring',
+        'WALL_WEB_MAX: 11500',
+        None,
+        'the cards are a ~1870 unit grid; a 7200 ceiling left ~14 of 50 inside the cone from any '
+        'perch, so pointing at a card three rings out did nothing and the dial looked broken over '
+        'half the wall it could see. This is the AIM reach only - the AI still chains by '
+        'SINGLE_WEB_MAX, so a longer look does not turn the route planner into a teleporter.',
+    ),
+    (
+        'the aim outlives the thumb that made it',
+        'if (r.mag > 0.12) r.aim = { x: r.x, y: r.y };',
+        None,
+        'the press acts on contact, so at the instant it lands the dial is at rest and the only '
+        'direction left is "straight ahead" - pointing at a far card and pressing grabbed something '
+        'near instead, which reads as the range being too short. Without the latch the dial cannot '
+        'aim at anything, it can only fire forward.',
+    ),
+    (
+        'a lost pointerup cannot latch the dial',
+        "window.addEventListener('lostpointercapture', stickAbortOn, true);",
+        None,
+        'pointer capture is not dependable - measured: a press released 150px away over the canvas '
+        'left hasPointerCapture() false and the pointerup went to the canvas, so the machine sat at '
+        'hold with ctrl.web.down stuck true and the guard at the top of pointerdown swallowed every '
+        'later press. The end of a gesture is listened for at the WINDOW, where it cannot be missed.',
     ),
     (
         'a clicked goal is planned as a whole path, not one hop',

@@ -1789,7 +1789,14 @@ const CTRL_CFG = {
      where he starts, so a 7,200 unit cone from the ground finds nothing at all and the first
      thing a new player does - stand there, aim, press web - did nothing. The reach is a property
      of the shot, not of the rope, so it gets its own number. */
-  FLOOR_WEB_MAX: 17000,
+  FLOOR_WEB_MAX: 22000,
+  /* AND IT HAS TO REACH ACROSS THE WALL. 7,200 was a swing's length, not an aim's: the cards are
+     a ~1,870 unit grid with a nearest-neighbour tail out to 3,400, so from any perch there were
+     only ~14 of 50 cards inside the cone and pointing at a card three rings out did nothing - the
+     dial looked broken over the half of the wall it could plainly see. 11,500 puts ~28 of 50 in
+     reach. This is the AIM's number only: the AI's own chaining still steps by SINGLE_WEB_MAX, so
+     a longer look does not turn the route planner into a teleporter. */
+  WALL_WEB_MAX: 11500,
   /* A DROP IS NOT A DEAD END. Falling with the stick held gives the air a bias, so he can steer
      into range of a card and fire; without it a free fall is a straight line to the floor. */
   DRAFT_ACCEL: 2600, DRAFT_MAX: 1450, DRAFT_LIFT: 520
@@ -2055,7 +2062,14 @@ function ctrlPickWebNode(dir2D, maxDist, allowFallback) {
       /* HOW FAR OFF THE RAY THE CARD IS, in units. A card 3000 away and 2 degrees off beats a
          card 400 away and 20 degrees off, which is what the eye expects from a clock face. */
       const perp = Math.sqrt(Math.max(0, 1 - align * align)) * d;
-      let score = align * 1400 - perp * 1.45 - d * 0.24;
+      /* IF THE THUMB IS POINTING AT IT, THE THUMB MEANS IT. Distance is a tie-breaker, not a veto:
+         at a flat 0.24 per unit a card 1,800 away and 40 degrees off beat a card 10,000 away dead
+         on, so the far one was never reachable however deliberately it was aimed at - which reads
+         as "the range is too short" even when the card is inside the cone. Aimed, the distance
+         term is halved so alignment decides; inferred (thumb off the stick) it stays as it was,
+         because there nobody is pointing and the nearest sensible card is the right answer. */
+      const aimed = ctrl.r.mag > 0.15;
+      let score = align * 1400 - perp * 1.45 - d * (aimed ? 0.11 : 0.24);
       /* A SWING SHOULD CONTINUE, NOT REVERSE. When the aim is inferred (thumb off the stick) the
          card in front of the travel wins, because that is the shot a swinger actually wants; when
          the thumb IS on the stick the geometry stays in charge, with only enough of a forward
@@ -2144,7 +2158,7 @@ function ctrlPickDirectionalNode(dir2D, maxDist) {
    y term alone is the whole 6-8 thousand units of wall height. On the ground the shot is a zip
    line up a building and it has to be allowed to be long; on the wall it stays a swing. */
 function webReach() {
-  return (spider.mode === 'walk' || spider.mode === 'jump') ? CTRL_CFG.FLOOR_WEB_MAX : SINGLE_WEB_MAX;
+  return (spider.mode === 'walk' || spider.mode === 'jump') ? CTRL_CFG.FLOOR_WEB_MAX : CTRL_CFG.WALL_WEB_MAX;
 }
 
 /* VERIFY BEFORE LAUNCH. A hop that needs 4600 u/s is not a hop, it is a teleport with an arc; a
@@ -3157,8 +3171,14 @@ function ctrlReasonerTick(dt) {
   const stickRemembered = !!(R.stickDir && (timeNow - R.stickAt) < CTRL_CFG.STICK_MEMORY);
   const aimStick = stick.mag > 0.18 ? stick : (stickRemembered ? R.stickDir : null);
   const aimMag = aimStick ? Math.hypot(aimStick.x, aimStick.y) : 0;
+  /* THE DIAL KEEPS ITS AIM WHEN THE THUMB COMES OFF. Same idea as STICK_MEMORY, for the other
+     thumb and for the whole point of a dial: the shot happens on the press, so at the instant it
+     lands the right stick is at rest, and without this the aim it was holding a moment ago was
+     simply gone. Gated on ctrlHumanActive() so the AI never inherits a latched human aim. */
+  const dialAim = (ctrl.r.aim && ctrl.r.mag <= 0.15 && ctrlHumanActive()) ? ctrl.r.aim : null;
   const webAim = ctrl.r.mag > 0.15
     ? { x: ctrl.r.x, y: -ctrl.r.y }
+    : dialAim ? { x: dialAim.x, y: -dialAim.y }
     : (aimStick ? { x: aimStick.x, y: -aimStick.y }
       : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) });
   R.webNode = (ctrlHumanActive() || ctrl.r.mag > 0.15)
@@ -9904,9 +9924,9 @@ bindThumbStick(document.getElementById('stick-l'), ctrl.l);
        tap 22% off centre gave mag 0.70 on frame one).
      * THE TOUCH HOLDS ctrl.web.down for its whole life, which is what makes the air roll safe:
        airSampleInput() only reads the right stick for roll when !aimBusy, and aimBusy is this flag. */
-const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26, RETARGET_MS: 0.11 };
+const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26 };
 const stickREl = document.getElementById('stick-r');
-Object.assign(ctrl.r, { gesture: 'idle', downX: 0, downY: 0, cx: 0, cy: 0, rad: 48, canceled: false, traveller: false, travelled: false, retargetAt: -9 });
+Object.assign(ctrl.r, { gesture: 'idle', downX: 0, downY: 0, cx: 0, cy: 0, rad: 48, canceled: false, traveller: false, travelled: false, aim: null });
 
 function silkAttached() { return !!(spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)); }
 
@@ -9920,6 +9940,14 @@ function stickAimTo(clientX, clientY) {
      can only be true once the thumb has actually travelled; a press-and-hold at the dial's centre
      reads 0.0 and would otherwise light the red ring before the thumb has decided anything. */
   r.canceled = r.travelled && r.mag < WEB_STICK.CANCEL_MAG;
+  /* THE AIM OUTLIVES THE THUMB. The press acts on contact, so at the instant it lands the dial is
+     at rest and the only direction available is "straight ahead" - which is why pointing at a card
+     three rings out and pressing grabbed something near instead, and read as the range being too
+     short. The last direction pointed is kept here and used until the next gesture replaces it, so
+     a press fires where the thumb last pointed, not where it happens to be while the finger is off.
+     Pointing back at the middle is how you clear it. */
+  if (r.mag > 0.12) r.aim = { x: r.x, y: r.y };
+  else if (r.canceled) r.aim = null;
   const knob = stickREl && stickREl.querySelector('i');
   if (knob) { const m = r.rad * 0.72; knob.style.transform = 'translate(' + (r.x * m).toFixed(1) + 'px,' + (r.y * m).toFixed(1) + 'px)'; }
   ctrl.lastHumanAt = timeNow;
@@ -9928,7 +9956,17 @@ function resetStickR() {
   const r = ctrl.r;
   r.id = null; r.gesture = 'idle'; r.x = 0; r.y = 0; r.mag = 0; r.canceled = false; r.travelled = false;
   ctrl.web.down = false;
-  if (stickREl) { stickREl.classList.remove('on'); const k = stickREl.querySelector('i'); if (k) k.style.transform = ''; }
+  /* THE KNOB STAYS WHERE THE AIM IS. Returning it to centre while the shot would still fly along
+     the last direction was the control lying about itself; the knob is the latched aim's handle. */
+  if (stickREl) {
+    stickREl.classList.remove('on');
+    const k = stickREl.querySelector('i');
+    if (k) {
+      const a = r.aim;
+      if (a) { const m = r.rad * 0.72; k.style.transform = 'translate(' + (a.x * m).toFixed(1) + 'px,' + (a.y * m).toFixed(1) + 'px)'; }
+      else k.style.transform = '';
+    }
+  }
   if (dialREl) dialREl.classList.remove('st-cancel');
   dialCache.cancel = false;
 }
@@ -9937,6 +9975,13 @@ function resetStickR() {
    already holds, and the same left-stick / facing fallback the pad used. */
 function webTargetNow(aimDir) {
   if (aimDir) return ctrlPickWebNode(aimDir, webReach(), true);
+  /* THE THUMB'S LAST WORD BEATS THE TICK'S. The reasoner's lock already honours the latched aim,
+     but it is a frame behind and it is null before anyone has touched anything; asking here means
+     the press fires where the thumb pointed regardless of when the tick last ran. */
+  if (ctrl.r.aim) {
+    const n = ctrlPickWebNode({ x: ctrl.r.aim.x, y: -ctrl.r.aim.y }, webReach(), true);
+    if (n) return n;
+  }
   if (ctrl.reasoner.webNode) return ctrl.reasoner.webNode;
   const st = ctrlStickCombined();
   const dir = st.mag > 0.18 ? { x: st.x, y: -st.y }
@@ -9965,15 +10010,6 @@ function webPress() {
   return true;
 }
 
-/* A DRAG AFTER THE SHOT IS A RETARGET, NOT A SECOND SHOT. The press has already put a strand out, so
-   sliding the thumb is the player saying "not that card, this one" - the old strand fades and the
-   new one takes. It fires a fresh line, so the charge restarts, which is honest: it is a new shot. */
-function webFireAt(node) {
-  if (!node) return false;
-  if (silkAttached()) fadingWebs.push({ a: V.copy(spider.silk.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
-  return ctrlFireWeb(node);
-}
-
 if (stickREl) {
   stickREl.addEventListener('pointerdown', (e) => {
     if (ctrl.r.gesture !== 'idle') return;
@@ -9999,23 +10035,22 @@ if (stickREl) {
       if (Math.hypot(e.clientX - r.downX, e.clientY - r.downY) < WEB_STICK.DRAG_PX) return;
       r.travelled = true;                 /* travel is measured from the PRESS, not from the centre */
     }
-    stickAimTo(e.clientX, e.clientY);
-    if (!silkAttached() || r.canceled) return;
-    const node = webTargetNow({ x: r.x, y: -r.y });
-    const now = timeNow;
-    if (node && node !== spider.silk.node && (now - r.retargetAt) > WEB_STICK.RETARGET_MS) {
-      r.retargetAt = now;
-      webFireAt(node);
-    }
+    stickAimTo(e.clientX, e.clientY);     /* the aim follows the thumb; the strand does NOT */
   });
-  const stickEnd = (e, aborted) => {
-    const r = ctrl.r;
-    if (e.pointerId !== r.id) return;
-    resetStickR();                        /* lift = stop the reel. nothing else, by design */
-  };
-  stickREl.addEventListener('pointerup', (e) => stickEnd(e, false));
-  stickREl.addEventListener('pointercancel', (e) => stickEnd(e, true));
 }
+
+/* A GESTURE MUST NOT OUTLIVE ITS FINGER. Pointer capture is not dependable - measured here: a
+   press on the dial released 150px away over the canvas left hasPointerCapture() false, the
+   pointerup went to the canvas, this handler never ran, and the machine sat at 'hold' with
+   ctrl.web.down stuck true. From then on the guard at the top of pointerdown ("not idle, ignore")
+   swallowed EVERY later press: the dial was dead for the rest of the session, silently.
+   So the end of the gesture is listened for at the WINDOW, where it cannot be missed, and
+   lostpointercapture counts as an end too - whatever ends the pointer, the machine lets go. */
+function stickAbortOn(e) { if (ctrl.r.id !== null && e.pointerId === ctrl.r.id) resetStickR(); }
+window.addEventListener('pointerup', stickAbortOn, true);
+window.addEventListener('pointercancel', stickAbortOn, true);
+window.addEventListener('lostpointercapture', stickAbortOn, true);
+window.addEventListener('blur', () => { if (ctrl.r.gesture !== 'idle') resetStickR(); });
 
 /* ---- THE DIAL: ONE ARROW, AND IT TELLS YOU SOMETHING YOU CANNOT SEE ----
    The concept art had arrows fanning out of the dial; they were demo. The left dial is the WALK
