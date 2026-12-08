@@ -99,7 +99,8 @@
   #pad-web{left:calc(22px + env(safe-area-inset-left,0px));
            bottom:calc(134px + env(safe-area-inset-bottom,0px))}
   #pad-jump{right:calc(22px + env(safe-area-inset-right,0px));
-            bottom:calc(134px + env(safe-area-inset-bottom,0px))}
+            bottom:calc(134px + env(safe-area-inset-bottom,0px));
+            line-height:1.18;text-align:center}
 
   /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
      came out as one ring in the wrong place and one that never appeared: a canvas coordinate is
@@ -138,7 +139,7 @@
   <button id="cambtn" title="camera: switch to the near follow shot / the wide follow shot">follow</button>
 </div>
 <button id="pad-web" class="pad" aria-label="shoot, cut or reel a web">web</button>
-<button id="pad-jump" class="pad" aria-label="jump">jump</button>
+<button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <div id="stick-l" class="stick"><i></i></div>
 <div id="stick-r" class="stick"><i></i></div>
 <div id="err"></div>
@@ -1691,6 +1692,15 @@ function ctrlFindWallKick() {
     if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + bestD) continue;
     const hit = closestPointOnNode(n, spider.pos);
     if (hit.dist < bestD && hit.normal.z > -0.35) {
+      /* NOT FROM BEHIND. A kick is a push off something he is beside or heading into; a card he
+         is already moving away from cannot push him anywhere. This fired from any card inside the
+         radius, so half a second after leaving one the second press bounced him off it again and
+         read as a kick off thin air. */
+      const spd = V.len(spider.vel);
+      if (spd > 200 && hit.dist > 1) {
+        const toCard = V.mul(V.sub(hit.point, spider.pos), 1 / hit.dist);
+        if (V.dot(toCard, V.mul(spider.vel, 1 / spd)) < -0.25) continue;
+      }
       bestD = hit.dist;
       best = { node: n, point: hit.point, normal: hit.normal, dist: hit.dist };
     }
@@ -2360,52 +2370,82 @@ function landingRollTick(dt) {
    Two ranges, one verb. Close: a verified hop straight onto the card, which sticks on contact.
    Far: shoot a line and reel in, which is the same move with a rope. Out of rope and out of cards,
    it degrades to a dodge so the press is never dead in the hand. */
-function ctrlCling() {
-  const REACH = 2700;
-  /* THE SPEED THAT ASKED FOR THE CLING. Arrival speed is whatever the solver chose, which for a
-     close card is a gentle hop - so a run along the wall has to be judged on how fast he was going
-     when he reached for it, not on how fast the plan happened to deliver him. */
-  const preVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
-  const v = V.len(spider.vel) > 140 ? spider.vel : spider.fwd;
-  const vL = Math.hypot(v.x, v.y) || 1;
-  const fromNode = spider.jump ? spider.jump.fromNode : null;
-  let best = null, bd = 1e9;
-  let back = null, backD = 1e9;
+/* ---- THE CLING IS AN INTERCEPT, NOT A NEARBY CARD ----
+   The verb is "grab the thing you are about to hit". It used to score cards by distance minus a
+   forward bonus, and when nothing scored it FIRED A WEB - so the second press and holding the web
+   pad did the same thing, which is why the button never read as two moves. The only card this
+   will take now is one his own ballistic path runs into within six tenths of a second. With none,
+   it takes nothing: he keeps his plan and flies in front of the card he was never going to touch. */
+function clingIntercept() {
+  const p0 = spider.pos, v0 = spider.vel;
+  const spd = V.len(v0);
+  if (spd < 260) return null;
+  const HORIZON = 0.60, STEP = 0.02;
+  /* HOW DEEP A CARD CAN BE AND STILL BE A GRAB. The freefall lane rides in front of the wall by
+     design, so the path never touches a face in 3D - what makes this an intercept is that the
+     path passes OVER the card, and the wall lane closes the depth in the time that is left. Past
+     this depth it is a web's job, not a leg's. */
+  const DEPTH = 1400;
+  const grab = STAND * 1.3;
+  const reach = spd * HORIZON + grab;
+  const cand = [];
   for (const n of graph.nodes) {
-    if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + REACH) continue;
-    if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + REACH) continue;
-    const hit = closestPointOnNode(n, spider.pos);
-    if (hit.dist > REACH || hit.normal.z <= -0.45) continue;
-    const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
-    const d2 = Math.hypot(dx, dy) || 1;
-    /* CLOSER IS BETTER, AHEAD IS MUCH BETTER. Without the forward term the nearest card is almost
-       always the one he just left - it is 244 units behind him and nothing else is close - so the
-       cling put him straight back where he jumped from and read as a jump that never happened. */
-    const ahead = (dx * v.x + dy * v.y) / (d2 * vL);
-    const score = hit.dist - ahead * 700;
-    if (n === fromNode) { if (hit.dist < backD) { backD = hit.dist; back = n; } continue; }
-    if (score < bd) { bd = score; best = n; }
+    if (Math.abs(n.x - p0.x) > n.w * 0.5 + reach) continue;
+    if (Math.abs(n.y - p0.y) > n.h * 0.5 + reach) continue;
+    /* ALREADY INSIDE IT IS NOT AN INTERCEPT. Half a second after leaving a card his path is still
+       within its rectangle - the boxes are big - so the first sample found the card he had just
+       jumped off and grabbed THAT, which is the "jump that never happened" read all over again.
+       A card that contains him right now is skipped; the cling is for the one he is going to. */
+    if (closestPointOnNode(n, p0).dist < STAND * 1.2) continue;
+    cand.push(n);
   }
-  const target = best || back;
-  if (target) {
-    const plan = ctrlVerifyHop(spider.pos, target);
-    if (plan) {
-      ctrlLaunchToNode(target, plan, 'pounce');
-      spider.jump.cling = true;
-      spider.jump.clingVel = preVel;
-      ctrlLog('CLING', 'grabbed [' + target.id + ']' + (best ? '' : ' (only option)'));
-      return true;
+  if (!cand.length) return null;
+  for (let t = STEP; t <= HORIZON + 1e-6; t += STEP) {
+    const p = { x: p0.x + v0.x * t, y: p0.y + v0.y * t - 0.5 * GRAVITY * t * t, z: p0.z + v0.z * t };
+    let best = null, bd = 1e9;
+    for (const n of cand) {
+      const hit = closestPointOnNode(n, p);
+      /* HOW FAR THE PATH PASSES FROM THE CARD'S RECTANGLE, in the card's own plane. dist alone is
+         mostly the lane's depth offset, which is the same for every card ahead, so it cannot say
+         "this is the one he is going to hit". */
+      const dxy = Math.hypot(hit.point.x - p.x, hit.point.y - p.y);
+      if (dxy > grab) continue;
+      if (hit.normal.z <= -0.45) continue;          /* the back of a card is not a grab */
+      /* AND THE PATH HAS TO BE NEAR THE WALL AT ALL. Without this a fall from a great height
+         across the arena would "intercept" whatever card happened to be under it in x and y,
+         which is a web shot wearing a different name. */
+      if (Math.abs(hit.point.z - p.z) > DEPTH) continue;
+      if (hit.dist < bd) { bd = hit.dist; best = { node: n, point: hit.point, normal: hit.normal, t, dxy }; }
     }
+    /* THE FIRST CARD ON THE PATH WINS. Taking a later one would be a detour to something he was
+       never going to reach, which is exactly the closest-card behaviour that made this feel like
+       a web shot. */
+    if (best) return best;
   }
-  /* nothing close: the same verb at rope range */
-  const far = ctrlPickWebNode({ x: v.x, y: v.y }, webReach())
-    || ctrlPickWebNode({ x: spider.fwd.x, y: spider.fwd.y }, webReach());
-  if (far && ctrlFireWeb(far)) {
-    if (spider.silk) { spider.silk.cling = true; spider.silk.clingVel = preVel; }   /* the reel is forced, see ctrlReasonerTick */
-    ctrlLog('CLING', 'zipped to [' + far.id + ']');
-    return true;
-  }
-  return false;
+  return null;
+}
+
+function ctrlCling() {
+  const st = clingIntercept();
+  if (!st || !spider.jump) return false;
+  const j = spider.jump;
+  const preVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
+  /* THE WALL LANE IS WHAT CLOSES THE DEPTH. Flipping the lane is the whole action: the hold pulls
+     him onto the plane the faces live in, the contact loop starts running again (it is skipped
+     entirely for the freefall lane), and he arrives ON the card instead of in front of it. */
+  j.lane = 'wall';
+  j.frontExit = false;
+  j.cling = true;
+  j.clingVel = preVel;      /* the speed that ASKED for the cling - the wall run is keyed on it */
+  j.style = 'pounce';       /* the front pair reaches; this is a catch, not a fall */
+  /* A SNATCH, NOT A TELEPORT: 42% of the velocity is redirected onto the intercept point and the
+     rest of the arc is kept, so the correction reads as legs reaching out rather than a lurch. */
+  const toPt = V.norm(V.sub(st.point, spider.pos));
+  const keep = Math.max(V.len(spider.vel), 700);
+  spider.vel = V.lerp(spider.vel, V.mul(toPt, keep), 0.42);
+  if (airRig.active) { airRig.w.p *= 0.35; airRig.w.r *= 0.35; airRig.tuckTarget = AIR_CFG.TUCK_OPEN; }
+  ctrlLog('CLING', 'intercepting [' + st.node.id + '] in ' + st.t.toFixed(2) + 's');
+  return true;
 }
 
 /* ---- the jump, in every state it can be asked from ---- */
@@ -2497,7 +2537,10 @@ function ctrlExecuteJump() {
 
   /* 3. in the air: wall kick, fast stomp, then the double */
   if (spider.mode === 'jump' && spider.jump) {
-    if (R.wallCard) {
+    /* A CARD HE IS ABOUT TO RUN INTO OUTRANKS A CARD HE COULD BOUNCE OFF. Both live on the second
+       press, and the intercept is the specific one - it knows where he is going - so it gets first
+       refusal. A wall kick stays available whenever the path reaches no card at all. */
+    if (R.wallCard && !clingIntercept()) {
       const n = R.wallCard.normal;
       ctrlLaunchFreeAir({
         x: n.x * 1250 + stick.x * 780,
@@ -2521,14 +2564,15 @@ function ctrlExecuteJump() {
     }
     if (!spider.jump.didDouble) {
       spider.jump.didDouble = true;
-      /* THE SECOND PRESS IS A CLING, ALWAYS. There is no such thing as jumping twice in the air -
-         the verb that is still available is "hold on to something", so that is what the button
-         does. See ctrlCling: a hop if a card is close, a zip if it is not, a dodge if there is
-         nothing at all to grab. */
+      /* THE SECOND PRESS IS A CLING, ALWAYS. There is no such thing as jumping twice in the air,
+         so the verb still available is "hold on to something". ctrlCling only takes a card his
+         own path is about to run into - that is the whole difference between this and the web
+         pad - and with nothing on the path the press is an air dodge, not a rope: he keeps
+         flying in front of the card he was never going to touch. */
       if (ctrlCling()) return true;
       spider.jump.style = 'pounce'; spider.jump.t = 0; spider.jump.airDur = 0.50;
       airTriggerDodge(stick.x, stick.y, airRig.star.dir);
-      ctrlLog('DODGE', 'nothing to cling to — dodge');
+      ctrlLog('DODGE', 'nothing on the path to cling to — air dodge');
       return true;
     }
   }
