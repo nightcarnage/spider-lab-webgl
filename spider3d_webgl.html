@@ -1555,6 +1555,11 @@ function ctrlHumanActive() {
 function ctrlInterruptAI() {
   if (lesson.active) return;
   ctrl.lastHumanAt = timeNow;
+  /* THE FIRST FINGER OR KEY TAKES THE BODY FOR GOOD. Not for the grace window - the hunt switch
+     goes off and stays off until it is pressed again. Steering a platformer that keeps snatching
+     the stick back is the whole complaint. */
+  hunt.lastTouch = timeNow;
+  if (hunt.on) huntSet(false, 'hand');
   brain.goal = null; brain.route = null; brain.beats.length = 0;
   spider.emote = null; spider.faceCam = null; spider.pendingJump = null;
   spider.walkGoal = null; spider.inspect = null; spider.faceStep = null;
@@ -1734,12 +1739,52 @@ function ctrlLog(decision, reason) {
   }
 }
 
+/* ---- THE HUNT SWITCH ---- */
+const hunt = { on: true, lastTouch: 0, IDLE_RESUME: 60 };
+function huntSyncButton() {
+  const b = document.getElementById('huntbtn');
+  if (!b) return;
+  /* the lesson owns the body while it runs, so the button reads off then - but the switch state is
+     kept, so leaving the lesson gives the body back to whatever you had chosen */
+  b.classList.toggle('on', hunt.on && !lesson.active);
+  b.setAttribute('aria-pressed', hunt.on ? 'true' : 'false');
+  b.title = hunt.on
+    ? 'hunting: the AI has the body — tap to take it'
+    : 'paused: you have the body — tap to hand it back (it resumes by itself after a minute)';
+}
+function huntSet(on, why) {
+  const next = !!on;
+  if (hunt.on === next) { huntSyncButton(); return hunt.on; }
+  hunt.on = next;
+  hunt.lastTouch = timeNow;
+  if (!next) {
+    /* taking the body off the AI is the same act as grabbing it, so it drops everything it had
+       queued rather than finishing a route while you are already steering */
+    brain.goal = null; brain.route = null; brain.beats.length = 0;
+    spider.walkGoal = null; spider.inspect = null; spider.faceStep = null;
+    spider.emote = null; spider.faceCam = null; spider.pendingJump = null;
+  } else {
+    ctrl.lastHumanAt = -99;      /* no grace: it may drive on this very frame */
+    if (why === 'idle') showToast('he got bored — hunting again', 1.8);
+    else showToast('hunting — the ordinary spider', 1.8);
+  }
+  huntSyncButton();
+  return hunt.on;
+}
+/* A spider standing perfectly still reads as broken, so a minute with nobody touching him hands
+   the body back on its own. The clock is on INPUT, not on motion: he is munching while paused,
+   and munching must not count as being driven. */
+function huntTick() {
+  if (ctrlIsInputDown()) hunt.lastTouch = timeNow;
+  if (!hunt.on && !lesson.active && !spider.tour && timeNow - hunt.lastTouch > hunt.IDLE_RESUME) huntSet(true, 'idle');
+}
+
 /* ---- ACT: the launches ---- */
 function ctrlTakeBody() {
   spider.mode = 'jump';
   spider.silk = null; spider.hang = null; spider.emote = null;
   spider.perchNode = null; spider.target = null; spider.safety = null;
-  spider.jumpFlipAngle = 0; spider.spinAngle = 0; spider.spinAxis = null;
+  spider.jumpFlipAngle = 0; spider.jumpRoll = 0; spider.spinAngle = 0; spider.spinAxis = null;
   spider.pendingJump = null; spider.faceStep = null;
 }
 
@@ -2036,6 +2081,11 @@ function ctrlReasonerTick(dt) {
 
 function brainTick(dt) {
   if (lesson.active) return;
+  /* THE HUNT SWITCH IS CHECKED BEFORE ANYTHING ELSE, because it is the one thing the player can
+     turn off. While it is off the brain does not plan, does not queue a beat and does not choose
+     a mood; the simulation still runs, so a swing or a fall finishes normally. */
+  huntTick();
+  if (!hunt.on) return;
   /* DEBUG FREEZE. __aiFreeze(true) parks the brain without touching the hand, so the controller
      can be measured without the AI firing a web into the middle of the measurement. */
   if (ctrl.freezeAI) return;
@@ -2938,7 +2988,7 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   if (spider.wantHang) { spider.wantHang = false; spider.perchAction = 'toUnderside'; spider.undersideT = 0; }
   spider.actionTimer = spider.perchAction === 'munch' ? (1.8 + Math.random() * 1.6) : (1.5 + Math.random() * 1.6);
   spider.pendingJump = null; spider.biteClock = 0; spider.jump = null; spider.silk = null; spider.hang = null;
-  spider.emote = null; spider.jumpFlipAngle = 0; spider.vel = { x: 0, y: 0, z: 0 }; spider.speed = 0;
+  spider.emote = null; spider.jumpFlipAngle = 0; spider.jumpRoll = 0; spider.vel = { x: 0, y: 0, z: 0 }; spider.speed = 0;
   spider.landSquash = 14 * SP_S;
   const stomp = !!spider.stomp; spider.stomp = false;
   spider.spinAngle = 0; spider.spinAxis = null; spider.safety = null; spider.dragRetries = 0;
@@ -2989,7 +3039,7 @@ function landOnGround(x, z) {
      latchOntoNode, but landing on the ground is the other way a flight ends - and a
      click made while he was in the air was silently dropped every time he missed. */
   if (brain.goal) stepGoal();
-  spider.emote = null; spider.jumpFlipAngle = 0; spider.spinAngle = 0; spider.spinAxis = null;
+  spider.emote = null; spider.jumpFlipAngle = 0; spider.jumpRoll = 0; spider.spinAngle = 0; spider.spinAxis = null;
   spider.safety = null; spider.dragRetries = 0; spider.vel = { x: 0, y: 0, z: 0 };
   spider.landSquash = 15 * SP_S; spider.timeScale = 1;
   spider.pos = { x: clamp(x, WALL_X0, WALL_X1), y: FLOOR_Y + STAND, z: Math.max(z, WALL_Z + BOX_HD + STAND) };
@@ -5233,7 +5283,7 @@ function step(dt, time) {
         if (V.len(newF) > 1e-4) spider.fwd = V.norm(newF);
       }
       updateGait(dt, time, baseBasis(), moveVel, lockedFeet);
-      if (!lesson.active && !ctrlHumanActive() && spider.perchTimer > 7.5 + Math.random() * 4.5 && pointer.hover !== node && spider.perchAction !== 'toUnderside') {
+      if (!lesson.active && hunt.on && !ctrlHumanActive() && spider.perchTimer > 7.5 + Math.random() * 4.5 && pointer.hover !== node && spider.perchAction !== 'toUnderside') {
         if (Math.random() < 0.85) travelToNode(pickNextNode(node));
         else requestJump(clamp(spider.pos.x + (Math.random() - 0.5) * 400, WALL_X0, WALL_X1), STAND, Math.max(WALL_Z + BOX_HD + 240, spider.pos.z + 240), null);
         spider.perchTimer = 0;
@@ -5288,7 +5338,11 @@ function step(dt, time) {
     }
     else if (fly.active && V.dist(spider.pos, fly.pos) < 1200) executeJump(fly.pos.x, fly.pos.y, fly.pos.z, null, 'pounce');
     else if (pointer.attention > 0.35 && pointer.ground) spider.target = { x: clamp(pointer.ground.x, WALL_X0, WALL_X1), z: Math.max(pointer.ground.z, WALL_Z + BOX_HD + STAND + 20), isMouse: true };
-    else if (time > nextWanderTime) {
+    /* THE AMBIENT WANDER IS THE AI, SO IT ANSWERS TO THE HUNT SWITCH TOO. brainTick is already
+       gated, but the floor wander lives down here in the movement code and kept picking new
+       destinations with the switch off - which is exactly the "it takes the body back on its
+       own" the switch exists to stop. */
+    else if (hunt.on && time > nextWanderTime) {
       const r = Math.random();
       if (r < 0.16) triggerRandomEmote(false);
       else if (r < 0.68) travelToNode(pickNextNode(null));
@@ -7885,7 +7939,7 @@ const camBtn = document.getElementById('cambtn');
 
 function syncCamButtons() {
   if (teachBtn) teachBtn.classList.toggle('on', lesson.active);
-  if (huntBtn) huntBtn.classList.toggle('on', !lesson.active);
+  if (huntBtn) huntSyncButton();
   if (camBtn) camBtn.textContent = wideMode ? 'near' : 'wide';
   if (camBtn) camBtn.classList.remove('on');
 }
@@ -7920,7 +7974,12 @@ if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); 
   if (stEl) stEl.addEventListener('click', () => { if (dockOpen) setDock(false); });
 }
 if (teachBtn) teachBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
-if (huntBtn) huntBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
+if (huntBtn) huntBtn.addEventListener('click', () => {
+  setDock(false);
+  if (lesson.active) { lessonStop(true); huntSet(true, 'button'); return; }
+  huntSet(!hunt.on, 'button');
+  syncCamButtons();
+});
 if (camBtn) camBtn.addEventListener('click', () => { setDock(false); wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
 
 /* THE PADS ARE BOUND WHERE THE CONTROLLER LIVES - see bindThumbStick and the block after it. The
@@ -8615,6 +8674,13 @@ window.__dock = (v) => { if (v !== undefined) setDock(v); return { open: dockOpe
    that says the aim is intersecting a card rather than grabbing the nearest one */
 window.__aim = () => ({ dir: ctrl.r.mag > 0.12 ? { x: ctrl.r.x, y: ctrl.r.y } : null, node: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null, mag: +(ctrl.r.mag || 0).toFixed(2) });
 window.__aiFreeze = (on) => { ctrl.freezeAI = !!on; return ctrl.freezeAI; };
+/* __hunt() reads the switch, __hunt(true|false) sets it, and the optional second argument winds
+   the idle clock backwards so the one-minute resume can be tested without waiting a minute. */
+window.__hunt = (v, idleSecs) => {
+  if (typeof idleSecs === 'number') hunt.lastTouch = timeNow - idleSecs;
+  if (v !== undefined) huntSet(!!v, 'hook');
+  return { on: hunt.on, idleFor: +(timeNow - hunt.lastTouch).toFixed(1), resumeAt: hunt.IDLE_RESUME };
+};
 /* the whole controller as numbers: the edge sensor, the decision it logged, and the pads */
 window.__ctl = () => ({
   human: ctrlHumanActive(), stickMag: +ctrl.l.mag.toFixed(2), aimMag: +ctrl.r.mag.toFixed(2),
