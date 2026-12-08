@@ -6073,6 +6073,21 @@ function cardContour(a, b, rx, ry, perCorner) {
   return pts;
 }
 
+/* THE SAME CONTOUR, INSET - AND INSET BY SHAPE, NOT BY PULLING POINTS AT THE CENTRE.
+   A rounded rectangle is not eroded by moving every point toward the node centre: on the
+   straight edges that direction is perpendicular to the edge and the answer is right, but on
+   a corner arc it is not. At rho = 55 the two disagree by about 15 units at the corner, so
+   the roll was narrow on one side of a corner and wide on the other, the printed face edge did
+   not sit where the drawn face edge was, and neither matched the rounded rectangle
+   closestPointOnNode() actually solves against. Inset the shape: shrink the half-extents and
+   the corner radius by the same amount. The corner centres do not move at all, which is what
+   makes an inset of a rounded rectangle another rounded rectangle instead of a lens. */
+function cardContourAt(a, b, rx, ry, d, perCorner) {
+  const ia = Math.max(1e-3, a - d), ib = Math.max(1e-3, b - d);
+  const irx = Math.max(1e-3, Math.min(rx - d, ia)), iry = Math.max(1e-3, Math.min(ry - d, ib));
+  return cardContour(ia, ib, irx, iry, perCorner);
+}
+
 /* A SQUISHY SLAB, NOT A BOX. The node body used to be five flat quads with square
    corners, drawn nine units inside the card - so at every corner the body's sharp
    corner stuck out past the card's own rounded border and the sides did not follow
@@ -6129,38 +6144,35 @@ function buildNodeArt(n, bx, by, a, b, rx, ry, dd) {
     artVerts[k++] = (px + hw) / (2 * hw);
     artVerts[k++] = CARD_V * (hh - py) / (2 * hh);
   };
-  /* a point on the print surface: the ring pushed OUTWARD along the profile normal.
-     The outward direction on the shoulder is toward a SMALLER d (d is the inward
-     distance from the planform), so this ADDS nd*EPS. Subtracting it sank the
-     shoulder and skirt of the print into the body, which is what made the printed
-     border look dull and half-buried. */
-  const vtx = (p, d0, z0, nd, nz) => {
-    const d = d0 + nd * EPS;
-    const px = p.x - p.ux * d, py = p.y - p.uy * d;
-    put(bx + px, by + py, WALL_Z + z0 + nz * EPS, px, py);
-  };
-  /* skirt down the wall, so the border's outer half is not cut off at the crease */
+  /* skirt down the wall, so the print is not cut off at the crease */
   const SK = 6;
-  const A0 = { d: 0, z: dd - rho - SK }, nA = [-1, 0];
-  const B0 = { d: 0, z: dd - rho }, nB = [-1, 0];
-  const C0 = { d: rho * M, z: dd - rho * (1 - M) }, nC = [-(1 - M), 1 - M];
-  const D0 = { d: rho, z: dd }, nD = [0, 1];
-  const band = (r0, n0, r1, n1) => {
+  /* ONE EXACT INSET CONTOUR PER RING, for the reason in cardContourAt(). The print used
+     to inset by pulling each point along its own radius, so on the shoulder it followed a
+     shape that was neither the body's nor the physics' - which is what makes a printed
+     edge look like it is sliding off the roll as the card turns. cOut is pushed EPS
+     outward of the wall (an outward normal has a NEGATIVE planform component), cFace
+     carries no planform offset because the face normal is straight along the depth. */
+  const cOut = cardContourAt(a, b, rx, ry, -EPS, 6);
+  const cMid = cardContourAt(a, b, rx, ry, rho * M - (1 - M) * EPS, 6);
+  const cFace = cardContourAt(a, b, rx, ry, rho, 6);
+  const putRing = (p, z) => put(bx + p.x, by + p.y, WALL_Z + z, p.x, p.y);
+  const band = (P0, z0, P1, z1) => {
     for (let i = 0; i < NU; i++) {
-      const p = pts[i], q = pts[(i + 1) % NU];
-      vtx(p, r0.d, r0.z, n0[0], n0[1]); vtx(q, r0.d, r0.z, n0[0], n0[1]); vtx(q, r1.d, r1.z, n1[0], n1[1]);
-      vtx(p, r0.d, r0.z, n0[0], n0[1]); vtx(q, r1.d, r1.z, n1[0], n1[1]); vtx(p, r1.d, r1.z, n1[0], n1[1]);
+      const j = (i + 1) % NU;
+      putRing(P0[i], z0); putRing(P0[j], z0); putRing(P1[j], z1);
+      putRing(P0[i], z0); putRing(P1[j], z1); putRing(P1[i], z1);
     }
   };
-  band(A0, nA, B0, nB);
-  band(B0, nB, C0, nC);
-  band(C0, nC, D0, nD);
+  const zMid = dd - rho * (1 - M) + (1 - M) * EPS;
+  band(cOut, dd - rho - SK, cOut, dd - rho);
+  band(cOut, dd - rho, cMid, zMid);
+  band(cMid, zMid, cFace, dd + EPS);
   /* the face itself: a fan from the centre, flat, sharing the face-edge ring */
   for (let i = 0; i < NU; i++) {
-    const p = pts[i], q = pts[(i + 1) % NU];
+    const j = (i + 1) % NU;
     put(bx, by, WALL_Z + dd + EPS, 0, 0);
-    vtx(p, D0.d, D0.z, 0, 1);
-    vtx(q, D0.d, D0.z, 0, 1);
+    putRing(cFace[i], dd + EPS);
+    putRing(cFace[j], dd + EPS);
   }
   return k / 5;
 }
@@ -6191,15 +6203,18 @@ function pushNodeSlab3(bx, by, a, b, rx, ry, dd, colWall, colTop, colBot, colCap
   const wallColAt = (ny) => ny > 0
     ? mix(colWall, colTop, Math.min(1, ny * 1.35))
     : mix(colWall, colBot, Math.min(1, -ny * 1.35));
-  /* the inset is radial, so every ring is the same shape pulled toward the centre */
-  const at = (p, d, z) => ({ x: bx + p.x - p.ux * d, y: by + p.y - p.uy * d, z: WALL_Z + z });
+  /* the inset is by SHAPE, not radial: every ring is its own rounded rectangle, so the
+     bevel is the same width all the way round a corner */
+  const at = (p, z) => ({ x: bx + p.x, y: by + p.y, z: WALL_Z + z });
+  const ringPts = rings.map(r => cardContourAt(a, b, rx, ry, r.d, 6));
   for (let k = 0; k < rings.length - 1; k++) {
     const r0 = rings[k], r1 = rings[k + 1];
+    const P0 = ringPts[k], P1 = ringPts[k + 1];
     for (let i = 0; i < NU; i++) {
-      const p = pts[i], q = pts[(i + 1) % NU];
-      const col = wallColAt((p.uy + q.uy) * 0.5);
-      const A = at(p, r0.d, r0.z), B = at(q, r0.d, r0.z);
-      const C = at(q, r1.d, r1.z), D = at(p, r1.d, r1.z);
+      const j = (i + 1) % NU;
+      const col = wallColAt((pts[i].uy + pts[j].uy) * 0.5);
+      const A = at(P0[i], r0.z), B = at(P0[j], r0.z);
+      const C = at(P1[j], r1.z), D = at(P1[i], r1.z);
       pushMeshTri(A, B, C, col, rim);
       pushMeshTri(A, C, D, col, rim);
     }
@@ -6208,10 +6223,11 @@ function pushNodeSlab3(bx, by, a, b, rx, ry, dd, colWall, colTop, colBot, colCap
      what the mesh shader shades from */
   const cBack = { x: bx, y: by, z: WALL_Z - dd };
   const cFront = { x: bx, y: by, z: WALL_Z + dd };
+  const backRing = ringPts[0], frontRing = ringPts[rings.length - 1];
   for (let i = 0; i < NU; i++) {
-    const p = pts[i], q = pts[(i + 1) % NU];
-    pushMeshTri(cBack, at(q, rho, -dd), at(p, rho, -dd), colBack, rim);
-    pushMeshTri(cFront, at(p, rho, dd), at(q, rho, dd), colCap, rim);
+    const j = (i + 1) % NU;
+    pushMeshTri(cBack, at(backRing[j], -dd), at(backRing[i], -dd), colBack, rim);
+    pushMeshTri(cFront, at(frontRing[i], dd), at(frontRing[j], dd), colCap, rim);
   }
 }
 
