@@ -11309,6 +11309,10 @@ if (elHat) {
    Nothing in reach means nothing lit, and the face then looks exactly as it always did. */
 let radarFaceKey = '', radarFaceAt = -1;
 const RADAR_TICK_DEG = 5, RADAR_TICK_N = 72;
+/* what the face is currently lit by, and where the dial is, kept for the rays that extend the lit
+   marks outward - the conic gradient can only say WHICH marks are lit, never how far they reach */
+let radarLit = new Array(72).fill(0);
+let radarFaceBox = null;
 function paintRadarFace() {
   const el = document.getElementById('rt-ticks');
   if (!el) return;
@@ -11342,6 +11346,12 @@ function paintRadarFace() {
   /* quantise to eighths so a card drifting does not rewrite the style every frame */
   let key = '';
   for (let i = 0; i < RADAR_TICK_N; i++) key += Math.round(lit[i] * 8);
+  /* the rays read this even when the string is not rebuilt, and the dial's box is read once here
+     rather than per frame - getBoundingClientRect forces layout and this only needs to keep up
+     with a resize */
+  radarLit = lit;
+  const dialBox = document.getElementById('dial-r');
+  if (dialBox) { const br = dialBox.getBoundingClientRect(); if (br.width) radarFaceBox = br; }
   if (key === radarFaceKey) return;
   radarFaceKey = key;
   const stops = [];
@@ -11361,12 +11371,43 @@ function paintRadarFace() {
   el.style.background = 'conic-gradient(from -90deg, ' + stops.join(',') + ')';
 }
 
+/* THE LIT MARKS REACH OUT past the face. A conic gradient can say WHICH marks are lit and never
+   how far each one goes, because it is pure angle - so the ones with a card on them get a ray on
+   the HUD canvas at the mark's own bearing, starting exactly where the graduation band ends. That
+   is the same tick, continued: nearer cards push further out and burn heavier, so distance reads
+   as length first and colour second. */
+function drawRadarRays() {
+  const b = radarFaceBox;
+  if (!b || !radarLit) return;
+  const cx = b.left + b.width / 2, cy = b.top + b.height / 2, half = b.width / 2;
+  const r0 = half * 0.60, rMax = half * 0.34;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < RADAR_TICK_N; i++) {
+    const v = radarLit[i];
+    if (v <= 0.10) continue;
+    const a = (i * RADAR_TICK_DEG - 90) * Math.PI / 180;   /* the conic's 0 is twelve o'clock */
+    const ux = Math.cos(a), uy = Math.sin(a);
+    const len = rMax * (0.22 + 0.78 * v);
+    ctx.beginPath();
+    ctx.moveTo(cx + ux * r0, cy + uy * r0);
+    ctx.lineTo(cx + ux * (r0 + len), cy + uy * (r0 + len));
+    ctx.strokeStyle = 'rgba(96,238,132,' + (0.38 + 0.60 * v).toFixed(2) + ')';
+    ctx.shadowColor = 'rgba(74,226,116,0.95)';
+    ctx.shadowBlur = 8 + 11 * v;
+    ctx.lineWidth = 1.4 + 2.4 * v;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawTouchHUD() {
   if (lesson.active) return;
   const R = ctrl.reasoner;
   const sp = cam.proj(spider.pos);
   /* the face is lit before anything else in here is drawn, so the markers stay legible on top */
   paintRadarFace();
+  drawRadarRays();
   /* A SHORT TICK ALWAYS ANSWERS THE STICK. The reticle only exists once a card has been found;
      this draws from the body in the direction he is pointing on every frame the stick is off
      centre, so the thumb has feedback even when there is nothing in the cone to lock.
