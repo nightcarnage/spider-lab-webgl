@@ -3939,9 +3939,14 @@ const HMB_LEAD = [
   /* "hello ma ragtime gal" */
   ['hel', 6.0, 0.5, 0], ['lo', 6.5, 0.5, 0], ['ma', 7.0, 0.5, 4], ['rag', 7.5, 0.5, 9], ['time', 8.0, 0.5, 7], ['gal', 8.5, 1.5, 4],
   /* "Send me a kiss by wire" */
-  ['send', 10.0, 0.5, 5], ['me', 10.5, 0.5, 5], ['a', 11.0, 0.5, 7], ['kiss', 11.5, 0.5, 9], ['by', 12.0, 0.5, 7], ['wire', 12.5, 1.5, 4],
-  /* "baby my heart's on fire" */
-  ['ba', 14.0, 0.5, 5], ['by', 14.5, 0.5, 9], ['my', 15.0, 0.5, 7], ['hearts', 15.5, 0.5, 9], ['on', 16.0, 0.5, 7], ['fire', 16.5, 2.0, 4],
+  /* "Send me a kiss by wire, by wire" - the echo is IN THE MELODY. Writing it into the bubble and
+     not into the lead sheet would leave the words saying something he is not singing, which is the
+     one thing a lyric sheet may never do. 'wire' gives up its held note to make room on the bar. */
+  ['send', 10.0, 0.5, 5], ['me', 10.5, 0.5, 5], ['a', 11.0, 0.5, 7], ['kiss', 11.5, 0.5, 9],
+  ['by', 12.0, 0.5, 7], ['wire', 12.5, 0.5, 4], ['by', 13.0, 0.5, 7], ['wire', 13.5, 0.5, 4],
+  /* "Baby, my heart's on fire, on fire" */
+  ['ba', 14.0, 0.5, 5], ['by', 14.5, 0.5, 9], ['my', 15.0, 0.5, 7], ['hearts', 15.5, 0.5, 9],
+  ['on', 16.0, 0.5, 7], ['fire', 16.5, 1.0, 4], ['on', 17.5, 0.5, 9], ['fire', 18.0, 0.5, 4],
   /* the tag he holds while he twirls it */
   ['ool', 19.0, 0.5, 7], ['gal', 19.5, 1.5, 12]
 ];
@@ -10061,23 +10066,26 @@ function wrapChars(text, maxChars) {
    set of rules to drift from these, so the song simply speaks into this one.
    The line and how much of it has been sung are both measured on the lead sheet's own beats, so the
    words cannot slide against the chirps. */
-const HMB_TEXT = ['hello my baby', 'hello my honey', 'hello my ragtime gal',
-                  'send me a kiss by wire', "baby my heart's on fire", 'ool gal'];
+/* ---- THE LINE BREAKS ARE THE SONG'S, AND THEY ARE WRITTEN DOWN ----
+   They cannot be inferred from the lead sheet: HMB_LEAD is CONTIGUOUS across a rest - the last
+   syllable of one line ends on the beat the next one starts - so a "split wherever the gap reaches
+   a beat" rule finds no gaps at all and merges the whole song into one line. That is what it did,
+   and the bubble then showed the first line for the whole first verse. Each line carries its own
+   beat window instead, taken from the lead sheet's own phrase lengths. */
+const HMB_LINES = [
+  { t: 'hello my baby',                     a: 0.0,  b: 3.0 },
+  { t: 'hello my honey',                    a: 3.0,  b: 6.0 },
+  { t: 'hello my ragtime gal',              a: 6.0,  b: 10.0 },
+  { t: 'send me a kiss by wire, by wire',   a: 10.0, b: 14.0 },
+  { t: "baby, my heart's on fire, on fire", a: 14.0, b: 19.0 },
+  { t: 'ool gal',                           a: 19.0, b: 21.0 }
+];
 /* HOW FAST THE LINE TYPES ITSELF OUT, characters a second. It used to be stretched across the whole
    phrase, so a line with a rest after it spelled itself out for two seconds and read as somebody
    sounding out the letters rather than somebody singing. Thirty-four a second fills a line in about
    two thirds of a second - the words are up while the syllable is being sung - and then the line
    simply holds until the next one starts. */
 const HMB_CPS = 34;
-const HMB_PHRASES = (() => {
-  const out = [];
-  for (const row of HMB_LEAD) {
-    const at = row[1], len = row[2];
-    if (!out.length || at - out[out.length - 1].end >= 1.0) out.push({ start: at, end: at + len });
-    else out[out.length - 1].end = Math.max(out[out.length - 1].end, at + len);
-  }
-  return out;
-})();
 function speechSource() {
   if (lesson.active && lesson.phase === 'talk') {
     const b = lessonBeat();
@@ -10091,13 +10099,12 @@ function speechSource() {
   const em = spider.emote;
   if (em && em.id === 'hellomybaby' && em.stage === 'perform') {
     const beat = em.t / HMB_BEAT;
-    let pi = -1;
-    for (let i = 0; i < HMB_PHRASES.length; i++) if (beat >= HMB_PHRASES[i].start - 0.001) pi = i;
-    if (pi >= 0 && pi < HMB_TEXT.length && beat <= HMB_PHRASES[pi].end + 1.0) {
-      const ph = HMB_PHRASES[pi], txt = HMB_TEXT[pi];
-      const k = Math.min(1, ((beat - ph.start) * HMB_BEAT * HMB_CPS) / Math.max(1, txt.length));
+    for (const ln of HMB_LINES) {
+      if (beat < ln.a - 0.001) break;
+      if (beat > ln.b) continue;
+      const k = Math.min(1, ((beat - ln.a) * HMB_BEAT * HMB_CPS) / Math.max(1, ln.t.length));
       return {
-        text: txt, shown: k * txt.length,
+        text: ln.t, shown: k * ln.t.length,
         headL: 'NUMBER', headC: 'hello my baby', headR: '[tk-tk]',
         gate: null, accent: 'rgba(255,214,110,0.85)', ink: '#fff6dc', caret: 'rgba(255,214,110,0.95)'
       };
