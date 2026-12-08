@@ -286,12 +286,10 @@
   #pad-jump.armed{border-color:rgba(255,236,180,.95);background:rgba(52,74,44,.55);color:#fff6dc}
   #pad-jump.armed::after{content:'';position:absolute;inset:-3px;border-radius:50%;pointer-events:none;
       border:1.6px solid rgba(255,236,180,.55);animation:arcWind .5s linear infinite}
-  /* ---- THE DANCE PAD: THE THIRD BALL IN THE RIGHT-HAND CLUSTER, AT 4:30 ----
-     Same glass, same idea as jump/cling, on the dial's lower-right shoulder - the one bearing left
-     in a cluster that already owns 11 (web) and 1 (jump). It is the SMALLER of the three because
-     the obvious mirror - 4:30 at the jump pad's own radius - cannot fit: the dials sit 6px off the
-     floor, so the dial's centre line is 6 + D/2 up, and mirroring 1:00 across it puts the button's
-     centre 5px from the bottom of the screen with half of it below the edge.
+  /* ---- THE DANCE PAD: THE WEB DIAL'S BOTTOM-RIGHT SHOULDER, AT 4:30 ----
+     The pair sits along the BOTTOM of the right dial - dance at its bottom-right, the hat pad at its
+     bottom-left - mirrored across the dial's own vertical centre line, not across the screen. Both
+     are on the shoulder a thumb reaches without leaving the glass, and jump (1:00) is well clear.
      38px AND PUSHED OUT TO 0.49D. At 44px on 0.456D its inner edge sat exactly on the thumb stick's
      ring - measured gap 0px - which read as the ball leaning on the dial. The radius is the thing
      that was wrong, not just the size: at 0.49D the inner edge is 67 from the dial centre while the
@@ -300,17 +298,19 @@
   #pad-dance{right:calc(clamp(164px, 42vmin, 236px) * 0.154 - 13px + env(safe-area-inset-right,0px));
              bottom:calc(clamp(164px, 42vmin, 236px) * 0.154 - 13px + env(safe-area-inset-bottom,0px));
              width:38px;height:38px;font-size:8px;letter-spacing:.02em}
-  /* ---- THE HAT PAD: THE FOURTH BALL IN THE RIGHT-HAND CLUSTER, AT 10:30 ----
-     The dance pad is at 4:30 of this dial, so the hat sits at the opposite bearing on the SAME dial -
-     mirrored across the cluster centre, not across the screen: centre distance 2*(6 + D/2) - dance,
-     which works out to 0.846D - 13px for the same 38px ball. 4:30 and 10:30 are the two bearings in
-     this cluster a thumb can reach without leaving the glass, and jump (1:00) stays clear.
+  /* ---- THE HAT PAD: THE WEB DIAL'S BOTTOM-LEFT SHOULDER, AT 7:30 ----
+     Same row as dance, mirrored through the dial's centre line, so the two read as one pair across
+     the bottom of the thumb cluster: dance on the right, the hat on the left. The bearing is the
+     dial centre plus the same 0.346D offset dance carries, in -x instead of +x - hence 0.846D from
+     the right edge and the SAME 0.154D from the bottom.
+     It is the easiest of the four balls to reach, which is why the hat lives here: it is the button
+     that starts the number, not a setting.
 
      IT IS DRAWN AS THE HAT HE WEARS. Not a generic hat glyph: the felt is the feltFill he is
      actually rendered in (103,108,83), the band is that hat's own gold band (255,204,102) and the
      brim carries its gold stroke. The button is the object, which is why it needs no label. */
   #pad-hat{right:calc(clamp(164px, 42vmin, 236px) * 0.846 - 13px + env(safe-area-inset-right,0px));
-           bottom:calc(clamp(164px, 42vmin, 236px) * 0.846 - 13px + env(safe-area-inset-bottom,0px));
+           bottom:calc(clamp(164px, 42vmin, 236px) * 0.154 - 13px + env(safe-area-inset-bottom,0px));
            width:38px;height:38px;padding:0;font-size:0;letter-spacing:0;
            background:rgba(10,26,23,.20);border-color:rgba(255,214,110,.50)}
   #pad-hat svg{width:21px;height:21px;display:block;overflow:visible;
@@ -389,7 +389,7 @@
 </div>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <button id="pad-dance" class="pad" aria-label="dance">dance</button>
-<button id="pad-hat" class="pad" aria-label="top hat"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse class="hatbrim" cx="12" cy="18.05" rx="10.3" ry="2.85"/><path class="hatcrown" d="M7.15 3.5h9.7v14.5H7.15z"/><path class="hatgloss" d="M9.15 3.5h1.5v14.5H9.15z"/><rect class="hatband" x="7.15" y="13.5" width="9.7" height="3"/></svg></button>
+<button id="pad-hat" class="pad" aria-label="hat dance"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse class="hatbrim" cx="12" cy="18.05" rx="10.3" ry="2.85"/><path class="hatcrown" d="M7.15 3.5h9.7v14.5H7.15z"/><path class="hatgloss" d="M9.15 3.5h1.5v14.5H9.15z"/><rect class="hatband" x="7.15" y="13.5" width="9.7" height="3"/></svg></button>
 <div id="err"></div>
 
 <!-- Baked world JSON (re-generated & injected by build_world.py) -->
@@ -11095,12 +11095,16 @@ if (elDance) {
   elDance.addEventListener('pointercancel', endDance);
 }
 /* ================================ THE HAT PAD ================================
-   A dedicated gold button, the mirror of the dance pad, that owns the top hat outright: press it and
-   he puts it on, press it again and he throws it. It is NOT a second dance button - the number still
-   wears the hat itself, and while a number is running the pad stands down for the same reason the
-   dance pad does, because the number is already telling the hat what to do (doff, flourish, bow).
-   The toggle state is read from the hat itself rather than remembered here, so a hat put on by the
-   lesson, or thrown off by the end of a number, lights and clears the button correctly. */
+   A dedicated GOLD button that plays one dance: hello ma baby. Not a dance-picker - the plain dance
+   pad next to it already picks from the whole deck - and not a hat toggle either: the number is the
+   thing that puts the hat on his head, doffs it into his hand, flourishes it, and throws it away at
+   the end, so a separate toggle would only fight it. One button, one act.
+   It lives at 4:30 of the right dial, its opposite bearing from the dance pad, because it is the
+   easiest of the four balls to reach and this is the button people press to start the show.
+
+   THE LIT RING IS THE HAT, NOT THE BUTTON. It reads the hat's own state, so while the number has it
+   on his head the gold ring is lit, and the moment he throws it the ring goes out - the button
+   reports what he is wearing instead of remembering what you last pressed. */
 const elHat = document.getElementById('pad-hat');
 function syncHatPad() {
   if (!elHat) return;
@@ -11111,11 +11115,9 @@ if (elHat) {
     e.stopPropagation(); e.preventDefault();
     if (lesson.active) return;
     elHat.classList.add('down');
-    if (spider.emote || spider.faceCam) { showToast('the hat is in the number', 1.2); return; }
-    if (hat.state === 'thrown') return;
-    if (hat.state === 'worn' || hat.state === 'tipped') hatThrow();
-    else { hatWear(); showToast('tk-tk — do you like it?', 1.4); }
-    syncHatPad();
+    if (spider.emote || spider.faceCam) { showToast('one number at a time', 1.1); return; }
+    try { motionRec.event('input', { k: 'hat', id: 'hellomybaby' }); } catch (err) { }
+    playEmote('hellomybaby', true);
   });
   const endHat = () => elHat.classList.remove('down');
   elHat.addEventListener('pointerup', endHat);
