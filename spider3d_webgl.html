@@ -231,9 +231,19 @@
      second image to load, and each is a stroke drawing so it stays crisp at any scale. */
   #pad-web .ico{display:none}
   #pad-web .ico-shoot{display:block}
-  #pad-web.st-wind .ico-shoot,#pad-web.st-go .ico-shoot{display:none}
-  #pad-web.st-wind .ico-wind{display:block}
+  #pad-web.st-wind .ico-shoot,#pad-web.st-winding .ico-shoot,#pad-web.st-go .ico-shoot{display:none}
+  #pad-web.st-wind .ico-wind,#pad-web.st-winding .ico-wind{display:block}
   #pad-web.st-go .ico-go{display:block}
+  /* THE WIND HAS A GAUGE AND IT IS ON THE BUTTON, because the button is what the thumb is looking at
+     while it winds. A ring fills from 12 o'clock as the cock spins up, so "it is not winding" has an
+     answer you can see without reading the swing. */
+  #pad-web::after{content:'';position:absolute;inset:-3px;border-radius:50%;pointer-events:none;
+      background:conic-gradient(from 0deg, rgba(150,255,230,.95) calc(var(--wind,0) * 1deg), transparent 0);
+      -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3.5px));
+              mask:radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3.5px));
+      opacity:0;transition:opacity .15s}
+  #pad-web.st-winding::after{opacity:1}
+  #pad-web.st-go::after{opacity:1}
   #pad-jump{right:calc(12px + env(safe-area-inset-right,0px));
             bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
@@ -2578,7 +2588,10 @@ function beginWindup() {
      because there is nothing for a cancel to do. */
   k.windup = true; k.windupT = 0; k.windCharge = 0;
   try { motionRec.event('web', { windup: 1, len: Math.round(k.len) }); } catch (e) { }
-  showToast('cocked — press again to let go', 1.3);
+  /* NO TOAST YET. "press again to let go" fired the instant the wind STARTED, which reads as
+     "you are done, press" while the swing is still spinning up - the one moment the player should
+     be leaving the button alone. The ring on the pad is the progress and the toast belongs at the
+     end of it. */
   return true;
 }
 
@@ -2720,15 +2733,17 @@ function ctrlExecuteJump() {
   /* 1. on a line: cut it with a boost, which is the jump-cancel */
   if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
     const k = spider.silk;
-    /* THE FIRST TAP OFF A LONG LINE PULLS, THE SECOND LETS GO. Cutting an 11,000 unit shot from
-       the floor on the first tap is a death sentence: the rope is the only thing holding him up,
-       so a player who taps jump to HELP gets dropped onto the floor and reads it as the game
-       ignoring them. Near the card a tap is still the release-fling, because that is the whole
-       point of a swing. Far from it, the first tap is a real kick on the reel and the second,
-       deliberate tap is the way off - so nothing is ever taken away, it just stops being a trap. */
-    if (k.manual && k.len > 3000 && !k.kicked) {
+    /* THE REEL IS THE BUTTON, WHILE THE LINE IS LONG. The first tap used to be the reel and the
+       second the way off, so an 11,000 unit shot from the floor could only be climbed in one
+       lurch - and a player who tapped again out of impatience got the release-fling (and then the
+       air press, on the same button, tried to CLING). Now every tap further than 3,000 out is
+       another kick on the reel: the same pull that rockets him off the floor in half a second,
+       repeatable, and consumed by the reel so the press never falls through to the air-cling path.
+       The tap only becomes the way off once he is close enough for the fling to be worth anything.
+       Reeling is also the only thing that hands him back to the swing with his speed intact. */
+    if (k.manual && k.len > 3000) {
       k.kicked = true;
-      k.kick = 0.55;
+      k.kick = Math.max(k.kick || 0, 0.55);
       spawnAirRing(spider.pos, V.norm(V.sub(k.anchor, spider.pos)));
       ctrlLog('REEL_KICK', 'pulled in, not released (' + Math.round(k.len) + ' out)');
       return true;
@@ -9444,7 +9459,7 @@ if (arcHit && dialEl) {
 }
 const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null,
                     qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null,
-                    wState: '', windDur: '' };
+                    wState: '', windDur: '', windDeg: '0', woundToast: 0 };
 function dialTick(dt) {
   const frameDt = Math.max(0.001, Math.min(0.05, dt || 0.016));
   if (!dialEl) return;
@@ -9502,11 +9517,16 @@ function dialTick(dt) {
      word and the glyph carry the same state, because a control with three states and one name is
      a control you fire by accident. */
   const woundUp = !!(live && spider.silk && spider.silk.windup);
-  const wState = !live ? 'st-shoot' : (woundUp ? 'st-go' : 'st-wind');
+  /* THE WORD STAYS "wind" UNTIL IT IS ACTUALLY WOUND. Switching to "let go" the frame the cock
+     started told the player to release while it was still spinning up - which is exactly when they
+     should leave it alone. "Wound" is the end of the spin, not the start of the charge. */
+  const windSpin = woundUp ? clamp((spider.silk.windupT || 0) / SWING_FUN.WINDUP_SPIN, 0, 1) : 0;
+  const winding = woundUp && windSpin < 0.999;
+  const wState = !live ? 'st-shoot' : (!woundUp ? 'st-wind' : (winding ? 'st-winding' : 'st-go'));
   if (wState !== dialCache.wState) {
     dialCache.wState = wState;
     if (elWeb) {
-      elWeb.classList.remove('st-shoot', 'st-wind', 'st-go');
+      elWeb.classList.remove('st-shoot', 'st-wind', 'st-winding', 'st-go');
       elWeb.classList.add(wState);
     }
     if (padWord) padWord.textContent = wState === 'st-shoot' ? 'web' : (wState === 'st-go' ? 'let go' : 'wind');
@@ -9532,14 +9552,28 @@ function dialTick(dt) {
       dialCache.windOn = woundUp;
       swingArc.classList.toggle('wind', woundUp);
     }
-    /* THE BLINK IS THE TACHOMETER. The cock does not top out - it spins up - so its cue has to
-       change with the clock, or a wound line and a barely-wound one look identical. */
+    /* THE BLINK AND THE RING ARE THE TACHOMETERS. The cock does not top out - it spins up - so its
+       cue has to change with the clock, or a wound line and a barely-wound one look identical. */
     if (woundUp) {
-      const spin = clamp((spider.silk.windupT || 0) / SWING_FUN.WINDUP_SPIN, 0, 1);
-      const dur = (0.34 - 0.21 * spin).toFixed(2);
+      const dur = (0.34 - 0.21 * windSpin).toFixed(2);
       if (dur !== dialCache.windDur) {
         dialCache.windDur = dur;
         swingArc.style.setProperty('--windDur', dur + 's');
+      }
+      const deg = String(Math.round(360 * windSpin));
+      if (deg !== dialCache.windDeg) {
+        dialCache.windDeg = deg;
+        if (elWeb) elWeb.style.setProperty('--wind', deg);
+      }
+      if (!winding && !dialCache.woundToast) {
+        dialCache.woundToast = 1;
+        showToast('wound — press again to let go', 1.5);
+      }
+    } else {
+      dialCache.woundToast = 0;
+      if (dialCache.windDeg !== '0') {
+        dialCache.windDeg = '0';
+        if (elWeb) elWeb.style.setProperty('--wind', '0');
       }
     }
     /* THE PHASE RING. theta is where the body sits against the rope - the one number a swinger
