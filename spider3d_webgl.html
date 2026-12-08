@@ -2995,8 +2995,8 @@ function step(dt, time) {
            swing proportionally to the control torque as counterweights. */
         if (!em.pend) em.pend = { th: 0.08, dth: 0, kick1: false, kick2: false, uNorm: 0 };
         const pd = em.pend, hCoM = 110 * SP_S;
-        if (!pd.kick1 && em.t > 0.30) { pd.kick1 = true; pd.dth += 3.4; }
-        if (!pd.kick2 && em.t > 1.25) { pd.kick2 = true; pd.dth -= 4.1; }
+        if (!pd.kick1 && em.t > 0.25) { pd.kick1 = true; pd.dth += 3.2; }
+        if (!pd.kick2 && em.t > 1.10) { pd.kick2 = true; pd.dth -= 3.2; }
         const kp = 4200, kd = 620;
         const uCtrl = kp * pd.th + kd * pd.dth;
         pd.dth += ((GRAVITY / hCoM) * Math.sin(pd.th) - uCtrl / hCoM) * dt;
