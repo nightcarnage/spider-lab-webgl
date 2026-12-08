@@ -615,6 +615,12 @@ const EMOTES = [
   { id: 'bboy',       label: 'headspin flare',    dur: 2.40, face: 'flat' },
   { id: 'drummer',    label: '8-leg drum solo',   dur: 2.30, face: 'flat' },
   { id: 'faketrip',   label: 'dramatic fake-out', dur: 2.50, face: 'flat' },
+  /* dances: each one reads from the front pair against a stable back six */
+  { id: 'ymca',       label: 'YMCA',              dur: 2.80, face: 'flat' },
+  { id: 'robot',      label: 'the robot',         dur: 2.60, face: 'flat' },
+  { id: 'disco',      label: 'disco fever',       dur: 2.60, face: 'flat' },
+  { id: 'cossack',    label: 'kazotsky kick',     dur: 2.40, face: 'flat' },
+  { id: 'crabrave',   label: 'crab rave',         dur: 3.84, face: 'flat' },
   { id: 'handstand', label: 'handstand',       dur: 2.4, face: 'flat' },
   { id: 'cartwheel', label: 'cartwheel',       dur: 1.8 },
   { id: 'kipup',     label: 'kip-up',          dur: 1.7 },
@@ -2933,7 +2939,7 @@ function step(dt, time) {
       em.t += dt;
       const u = clamp(em.t / em.dur, 0, 1), env = Math.sin(Math.PI * u);
       if (!em.basePos) em.basePos = V.copy(spider.pos);
-      let hopU = 0, hopF = 0, rawSpin = 0, rawAxis = null, rawFlip = null, rigidRoll = false;
+      let hopU = 0, hopF = 0, hopR = 0, rawSpin = 0, rawAxis = null, rawFlip = null, rigidRoll = false;
       /* SHARED 3-STAGE KINEMATIC JUMP: coil -> ballistic air -> stick.
          COIL: the feet stay planted (the foot override returns null) and the body compresses.
          AIR:  a REAL parabolic arc along the surface normal, h = v0*t - g*t^2/2 with
@@ -3107,6 +3113,75 @@ function step(dt, time) {
           wantEmotePitch = Math.PI * (1 - smooth(ku));
         }
         wantJaw = u > 0.24 && u < 0.68 ? 0.02 : 0.55;
+      }
+      else if (em.id === 'ymca') {
+        /* FOUR LETTERS ON FOUR BEATS, played with the front pair while the back six hold him up. */
+        const sub = (u * 4) % 1;
+        const beat = Math.min(3, Math.floor(u * 4));
+        const bounce = Math.sin(Math.PI * sub) * 18 * SP_S;
+        wantEmotePitch = -0.58 * env;
+        wantEmoteRoll = (beat === 2 ? -0.18 : Math.sin(u * Math.PI * 8) * 0.06) * env;
+        hopU = (18 * SP_S + bounce) * env;
+        wantJaw = 0.25 + 0.35 * Math.sin(Math.PI * sub);
+      }
+      else if (em.id === 'robot') {
+        /* QUANTISED TIME. Every pose is held for a whole step and released with a damped
+           servo ring, which is what reads as mechanical rather than smooth. */
+        const stepIdx = Math.floor(em.t * 5.5);
+        const stepFrac = (em.t * 5.5) % 1;
+        const settle = Math.exp(-18 * stepFrac) * Math.sin(stepFrac * 40) * 0.04;
+        const pCycle = [0.22, -0.18, 0.0, -0.26, 0.16, -0.10][stepIdx % 6];
+        const rCycle = [0.18, -0.20, 0.24, 0.0, -0.22, 0.14][stepIdx % 6];
+        wantEmotePitch = (pCycle + settle) * env;
+        wantEmoteRoll = (rCycle + settle) * env;
+        wantButtYaw = ([1, -1, 0, 1, -1, 0][stepIdx % 6]) * BUTT_YAW_ROM * 0.9 * env;
+        wantJaw = stepIdx % 2 ? 0.45 : 0.05;
+      }
+      else if (em.id === 'disco') {
+        const ph = em.t * 7.5;
+        const groove = Math.sin(ph);
+        wantEmotePitch = (-0.28 + 0.12 * Math.abs(groove)) * env;
+        wantEmoteRoll = groove * 0.24 * env;
+        wantButtYaw = -groove * BUTT_YAW_ROM * 1.3 * env;
+        hopU = Math.abs(groove) * 16 * SP_S * env;
+        wantJaw = 0.20 + 0.25 * Math.abs(groove);
+      }
+      else if (em.id === 'cossack') {
+        const ph = em.t * 11.0;
+        const hop = Math.abs(Math.sin(ph));
+        wantEmotePitch = -0.35 * env;
+        wantEmoteRoll = Math.sin(ph) * 0.18 * env;
+        /* THE CROUCH IS SQUASH, NOT A SINK. hopU is added to the anchor he stands on, so a
+           negative value drives the whole body - and every foot expressed from it - into the
+           card. The knees bend instead: landSquash compresses the body about its centre. */
+        hopU = (hop * 30) * SP_S * env;
+        spider.landSquash = (1 - hop) * 16 * SP_S;
+        wantJaw = 0.35 + 0.30 * hop;
+      }
+      else if (em.id === 'crabrave') {
+        /* 125 BPM, eight exact beats in 3.84 s. Beats 0-3 are the side-step scuttle, 4-7 the
+           claws-up rave pump. A squat on the downbeat and a pop on the off-beat is the whole
+           shape of the dance; the lateral channel is what lets him actually travel sideways. */
+        const beat = em.t * (125 / 60);
+        const phase = beat * Math.PI;
+        const bounce = Math.abs(Math.sin(phase));
+        const inPart2 = beat >= 4.0;
+        const squat = Math.pow(bounce, 0.7);
+        hopU = (squat * 30) * SP_S * env;
+        spider.landSquash = (1 - squat) * 16 * SP_S;
+        if (!inPart2) {
+          hopR = Math.sin(phase * 0.5) * 68 * SP_S * env;
+          wantEmoteRoll = Math.sin(phase) * 0.24 * env;
+          wantEmotePitch = (-0.18 + 0.14 * (1 - squat)) * env;
+          wantButtYaw = -Math.sin(phase) * BUTT_YAW_ROM * 1.1 * env;
+        } else {
+          hopR = Math.sin(phase) * 18 * SP_S * env;
+          wantEmoteRoll = Math.sin(phase) * 0.16 * env;
+          wantEmotePitch = (-0.42 + 0.16 * (1 - squat)) * env;
+          wantButtYaw = Math.sin(phase) * BUTT_YAW_ROM * 0.7 * env;
+        }
+        wantJaw = 0.20 + 0.70 * (1 - bounce);
+        em.crabBeat = beat; em.crabPart2 = inPart2;
       }
       else if (em.id === 'handstand') { const up0 = smooth(clamp(u / 0.28, 0, 1)) * (1 - smooth(clamp((u - 0.88) / 0.12, 0, 1))); wantEmotePitch = -1.25 * up0; hopU = 145 * SP_S * up0; wantJaw = 0.2 + 0.15 * Math.sin(em.t * 6); em.pose = 'handstand'; }
       else if (em.id === 'cartwheel') {
@@ -3323,7 +3398,12 @@ function step(dt, time) {
         wantJaw = 0.20 + 0.30 * (1 - sitUp);
       }
 
-      if (hopU || hopF) spider.pos = V.add(em.basePos, V.add(V.mul(spider.up, hopU), V.mul(spider.fwd, hopF)));
+      if (hopU || hopF || hopR) {
+        /* hopR is LATERAL, along the body's right. A crab shuffle is a sideways move, and the
+           only other channel was forward, so it could not be written without this. */
+        const bSide = V.norm(V.cross(spider.fwd, spider.up));
+        spider.pos = V.add(em.basePos, V.add(V.mul(spider.up, hopU), V.add(V.mul(spider.fwd, hopF), V.mul(bSide, hopR))));
+      }
       if (rawAxis) { spider.spinAngle = rawSpin; spider.spinAxis = rawAxis; em.usedSpin = true; }
       if (rawFlip !== null) { spider.jumpFlipAngle = rawFlip; em.usedFlip = true; }
       spider.speed = 0; spider.vel = { x: 0, y: 0, z: 0 };
@@ -5033,6 +5113,85 @@ function emoteFootOverride(leg, bb, bc, legScale) {
     const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
     const p = V.add(bc, V.add(V.mul(dir, REST_R * 0.34), V.mul(bb.u, -4 * legScale)));
     return { foot: V.lerp(leg.foot, p, Math.min(1, em.arc.au * 5, (1 - em.arc.au) * 5)), up: bb.u };
+  }
+  if (em.id === 'ymca' && leg.k === 0) {
+    const beat = Math.min(3, Math.floor(u * 4));
+    const s = leg.side;
+    let fx = 110, rx = s * 115, ux = 135;
+    if (beat === 0) { fx = 95; rx = s * 135; ux = 145; }
+    else if (beat === 1) { fx = 105; rx = s * 22; ux = 92; }
+    else if (beat === 2) { fx = 105; rx = s > 0 ? 115 : 40; ux = s > 0 ? 145 : 55; }
+    else { fx = 100; rx = s * 14; ux = 165; }
+    const p = V.add(bc, V.add(V.mul(bb.f, fx * legScale), V.add(V.mul(bb.r, rx * legScale), V.mul(bb.u, ux * legScale))));
+    return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+  }
+  if (em.id === 'robot' && leg.k < 2) {
+    const stepIdx = Math.floor(em.t * 5.5);
+    const alt = ((stepIdx + leg.k + (leg.side > 0 ? 0 : 1)) % 2) === 0;
+    const fx = alt ? 145 : 85;
+    const rx = leg.side * (alt ? 65 : 135);
+    const ux = alt ? 115 : 35;
+    const p = V.add(bc, V.add(V.mul(bb.f, fx * legScale), V.add(V.mul(bb.r, rx * legScale), V.mul(bb.u, ux * legScale))));
+    return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+  }
+  if (em.id === 'disco' && leg.k === 0) {
+    const groove = Math.sin(em.t * 7.5);
+    if (leg.side > 0) {
+      /* the pointing arm: high up and out, then across the face on the other half of the beat */
+      const high = 0.5 + 0.5 * groove;
+      const fx = lerp(135, 115, high);
+      const rx = lerp(-35, 130, high);
+      const ux = lerp(10, 155, high);
+      const p = V.add(bc, V.add(V.mul(bb.f, fx * legScale), V.add(V.mul(bb.r, rx * legScale), V.mul(bb.u, ux * legScale))));
+      return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+    }
+    const p = V.add(bc, V.add(V.mul(bb.f, 70 * legScale), V.add(V.mul(bb.r, -95 * legScale), V.mul(bb.u, 45 * legScale))));
+    return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+  }
+  if (em.id === 'cossack' && leg.k === 0) {
+    const kick = Math.sin(em.t * 11.0) * leg.side;
+    const out = Math.max(0, kick);
+    const fx = lerp(75, 195, out);
+    const rx = leg.side * lerp(95, 38, out);
+    const ux = lerp(4, 85, out);
+    const p = V.add(bc, V.add(V.mul(bb.f, fx * legScale), V.add(V.mul(bb.r, rx * legScale), V.mul(bb.u, ux * legScale))));
+    return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+  }
+  if (em.id === 'crabrave') {
+    const phase = (em.crabBeat || 0) * Math.PI;
+    const part2 = !!em.crabPart2;
+    if (leg.k === 0) {
+      /* the front pair IS the claws */
+      if (!part2) {
+        const alt = Math.sin(phase + (leg.side > 0 ? 0 : Math.PI));
+        const p = V.add(bc, V.add(V.mul(bb.f, (115 + 35 * alt) * legScale),
+          V.add(V.mul(bb.r, leg.side * (125 + 28 * Math.abs(alt)) * legScale), V.mul(bb.u, (65 + 48 * alt) * legScale))));
+        return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+      }
+      const pump = Math.abs(Math.sin(phase));
+      const p = V.add(bc, V.add(V.mul(bb.f, 85 * legScale),
+        V.add(V.mul(bb.r, leg.side * (115 + 32 * pump) * legScale), V.mul(bb.u, (120 + 55 * pump) * legScale))));
+      return { foot: V.lerp(leg.foot, p, env), up: bb.u };
+    }
+    /* THE BACK SIX STAND ON THE CARD, not on the body's tilted plane. Built from spider.pos
+       with the planar directions flattened into the surface, because the dance pitches him
+       -0.42 rad and a stance leg expressed in the PITCHED basis would be driven under the
+       card by that much over its whole 198-unit spread. */
+    const surfU = V.norm(spider.up);
+    const fFlat = V.sub(bb.f, V.mul(surfU, V.dot(bb.f, surfU)));
+    const fN = V.len(fFlat) > 1e-3 ? V.norm(fFlat) : V.cross(bb.r, surfU);
+    const rN = V.norm(V.cross(fN, surfU));
+    const grp = ((leg.side > 0 ? 0 : 1) ^ (leg.k % 2)) ? Math.PI : 0;
+    const stepWave = Math.sin(phase * 2.0 + grp);
+    const lift = Math.max(0, stepWave) * (part2 ? 14 : 32) * legScale;
+    const latStep = part2 ? 0 : (Math.cos(phase * 2.0 + grp) * 26 * legScale);
+    const dir = V.norm(V.add(V.mul(fN, Math.cos(leg.phi)), V.mul(rN, Math.sin(leg.phi))));
+    /* 0.55/0.68, not 0.92/0.84: at a 217-unit spread the back six reached past the lip and
+       hung down the front face, which buried the claws in a spray of legs. The dance has to
+       read from the FRONT PAIR, so the stance has to stay under him. */
+    const spread = REST_R * (part2 ? 0.55 : 0.68);
+    const p = V.add(spider.pos, V.add(V.mul(dir, spread), V.add(V.mul(rN, latStep), V.mul(surfU, -STAND + lift))));
+    return { foot: V.lerp(leg.foot, p, env), up: bb.u };
   }
   if (em.id === 'handstand') {
     /* the legs retract on the SAME curve the body descends on: with sin(pi*u) they were still

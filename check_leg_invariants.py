@@ -449,6 +449,29 @@ WEBGL_RULES = [
         'its legs in body space through the foot override instead, which is the same visual '
         'without the collision.',
     ),
+    (
+        'the dances stay registered and gated to a flat face',
+        "{ id: 'crabrave',   label: 'crab rave',         dur: 3.84, face: 'flat' },",
+        None,
+        'a dance on a vertical face reads as a fall with rhythm. The id is what reaches the '
+        'perform block and the foot override; without the entry the pose silently does nothing.',
+    ),
+    (
+        'a sideways dance has a lateral channel to move on',
+        'const bSide = V.norm(V.cross(spider.fwd, spider.up));',
+        None,
+        'hopU and hopF are up and forward. The crab scuttle travels SIDEWAYS, and without hopR '
+        'the only way to write it is to bend the pose, which reads as leaning rather than '
+        'stepping. Measured: 63 units of lateral travel on the crab rave.',
+    ),
+    (
+        'a crouch is body squash, never a negative hop',
+        'hopU = (squat * 30) * SP_S * env;',
+        'hopU = (-14 + squat * 34) * SP_S * env;',
+        'hopU is added to the anchor he stands on, so a negative value drives the whole body - '
+        'and every foot measured from that anchor - into the card. The knees bend instead: '
+        'spider.landSquash compresses the body about its centre. This was 11.9 units inside.',
+    ),
 ]
 
 CANVAS_RULES = [
