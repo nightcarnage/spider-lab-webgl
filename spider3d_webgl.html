@@ -75,13 +75,16 @@
   /* ---- AND ON A WIDE SCREEN IT GETS OUT OF THE WAY ENTIRELY ----
      The talk box floats over the scene above the pads, which is where the eye is - fine in portrait,
      where there is nowhere else for it. A landscape window wide enough to leave a gap between the
-     two dials has somewhere better: the bottom edge BETWEEN them, under the swing capsules and
-     above the status line, where it covers neither the playfield nor a control. The gap is
-     `100vw - 2*dial - 12`, so the rule can only be stated as a media query on the window's shape -
-     and the width the box is allowed is that same expression, which keeps it inside the gap on
-     every window that satisfies the query (296px at the narrowest, 692px at 1200 wide). */
+     two dials has somewhere better: THE MIDDLE OF THE TWO DIALS, on both axes - the horizontal
+     centre of the gap and the vertical centre of the dial band, so it sits in the quiet space
+     between the two thumb clusters rather than under them. The gap is `100vw - 2*dial - 12`, so the
+     rule can only be stated as a media query on the window's shape - and the width the box is
+     allowed is that same expression, which keeps it out of the dials on every window that satisfies
+     the query (296px at the narrowest, 624px at 1120 wide).
+     The bottom offset is the dial's own centre line: the dials sit 6px off the floor, so their
+     middle is 6 + dial/2, and the box is 24 tall - hence dial/2 - 6 to centre it on that line. */
   @media (min-aspect-ratio: 1/1) and (min-width: 780px) {
-    #toast{bottom:calc(18px + env(safe-area-inset-bottom, 0px));
+    #toast{bottom:calc(clamp(164px, 42vmin, 236px) * 0.5 - 6px + env(safe-area-inset-bottom, 0px));
            max-width:calc(100vw - 2 * clamp(164px, 42vmin, 236px) - 24px)}
   }
   #err{display:none;position:fixed;inset:0 0 auto 0;background:#3a0d12;color:#ff9aa6;
