@@ -22,8 +22,15 @@
      ate the top of the shot; at the bottom it costs nothing and the tab brings it back. One line
      only - the dock is a status line, not a transcript. */
   #dock{position:fixed;left:50%;transform:translateX(-50%);
-        bottom:calc(8px + env(safe-area-inset-bottom, 0px));z-index:6;
+        bottom:calc(4px + env(safe-area-inset-bottom, 0px));z-index:6;
         display:flex;flex-direction:column;align-items:center;max-width:94vw;pointer-events:none}
+  /* OPEN: THE TAB IS A CORNER HANDLE, NOT A ROW. In flow it added its own height under the chip,
+     so opening pushed the whole status line up - and the line changes every frame during a
+     lesson, so every update read as the chatter jumping. Absolute costs no height: the chip
+     stays exactly where it is closed, and the handle hangs a few px lower on its corner. */
+  #dock.open #docktab{position:absolute;right:-3px;bottom:-2px;margin:0;padding:1px 6px;font-size:9px;
+                      border-radius:5px;letter-spacing:0}
+  #dock.open #status{pointer-events:auto;cursor:pointer}
   #status{max-width:min(1100px, 94vw);text-align:center;
           font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
           color:#8fffd9;background:rgba(6,14,16,.40);border:1px solid rgba(110,240,196,.24);
@@ -6927,10 +6934,13 @@ function syncCamButtons() {
 let dockOpen = window.innerWidth > 700;
 function setDock(open) {
   dockOpen = !!open;
-  const st = document.getElementById('status'), tab = document.getElementById('docktab');
+  const st = document.getElementById('status'), tab = document.getElementById('docktab'), dock = document.getElementById('dock');
+  if (dock) dock.classList.toggle('open', dockOpen);
   if (st) st.classList.toggle('closed', !dockOpen);
   if (tab) {
-    tab.textContent = dockOpen ? '▾ status' : '▴ status';
+    /* the word only exists when the tab is the only thing on screen; when the chip is open the
+       tab is a bare chevron in the corner, small enough not to cover the end of the line */
+    tab.textContent = dockOpen ? '▾' : '▴ status';
     tab.setAttribute('aria-expanded', String(dockOpen));
     tab.title = dockOpen ? 'hide the oracle status' : 'show the oracle status';
   }
@@ -6938,6 +6948,12 @@ function setDock(open) {
 setDock(dockOpen);
 const dockTabEl = document.getElementById('docktab');
 if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); setDock(!dockOpen); });
+/* the chip is its own close button: when it is open it takes pointer events, and a tap drops it
+   back to the tab. That is what removes the need for a second row of controls. */
+{
+  const stEl = document.getElementById('status');
+  if (stEl) stEl.addEventListener('click', () => { if (dockOpen) setDock(false); });
+}
 if (teachBtn) teachBtn.addEventListener('click', () => { setDock(true); if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
 if (huntBtn) huntBtn.addEventListener('click', () => { setDock(true); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
 if (camBtn) camBtn.addEventListener('click', () => { wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
