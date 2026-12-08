@@ -123,28 +123,131 @@ def fnv1a_norm(s: str) -> float:
     return (h % 10000) / 10000.0
 
 
+# ============================ THE TOWER ============================
+# One storey is the whole wall as it was: 50 cards over 10 rows of COL_PITCH spacing. The tower is
+# TEN of them stacked, and the pitch between storeys is exactly the height of the tallest column, so
+# the grid is CONTINUOUS - the seam is the same 1,960 the rest of the wall uses. Nothing about the
+# density changes; there is simply nine times more of it above you.
+#
+# Tier 0 keeps every original id, because the lesson scripts, the scen routes and half the guard
+# name cards by id. Tiers 1..9 get an id with a '#n' suffix, which cannot collide with the '~' that
+# separates the two ends of an edge id.
+TIERS = 10
+SPARES_PER_TIER = 6          # bare landings, one column over: footholds, not facts
+
+# ---- THE TWO GEOMETRY LAWS ----
+# 1. NO CARD TOUCHES ANOTHER. Two cards whose x ranges overlap must be separated in y, and two
+#    whose y ranges overlap must be separated in x. Overlap is how a crawler ends up inside a card.
+#
+# 2. NO CARD SITS WITHIN TWO JUMPS OF ANOTHER. A plain jump off a card rises 437 units (measured
+#    in the engine: floor y -5146 -> apex -4709). If a card's underside were within 2x that of the
+#    card below it, the level would be a staircase you could walk up with the jump button and the
+#    web would be decoration. So the vertical step is MIN_STEP = 2 * JUMP_RISE + NODE_H = 1474,
+#    counted between card CENTRES, which is the number a person can check on the wall.
+JUMP_RISE = 437
+MIN_STEP = 2 * JUMP_RISE + CONST["NODE_H"]          # 1474
+
+# A SPARE IS A LEDGE, NOT A CLAIM. The wall's other 50 cards are measured facts about the camera's
+# firmware; these are scaffolding so a tower this tall has somewhere to rest between the real ones.
+# They say so on their face, because a card that quietly invented a fact would be worse than a gap.
+SPARES = [
+    {"k": 0, "title": "landing", "sub": "a bare ledge in the tower — scaffolding, not a fact", "group": "sys"},
+    {"k": 1, "title": "scratch ledge", "sub": "the crawler's own foothold", "group": "sys"},
+    {"k": 2, "title": "rest stop", "sub": "nothing indexed here", "group": "sys"},
+    {"k": 3, "title": "jib anchor", "sub": "a place to hang a line between facts", "group": "sys"},
+    {"k": 4, "title": "blank plate", "sub": "reserved — no measurement behind it", "group": "gap"},
+    {"k": 5, "title": "spare rung", "sub": "reads as empty because it is", "group": "gap"},
+]
+
+
+def tier_id(base_id: str, t: int) -> str:
+    return base_id if t == 0 else f"{base_id}#{t}"
+
+
 def build_world() -> dict:
     by_col = {}
-    nodes = [dict(n) for n in NODES]
-    for n in nodes:
+    base = [dict(n) for n in NODES]
+    for n in base:
         by_col.setdefault(n["col"], []).append(n)
 
     max_col = max(by_col.keys())
     mid_x = (max_col * CONST["COL_PITCH"]) / 2.0
+    base_x, base_y = {}, {}
     for c, col_nodes in by_col.items():
         for row, n in enumerate(col_nodes):
-            x = c * CONST["COL_PITCH"] + (fnv1a_norm(n["id"]) - 0.5) * CONST["COL_PITCH"] * 0.22 - mid_x
-            y = (
+            base_x[n["id"]] = (
+                c * CONST["COL_PITCH"]
+                + (fnv1a_norm(n["id"]) - 0.5) * CONST["COL_PITCH"] * 0.22
+                - mid_x
+            )
+            base_y[n["id"]] = (
                 CONST["GROUND_CLEAR"]
                 + row * CONST["ROW_PITCH"]
                 + (CONST["ROW_STAGGER"] if (n["L"] % 2) else 0)
                 + (fnv1a_norm(n["id"] + "y") - 0.5) * CONST["ROW_PITCH"] * 0.36
             )
-            n["x"] = round(x, 3)
-            n["y"] = round(y, 3)
+
+    # THE STOREY PITCH IS THE GRID'S OWN PITCH, but it has to clear MIN_STEP at the seam too: the
+    # tallest column decides it, and pushing the rows apart (below) can make a column taller than
+    # max_rows row-pitches, so it is measured rather than assumed.
+    cols = {}
+    for n in base:
+        cols.setdefault(n["col"], []).append(n)
+    for c, col_nodes in cols.items():
+        col_nodes.sort(key=lambda n: base_y[n["id"]])
+        for i in range(1, len(col_nodes)):
+            prev, cur = col_nodes[i - 1], col_nodes[i]
+            base_y[cur["id"]] = max(base_y[cur["id"]], base_y[prev["id"]] + MIN_STEP)
+    tallest = max(CONST["ROW_PITCH"] * max(len(v) for v in cols.values()),
+                  max(base_y[n["id"]] for n in base) - CONST["GROUND_CLEAR"] + MIN_STEP)
+    tier_pitch = math.ceil(tallest / CONST["ROW_PITCH"]) * CONST["ROW_PITCH"]
+
+    nodes = []
+    for t in range(TIERS):
+        for src in base:
+            n = dict(src)
+            n["id"] = tier_id(src["id"], t)
+            if t:
+                n["title"] = f"L{t} · {src['title']}"
+            n["x"] = round(base_x[src["id"]], 3)
+            n["y"] = round(base_y[src["id"]] + t * tier_pitch, 3)
             n["z"] = CONST["WALL_Z"]
             n["w"] = CONST["NODE_W"]
             n["h"] = CONST["NODE_H"]
+            nodes.append(n)
+        for sp in SPARES[:SPARES_PER_TIER]:
+            kid = f"{sp['k']}"
+            # ON A REAL GRID ROW, ONE COLUMN OVER. A spare used to sit half a row off the grid,
+            # which put its underside 380 units above the row beneath - well inside one jump, so
+            # the tower was secretly climbable by hand and the cards nearly clipped. Grid rows are
+            # ROW_PITCH apart, which is more than MIN_STEP, and a half-column x keeps it clear of
+            # every real card horizontally without inventing a second lattice.
+            nodes.append({
+                "id": f"landing#{t}#{kid}",
+                "title": (sp["title"] if t == 0 else f"L{t} · {sp['title']}"),
+                "sub": sp["sub"],
+                "group": sp["group"],
+                "col": 4,
+                "L": 3,
+                "badge": "SPARE",
+                "x": round((3.5 * CONST["COL_PITCH"]) - mid_x, 3),
+                "y": round(CONST["GROUND_CLEAR"] + t * tier_pitch + (sp["k"] + 1) * CONST["ROW_PITCH"], 3),
+                "z": CONST["WALL_Z"],
+                "w": CONST["NODE_W"],
+                "h": CONST["NODE_H"],
+            })
+
+    # EDGES, ONCE PER STOREY. A tier's lattice is the original graph's lattice; an edge id is
+    # 'a~b', and a tiered node id has no '~' in it, so the two can never be confused.
+    edges = []
+    for t in range(TIERS):
+        for a, b in EDGES:
+            edges.append([tier_id(a, t), tier_id(b, t)])
+    # THE SPINE. Every card is wired to the same card one storey up, so the tower is one connected
+    # body rather than ten islands - which is what lets the AI plan a climb instead of a stroll.
+    for t in range(TIERS - 1):
+        for src in base:
+            edges.append([tier_id(src["id"], t), tier_id(src["id"], t + 1)])
 
     min_x = min(n["x"] - n["w"] / 2 for n in nodes)
     max_x = max(n["x"] + n["w"] / 2 for n in nodes)
@@ -171,7 +274,7 @@ def build_world() -> dict:
 
     return {
         "bakedBy": "build_world.py",
-        "const": CONST,
+        "const": dict(CONST, TIERS=TIERS, TIER_PITCH=tier_pitch),
         "groupCol": GROUP_COL,
         "bounds": {
             "WALL_CX": round((min_x + max_x) / 2, 3),
@@ -179,16 +282,57 @@ def build_world() -> dict:
             "WALL_X0": round(min_x - 260, 3),
             "WALL_X1": round(max_x + 260, 3),
             "WALL_TOP": round(max_y, 3),
+            "WALL_BOTTOM": round(min_y, 3),
+            "WALL_H": round(max_y - min_y, 3),
         },
         "ico": {"v": ico_v, "f": ico_f},
         "nodes": nodes,
-        "edges": EDGES,
+        "edges": edges,
         "scen": SCEN,
+    }
+
+
+def check_geometry(nodes):
+    """Both laws, checked on the data that is about to be baked. A build that breaks either one is
+    a build that hands the engine a level it was not designed for, so it fails here instead."""
+    worst_touch = 1e18
+    worst_step = 1e18
+    touching = []
+    steppable = []
+    for i, a in enumerate(nodes):
+        for b in nodes[i + 1:]:
+            dx = abs(a["x"] - b["x"])
+            dy = abs(a["y"] - b["y"])
+            x_overlap = dx < (a["w"] + b["w"]) * 0.5
+            y_overlap = dy < (a["h"] + b["h"]) * 0.5
+            if x_overlap and y_overlap:
+                touching.append((a["id"], b["id"], round(dx), round(dy)))
+            if not x_overlap:
+                # a card one column over cannot be stood on by going straight up, so it is not a step
+                continue
+            edge = dy - (a["h"] + b["h"]) * 0.5
+            worst_step = min(worst_step, dy)
+            if dy < MIN_STEP:
+                steppable.append((a["id"], b["id"], round(dy)))
+            worst_touch = min(worst_touch, edge)
+    return {
+        "touching": touching[:6], "n_touching": len(touching),
+        "steppable": steppable[:6], "n_steppable": len(steppable),
+        "min_step": round(worst_step),
+        "min_edge_gap": round(worst_touch),
     }
 
 
 def main():
     world = build_world()
+    geo = check_geometry(world["nodes"])
+    print(f"geometry: min vertical step {geo['min_step']} (needs >= {MIN_STEP}), "
+          f"min edge gap {geo['min_edge_gap']}, overlaps {geo['n_touching']}, "
+          f"too-close {geo['n_steppable']}")
+    if geo["n_touching"] or geo["n_steppable"]:
+        print("  touching:", geo["touching"])
+        print("  too close:", geo["steppable"])
+        raise SystemExit("geometry laws broken - not baking")
     blob = json.dumps(world, ensure_ascii=False, separators=(",", ":"))
     Path("world.json").write_text(blob, encoding="utf-8")
     print(f"Wrote world.json ({len(world['nodes'])} nodes, {len(world['edges'])} edges, {len(blob)} bytes)")

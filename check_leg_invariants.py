@@ -373,9 +373,18 @@ WEBGL_RULES = [
         'element must not come back, or the two controls will disagree about the same thumb.',
     ),
     (
+        'the wall is a ten-storey tower',
+        '"TIERS":10,"TIER_PITCH":',
+        None,
+        'the world is baked by build_world.py: one storey is the original fifty-card wall and the '
+        'tower stacks ten of them at the grid own row pitch. build_world.py refuses to bake a '
+        'storey in which two cards overlap, or in which a card sits within two jumps (2 x 437 '
+        '+ 600 = 1474) of the one above it - that is the anti-clipping and anti-staircase law, and '
+        'without it the level is climbable with the jump button and the web becomes decoration.',
+    ),
+    (
         'the dial acts on contact, never on the lift',
-        'const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26 };',
-        'bindThumbStick(document.getElementById(\'stick-r\'), ctrl.r)',
+        'const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26 };',        'bindThumbStick(document.getElementById(\'stick-r\'), ctrl.r)',
         'every version of this control that fired on pointerup felt like a button answering late: '
         'the press has to act on contact. The right stick is bound by the gesture machine now; '
         'binding it as a plain thumb stick again would bring back aim-at-rest and the '
