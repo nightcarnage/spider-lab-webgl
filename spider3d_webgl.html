@@ -1867,6 +1867,11 @@ function airRigReset() {
   airRig.w.p = 0; airRig.w.y = 0; airRig.w.r = 0;
   airRig.dodge = null; airRig.move = null;
   airRig.star.mix = 0; airRig.star.dir = 1; airRig.star.omega = 0;
+  /* DISARM ON THE WAY OUT. starArmed is what lets a held jump button mean "spin"; if it survived a
+     landing, a charged ground jump would engage the starburst on the same held press, so every
+     super jump would come with a free star spin nobody asked for. */
+  airRig.starArmed = false;
+  airRig.landHint = null;
   airRig.glide = 0; airRig.t = 0;
   airRig.tuck = 0.78; airRig.tuckTarget = 0.78;
 }
