@@ -11297,69 +11297,72 @@ if (elHat) {
   elHat.addEventListener('pointercancel', endHat);
 }
 
-/* ---- THE WEB RADAR: EVERY NODE HE COULD REACH, AS A BEARING ON THE AIM DIAL ----
-   A compass of neon ticks INSIDE the web dial's own bezel, one for each node inside the web's own
-   reach, redrawn every frame because the set is not something he can remember: he moves, and the
-   cards within shooting distance move with him. The bearing is taken from him to the card on
-   screen, so it is a map of the shot rather than decoration - swing the dial onto a tick and the
-   web goes to the card under it.
-   Distance is carried by the tick: near cards are longer and brighter, the ones at the edge of the
-   reach fade out, and the card the dial has genuinely locked is gold. This is the same reach
-   ctrlPickWebNode uses, so a tick you can see is a card you can hit. */
-const RADAR_MAX_TICKS = 72;
-function drawWebRadar(sp) {
-  if (!sp) return;
-  const el = document.getElementById('dial-r');
+/* ---- THE WATCH FACE IS THE RADAR ----
+   The dial's graduation marks used to be two static repeating gradients - twelve long marks every
+   30 degrees and seventy-two short ones every 5, all the same weight whatever was around him. They
+   are the SAME marks now, but each one is lit by the nearest node on ITS bearing: the mark that
+   points at a card glows and the closer the card the hotter it burns, so the dial reads like a
+   watch face with a light behind some of the hours instead of a second ring of ticks laid over it.
+   The bearing is screen-relative - the mark at 12 o'clock is the card straight above him in the
+   view, the mark at 3 o'clock is the card to his right - because the dial is a compass for the
+   shot and the shot is what the player can see.
+   Nothing in reach means nothing lit, and the face then looks exactly as it always did. */
+let radarFaceKey = '', radarFaceAt = -1;
+const RADAR_TICK_DEG = 5, RADAR_TICK_N = 72;
+function paintRadarFace() {
+  const el = document.getElementById('rt-ticks');
   if (!el) return;
-  const r = el.getBoundingClientRect();
-  if (!r.width) return;
-  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, half = r.width / 2;
-  /* the graduation band, not the well: the ticks sit where the dial's own bearing ring is, clear of
-     the knob at rest and clear of the gold pad in the corner */
-  const rIn = half * 0.38, rOut = half * 0.70;
+  /* 20Hz is plenty for a face, and the string is only rebuilt when a level actually changes */
+  if (timeNow - radarFaceAt < 0.05) return;
+  radarFaceAt = timeNow;
   const reach = webReach(), reach2 = reach * reach;
-  const lockedId = ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null;
-  let drawn = 0;
-  ctx.save();
-  ctx.lineCap = 'round';
-  for (const n of graph.nodes) {
-    if (drawn >= RADAR_MAX_TICKS) break;
-    const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 > reach2) continue;
-    const p = cam.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z + BOX_HD });
-    if (!p) continue;
-    const vx = p.x - sp.x, vy = p.y - sp.y;
-    if (Math.hypot(vx, vy) < 8) continue;     /* he is standing on it: no bearing to give */
-    const a = Math.atan2(vy, vx);
-    const ux = Math.cos(a), uy = Math.sin(a);
-    const near = 1 - Math.sqrt(d2) / reach;   /* 1 at his feet, 0 at the edge of the reach */
-    const locked = (n.id === lockedId);
-    const t1 = rIn, t2 = rIn + (rOut - rIn) * (0.34 + 0.66 * near) * (locked ? 1.25 : 1);
-    ctx.beginPath();
-    ctx.moveTo(cx + ux * t1, cy + uy * t1);
-    ctx.lineTo(cx + ux * t2, cy + uy * t2);
-    if (locked) {
-      ctx.strokeStyle = 'rgba(255,232,168,0.98)';
-      ctx.shadowColor = 'rgba(255,214,110,0.95)';
-      ctx.lineWidth = 3.4; ctx.shadowBlur = 13;
-    } else {
-      ctx.strokeStyle = 'rgba(120,255,214,' + (0.28 + 0.62 * near).toFixed(2) + ')';
-      ctx.shadowColor = 'rgba(90,255,200,0.95)';
-      ctx.lineWidth = 1.3 + 1.6 * near; ctx.shadowBlur = 9;
+  const lit = new Array(RADAR_TICK_N).fill(0);
+  const sp = cam.proj(spider.pos);
+  if (sp) {
+    for (const n of graph.nodes) {
+      const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > reach2) continue;
+      const p = cam.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z + BOX_HD });
+      if (!p) continue;
+      const sx = p.x - sp.x, sy = p.y - sp.y;
+      if (Math.hypot(sx, sy) < 8) continue;      /* he is standing on it: no bearing to give */
+      const near = 1 - Math.sqrt(d2) / reach;    /* 1 at his feet, 0 at the edge of the reach */
+      /* SQUARED, AND THEN SOME. Linear meant a card at the far end of the reach lit its mark as
+         hard as one he could almost touch - with the wall this dense that left nearly every mark
+         on the face glowing and the distance stopped being readable. On a curve, only the cards he
+         can actually get to burn; the rest sit near the face's resting weight. */
+      const glow = Math.pow(Math.max(0, near), 2.2);
+      let deg = Math.atan2(sx, -sy) * 180 / Math.PI;   /* 0 at twelve o'clock, clockwise */
+      if (deg < 0) deg += 360;
+      const i = Math.round(deg / RADAR_TICK_DEG) % RADAR_TICK_N;
+      if (glow > lit[i]) lit[i] = glow;
     }
-    ctx.stroke();
-    drawn++;
   }
-  ctx.restore();
+  /* quantise to eighths so a card drifting does not rewrite the style every frame */
+  let key = '';
+  for (let i = 0; i < RADAR_TICK_N; i++) key += Math.round(lit[i] * 8);
+  if (key === radarFaceKey) return;
+  radarFaceKey = key;
+  const stops = [];
+  for (let i = 0; i < RADAR_TICK_N; i++) {
+    const v = lit[i];
+    const big = (i % 6) === 0;                    /* every thirtieth degree is a long mark */
+    const a0 = i * RADAR_TICK_DEG, a1 = a0 + (big ? 1.7 : 1.05);
+    const r = Math.round(150 + 80 * v), g = Math.round(246 + 9 * v), b = Math.round(222 + 28 * v);
+    const a = big ? (0.80 + 0.20 * v) : (0.40 + 0.60 * v);
+    stops.push('rgba(' + r + ',' + g + ',' + b + ',' + a.toFixed(2) + ') ' + a0 + 'deg ' + a1 + 'deg');
+    stops.push('transparent ' + a1 + 'deg ' + (a0 + RADAR_TICK_DEG) + 'deg');
+  }
+  el.style.background = 'conic-gradient(from -90deg, ' + stops.join(',') + ')';
 }
 
 function drawTouchHUD() {
   if (lesson.active) return;
   const R = ctrl.reasoner;
   const sp = cam.proj(spider.pos);
-  /* the radar goes down first, so every other marker in here is legible on top of it */
-  drawWebRadar(sp);
+  /* the face is lit before anything else in here is drawn, so the markers stay legible on top */
+  paintRadarFace();
   /* A SHORT TICK ALWAYS ANSWERS THE STICK. The reticle only exists once a card has been found;
      this draws from the body in the direction he is pointing on every frame the stick is off
      centre, so the thumb has feedback even when there is nothing in the cone to lock.
