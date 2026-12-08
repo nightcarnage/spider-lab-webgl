@@ -256,6 +256,12 @@
   #pad-jump{right:calc(12px + env(safe-area-inset-right,0px));
             bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
+  /* AN ARMED CLING HAS TO LOOK ARMED. The press is a promise about the NEXT card across his path,
+     which may be a second of falling away; without a steady light on the button that promise is
+     invisible and the press reads as dropped. */
+  #pad-jump.armed{border-color:rgba(255,236,180,.95);background:rgba(52,74,44,.55);color:#fff6dc}
+  #pad-jump.armed::after{content:'';position:absolute;inset:-3px;border-radius:50%;pointer-events:none;
+      border:1.6px solid rgba(255,236,180,.55);animation:arcWind .5s linear infinite}
 
   /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
      came out as one ring in the wrong place and one that never appeared: a canvas coordinate is
@@ -1697,6 +1703,7 @@ const CTRL_CFG = {
   WALL_HOLD_Z: 25,              /* and how close to the wall the wall lane holds him */
   WALL_GRAB_EXTRA: 38,          /* a hand-flown leap may grab a card slightly further out */
   CLING_REACH: 600,             /* on a line, this close to the card is a CLING, not a reel */
+  CLING_ARM: 6.0,               /* how long an armed cling waits for a card to cross the path */
   SWING_REEL_HOLD: 3200,        /* the slowest the zip is allowed to be, u/s */
   SWING_REEL_HOLD_MAX: 12000,   /* and the fastest, for a long line from the floor */
   /* THE WEB HAS TO REACH FROM THE FLOOR. Every card is 8,000 to 15,000 units up the wall from
@@ -2855,23 +2862,8 @@ function ctrlExecuteJump() {
     return true;
   }
 
-  /* 3. in the air: wall kick, fast stomp, then the double */
+  /* 3. in the air: dive, arm a cling, or bounce off a wall card once armed */
   if (spider.mode === 'jump' && spider.jump) {
-    /* A CARD HE IS ABOUT TO RUN INTO OUTRANKS A CARD HE COULD BOUNCE OFF. Both live on the second
-       press, and the intercept is the specific one - it knows where he is going - so it gets first
-       refusal. A wall kick stays available whenever the path reaches no card at all. */
-    if (R.wallCard && !clingIntercept()) {
-      const n = R.wallCard.normal;
-      ctrlLaunchFreeAir({
-        x: n.x * 1250 + stick.x * 780,
-        y: Math.max(1380, n.y * 850 + 1380),
-        z: 0
-      }, 'walljump', R.wallCard.node, 'wall', 0.55);
-      shakeNode(R.wallCard.node, 9);
-      spawnPixelDust(R.wallCard.point, n, 14);
-      ctrlLog('WALL_KICK', 'kicked off [' + R.wallCard.node.id + ']');
-      return true;
-    }
     if (stick.y > 0.70 && stick.mag > 0.72) {
       spider.vel.x *= 0.25;
       spider.vel.y = Math.min(spider.vel.y, -2450);
@@ -2882,19 +2874,32 @@ function ctrlExecuteJump() {
       ctrlLog('FAST_STOMP', 'falcon dive');
       return true;
     }
-    if (!spider.jump.didDouble) {
-      spider.jump.didDouble = true;
-      /* THE SECOND PRESS IS A CLING, ALWAYS. There is no such thing as jumping twice in the air,
-         so the verb still available is "hold on to something". ctrlCling only takes a card his
-         own path is about to run into - that is the whole difference between this and the web
-         pad - and with nothing on the path the press is an air dodge, not a rope: he keeps
-         flying in front of the card he was never going to touch. */
-      if (ctrlCling()) return true;
-      spider.jump.style = 'pounce'; spider.jump.t = 0; spider.jump.airDur = 0.50;
-      airTriggerDodge(stick.x, stick.y, airRig.star.dir);
-      ctrlLog('DODGE', 'nothing on the path to cling to — air dodge');
+    /* ALREADY ARMED: the press either bounces off a wall card or lets the arm go. */
+    if (spider.clingArm > 0) {
+      if (R.wallCard) {
+        const n = R.wallCard.normal;
+        ctrlLaunchFreeAir({ x: n.x * 1250 + stick.x * 780, y: Math.max(1380, n.y * 850 + 1380), z: 0 }, 'walljump', R.wallCard.node, 'wall', 0.55);
+        shakeNode(R.wallCard.node, 9); spawnPixelDust(R.wallCard.point, n, 14);
+        spider.clingArm = 0;
+        ctrlLog('WALL_KICK', 'kicked off [' + R.wallCard.node.id + ']');
+        return true;
+      }
+      spider.clingArm = 0;
+      ctrlLog('CLING_DISARM', 'let the arm go');
       return true;
     }
+    /* THE AIR PRESS ARMS THE CLING, IT DOES NOT SPEND IT. A press that only works when a card
+       happens to be on the path right now is a press you cannot plan with - so it ARMS instead:
+       from that instant he takes the next card his own ballistic path runs into, however long that
+       is, right up until his body has crossed it. That is the last-moment save and the plan ahead
+       in one verb, and it never fires a web: the only card this takes is one he was going to hit
+       anyway. With one already on the path the arm is spent on the spot. */
+    spider.jump.didDouble = true;
+    if (ctrlCling()) { spider.clingArm = 0; return true; }
+    spider.clingArm = CTRL_CFG.CLING_ARM;
+    showToast('cling armed — the next card across his path', 1.4);
+    ctrlLog('CLING_ARM', 'waiting for a card to cross the path');
+    return true;
   }
   return false;
 }
@@ -2919,6 +2924,25 @@ function ctrlReasonerTick(dt) {
   }
 
   if (ctrl.r.mag > 0.22 && (spider.mode === 'jump' || spider.mode === 'silk')) spider.timeScale = 0.62;
+
+  /* AN ARMED CLING WATCHES THE PATH, EVERY TICK. This is the half of the verb the press cannot do
+     on its own: the card he is going to hit may be two seconds of falling away, so the arm is
+     checked here rather than only on the frame the button went down. It ends when he takes
+     something, when he lands, or when the arm times out - and because the intercept is a ballot of
+     the forward path, a card he has ALREADY crossed can never be the one it takes. */
+  if (spider.clingArm > 0) {
+    if (spider.mode !== 'jump' || !spider.jump) {
+      spider.clingArm = 0;
+    } else {
+      spider.clingArm = Math.max(0, spider.clingArm - dt);
+      const hit = (spider.clingCd > 0) ? null : clingIntercept();
+      if (hit && ctrlCling()) {
+        spider.clingArm = 0;
+        spider.clingCd = 0.9;
+        ctrlLog('CLING_ARMED', 'took [' + hit.node.id + '] in ' + hit.t.toFixed(2) + 's');
+      }
+    }
+  }
 
   /* THE PAD HAS NO HOLD. It used to be tap-reel-cut, with a hold turning into a zip - and now that
      the button is a three-press trigger that hold is a fourth verb competing with the third. Press
@@ -9522,7 +9546,7 @@ if (arcHit && dialEl) {
 }
 const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null,
                     qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null,
-                    wState: '', windDur: '', windDeg: '0', woundToast: 0 };
+                    wState: '', windDur: '', windDeg: '0', woundToast: 0, armed: false };
 function dialTick(dt) {
   const frameDt = Math.max(0.001, Math.min(0.05, dt || 0.016));
   if (!dialEl) return;
@@ -9602,6 +9626,12 @@ function dialTick(dt) {
       elWeb.classList.add(wState);
     }
     if (padWord) padWord.textContent = wState === 'st-shoot' ? 'web' : (wState === 'st-go' ? 'let go' : 'reel');
+  }
+  /* AN ARMED CLING HAS TO LOOK ARMED. */
+  const armedNow = (spider.clingArm > 0);
+  if (elJump && armedNow !== dialCache.armed) {
+    dialCache.armed = armedNow;
+    elJump.classList.toggle('armed', armedNow);
   }
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {
