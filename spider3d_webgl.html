@@ -2326,6 +2326,10 @@ function landingRollTick(dt) {
    it degrades to a dodge so the press is never dead in the hand. */
 function ctrlCling() {
   const REACH = 2700;
+  /* THE SPEED THAT ASKED FOR THE CLING. Arrival speed is whatever the solver chose, which for a
+     close card is a gentle hop - so a run along the wall has to be judged on how fast he was going
+     when he reached for it, not on how fast the plan happened to deliver him. */
+  const preVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
   const v = V.len(spider.vel) > 140 ? spider.vel : spider.fwd;
   const vL = Math.hypot(v.x, v.y) || 1;
   const fromNode = spider.jump ? spider.jump.fromNode : null;
@@ -2352,6 +2356,7 @@ function ctrlCling() {
     if (plan) {
       ctrlLaunchToNode(target, plan, 'pounce');
       spider.jump.cling = true;
+      spider.jump.clingVel = preVel;
       ctrlLog('CLING', 'grabbed [' + target.id + ']' + (best ? '' : ' (only option)'));
       return true;
     }
@@ -2360,7 +2365,7 @@ function ctrlCling() {
   const far = ctrlPickWebNode({ x: v.x, y: v.y }, webReach())
     || ctrlPickWebNode({ x: spider.fwd.x, y: spider.fwd.y }, webReach());
   if (far && ctrlFireWeb(far)) {
-    if (spider.silk) spider.silk.cling = true;   /* the reel is forced, see ctrlReasonerTick */
+    if (spider.silk) { spider.silk.cling = true; spider.silk.clingVel = preVel; }   /* the reel is forced, see ctrlReasonerTick */
     ctrlLog('CLING', 'zipped to [' + far.id + ']');
     return true;
   }
@@ -3475,7 +3480,8 @@ function landingFaceOk(node, p, n) {
 function latchOntoNode(node, hitPoint, hitNormal) {
   /* HOW HARD HE ARRIVED, measured before any of the state below is torn down. */
   const inVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
-  const wasCling = !!(spider.jump && spider.jump.cling);
+  const wasCling = !!((spider.jump && spider.jump.cling) || (spider.silk && spider.silk.cling));
+  const clingVel = (spider.jump && spider.jump.clingVel) || (spider.silk && spider.silk.clingVel) || inVel;
   const rigMove = airRig.active ? airRig.move : null;
   airRigReset();          /* a landing ends the aerial spell - the rig must not survive it */
   const fac = closestPointOnNode(node, hitPoint);
@@ -3524,8 +3530,11 @@ function latchOntoNode(node, hitPoint, hitNormal) {
      of that speed along the surface, so a chain of clings reads as running the wall instead of
      stopping on it and starting again. The hand cancels it (see ctrlInterruptAI). */
   spider.wallRun = null;
-  if (wasCling && hSpd > 700) {
-    spider.wallRun = { t: 0, dur: 0.5, dir: V.norm(horiz), spd: Math.min(hSpd * 0.55, 1300) };
+  const runVel = wasCling ? clingVel : inVel;
+  const runHoriz = V.sub(runVel, V.mul(spider.up, V.dot(runVel, spider.up)));
+  const runSpd = V.len(runHoriz);
+  if (wasCling && runSpd > 620) {
+    spider.wallRun = { t: 0, dur: 0.5, dir: V.norm(runHoriz), spd: Math.min(runSpd * 0.55, 1300) };
   }
 
   shakeNode(node, stomp ? 30 : 14);
