@@ -11349,7 +11349,11 @@ function paintRadarFace() {
     const v = lit[i];
     const big = (i % 6) === 0;                    /* every thirtieth degree is a long mark */
     const a0 = i * RADAR_TICK_DEG, a1 = a0 + (big ? 1.7 : 1.05);
-    const r = Math.round(150 + 80 * v), g = Math.round(246 + 9 * v), b = Math.round(222 + 28 * v);
+    /* HIS OWN GREEN, NOT WHITE. The lit marks used to wash out toward white, which on a dial made
+       of pale cyan glass read as "brighter glass" instead of as a different thing. They climb from
+       the face's resting cyan to the colour of his legs - 58,196,108, lifted a little so a glowing
+       mark still has the luminance a glowing mark needs. */
+    const r = Math.round(150 - 76 * v), g = Math.round(246 - 10 * v), b = Math.round(222 - 104 * v);
     const a = big ? (0.80 + 0.20 * v) : (0.40 + 0.60 * v);
     stops.push('rgba(' + r + ',' + g + ',' + b + ',' + a.toFixed(2) + ') ' + a0 + 'deg ' + a1 + 'deg');
     stops.push('transparent ' + a1 + 'deg ' + (a0 + RADAR_TICK_DEG) + 'deg');
