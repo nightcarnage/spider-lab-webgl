@@ -1873,9 +1873,21 @@ function lessonEnter(i) {
   lesson.shown = 0; lesson.gateT = b.gate ? 0 : -1; lesson.passT = -1;
   lesson.text = b.say || ''; lesson.node = b.ground ? null : (nodeById[b.node] || null);
   lesson.act = b.act | 0; lesson.stage = b.stage || null;
-  const n = lesson.node, hw = n ? n.w * 0.5 : 0, hd = BOX_HD;
+  const n = lesson.node, hw = n ? n.w * 0.5 : 0, hd = nodeDepth(n || graph.nodes[0]);
   lesson.jitter = {
-    dx: (Math.random() - 0.5) * hw * 0.62, dz: (Math.random() - 0.5) * hd * 0.55,
+    /* HE TEACHES FROM THE FRONT OF THE LEDGE, NOT FROM THE MIDDLE OF IT.
+       dz used to be +/-0.27 of the card's depth, which puts him near the centre of the top
+       wall, so the two front legs had the front lip a whole body-length away and reached for
+       it - and a leg reaching past the lip is the leg that has to get round the shoulder
+       somehow. Standing him near the lip means those legs simply hang out over the front face
+       into open air, which is what a spider on a ledge does and what he used to do. The approach
+       is unchanged and still along the TOP: he perches, climbs to the top and walks forward
+       along the ledge to the mark, which is exactly how he arrives at a lip he is standing on.
+       Kept inside 0.70..0.77 of the card's depth, which on the current profile is the last
+       stretch of FLAT top face before the shoulder starts to roll, so the mark itself is never
+       on the bevel. */
+    dx: (Math.random() - 0.5) * hw * 0.62,
+    dz: hd * (0.70 + Math.random() * 0.07),
     yaw: (Math.random() - 0.5) * 0.85, pitch: (Math.random() - 0.35) * 0.14,
     roll: (Math.random() - 0.5) * 0.10, settle: 0.35 + Math.random() * 0.75
   };
@@ -5765,8 +5777,8 @@ function buildSpider3() {
       if (V.len(tan) < 1e-3) tan = V.cross(footUp, bb.r);
     }
     tan = V.mul(tan, 1 / (V.len(tan) || 1));
-    const ankle = V.add(V.add(foot, V.mul(tan, -TARS)), V.mul(footUp, TARS * 0.20));
-    const toe = foot;
+    let ankle = V.add(V.add(foot, V.mul(tan, -TARS)), V.mul(footUp, TARS * 0.20));
+    let toe = foot;
 
     const C = V.sub(ankle, hip), raw = V.len(C);
     const d = clamp(raw, Math.abs(l1 - l2) + 0.5, ikReach - 0.5);
@@ -5802,11 +5814,45 @@ function buildSpider3() {
       if (dl < need) { const dir = dl > 1e-3 ? V.mul(dk, 1 / dl) : pole; knee = V.add(c.p, V.mul(V.norm(dir), need)); }
     }
 
+    /* NOTHING DRAWN MAY BE INSIDE THE CARD - and that is not the same as "no toe inside it".
+       The floor further up guarantees a POINT, and a point is not a limb. The bones are hip,
+       knee, ankle, toe, drawn as three straight segments, so a toe planted on the ledge with
+       the hip over the ledge still leaves a knee-to-toe segment that cuts the front corner of
+       the card with BOTH of its ends outside it. That is what "his arms are still clipping"
+       is: every joint clear, the bone between them inside.
+       So measure every joint and the middle of every segment against the SDF and push whatever
+       is inside back out along the surface normal, proceeding outward from the body so each
+       push sees the joint the previous one produced. ONE PASS, deliberately: the worst
+       penetration is bounded by the shoulder width, and an iterating pass would chase the IK
+       re-solving underneath it.
+       NOTE what this does NOT do: it never touches spider.pos. The munch works by dipping the
+       BODY so the mouth reaches the card, and the mouth is not a leg, so the depth he chews at
+       is exactly what it was. */
+    if (spider.perchNode) {
+      const cardN = spider.perchNode, CLR = 2.0;
+      const clearOf = (p, A2, B2) => {
+        let pen = 0, nn = null;
+        for (const q of [p, V.lerp(A2, B2, 0.3), V.lerp(A2, B2, 0.5), V.lerp(A2, B2, 0.7)]) {
+          const hq = closestPointOnNode(cardN, q);
+          if (hq.dist >= CLR) continue;
+          const need = CLR - hq.dist;
+          if (need > pen) { pen = need; nn = hq.normal; }
+        }
+        return pen > 0 ? V.add(p, V.mul(nn, pen)) : p;
+      };
+      knee = clearOf(knee, hip, knee);
+      ankle = clearOf(ankle, knee, ankle);
+      toe = clearOf(toe, ankle, toe);
+      foot = toe;
+    }
+
     pushBone3(hip, knee, 5.4 * SP_S, 3.6 * SP_S, 0.34, 0.26, 'rgba(58,196,108,0.96)');    pushBone3(knee, ankle, 3.6 * SP_S, 2.0 * SP_S, 0.26, 0.20, 'rgba(58,196,108,0.96)');
     pushBone3(ankle, toe, 2.0 * SP_S, 1.2 * SP_S, 0.20, 0.15, 'rgba(58,196,108,0.96)');
     /* the TARSUS ends are kept for the hit test: clicking a toe is a real interaction and it
-       needs the last half of this joint, which is where these two points are the ends of */
-    leg.ankleW = ankle; leg.toeW = toe;
+       needs the last half of this joint, which is where these two points are the ends of.
+       The hip and the knee are kept as well, so the clip probe can measure the SEGMENTS and
+       not just the two ends - a bone can be through the card with both ends outside it. */
+    leg.hipW = hip; leg.kneeW = knee; leg.ankleW = ankle; leg.toeW = toe;
 
     const addPt = (pp, worldR, rgba) => {
       const pr = cam.proj(pp);

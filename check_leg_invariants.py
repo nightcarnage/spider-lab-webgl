@@ -110,6 +110,26 @@ WEBGL_RULES = [
         'reads as the whole spider being inside the node.',
     ),
     (
+        'every drawn leg SEGMENT is pushed out of the card, not just the toe',
+        'const clearOf = (p, A2, B2) =>',
+        None,
+        'the toe floor guarantees a point, and a point is not a limb. With straight hip-knee-'
+        'ankle-toe bones, a toe on the ledge and a hip over the ledge still leaves a segment '
+        'that cuts the front corner of the card with both ends outside it - which is what '
+        '"his arms are still clipping" was. One pass, and it never touches spider.pos, so the '
+        'munch still reaches the card at full depth.',
+    ),
+    (
+        'the lesson mark is at the FRONT of the ledge, so edge legs hang out',
+        'dz: hd * (0.70 + Math.random() * 0.07)',
+        None,
+        'the mark used to be +/-0.27 of the card depth - the middle of the top wall - so the '
+        'front legs had the lip a body-length away and reached down the front face to find it. '
+        'At the lip they hang out into open air instead, which is what a spider on a ledge does '
+        'and what stops the leg ever having to get round the shoulder. Still on the flat top '
+        'face: the shoulder starts at 0.78 of the depth.',
+    ),
+    (
         'a landing activates the card it lands on',
         'node.glow = Math.max(node.glow || 0',
         None,
