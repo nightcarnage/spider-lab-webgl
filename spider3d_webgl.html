@@ -10052,18 +10052,65 @@ function wrapChars(text, maxChars) {
   return out;
 }
 
-function drawLessonBubbleHUD() {
-  if (!lesson.active) return;
-  const b = lessonBeat();
-  if (!b || lesson.phase !== 'talk') return;
+/* ---- ONE TALK BOX, TWO SPEAKERS ----
+   The lesson talks and the number sings, and they show it in the SAME bubble: the plate, the tail,
+   the wrapping, the typewriter and the placement are one implementation, fed by whichever of them
+   is speaking. The number has always had the melody - HMB_LEAD is a lead sheet and the blips land
+   on its beats - but there was nothing on screen saying what he was singing, so the animalese read
+   as sound effects rather than as a number. A second, song-shaped bubble would have been a second
+   set of rules to drift from these, so the song simply speaks into this one.
+   The line and how much of it has been sung are both measured on the lead sheet's own beats, so the
+   words cannot slide against the chirps. */
+const HMB_TEXT = ['hello ma baby', 'hello ma honey', 'hello ma ragtime gal',
+                  'send me a kiss by wire', "baby my heart's on fire", 'ool gal'];
+const HMB_PHRASES = (() => {
+  const out = [];
+  for (const row of HMB_LEAD) {
+    const at = row[1], len = row[2];
+    if (!out.length || at - out[out.length - 1].end >= 1.0) out.push({ start: at, end: at + len });
+    else out[out.length - 1].end = Math.max(out[out.length - 1].end, at + len);
+  }
+  return out;
+})();
+function speechSource() {
+  if (lesson.active && lesson.phase === 'talk') {
+    const b = lessonBeat();
+    if (b) return {
+      text: lesson.text, shown: lesson.shown,
+      headL: 'LESSON ' + (lesson.i + 1) + '/' + LESSON.beats.length,
+      headC: lessonActName(), headR: '[' + (lesson.node ? lesson.node.id : '—') + ']',
+      gate: b.gate, accent: 'rgba(150,255,214,0.85)', ink: '#d8fff2', caret: 'rgba(160,255,222,0.9)'
+    };
+  }
+  const em = spider.emote;
+  if (em && em.id === 'hellomybaby' && em.stage === 'perform') {
+    const beat = em.t / HMB_BEAT;
+    let pi = -1;
+    for (let i = 0; i < HMB_PHRASES.length; i++) if (beat >= HMB_PHRASES[i].start - 0.001) pi = i;
+    if (pi >= 0 && pi < HMB_TEXT.length && beat <= HMB_PHRASES[pi].end + 1.0) {
+      const ph = HMB_PHRASES[pi], txt = HMB_TEXT[pi];
+      const k = clamp((beat - ph.start) / Math.max(0.4, ph.end - ph.start), 0, 1);
+      return {
+        text: txt, shown: k * txt.length,
+        headL: 'NUMBER', headC: 'hello ma baby', headR: '[tk-tk]',
+        gate: null, accent: 'rgba(255,214,110,0.85)', ink: '#fff6dc', caret: 'rgba(255,214,110,0.95)'
+      };
+    }
+  }
+  return null;
+}
+
+function drawSpeechBubbleHUD() {
+  const src = speechSource();
+  if (!src) return;
   const p = cam.proj(bodyCenter());
   if (!p) return;
 
-  const full = lesson.text, shown = full.slice(0, Math.max(0, Math.floor(lesson.shown)));
-  const cols = 46, lines = wrapChars(shown, cols), done = lesson.shown >= full.length;
-  const gateRows = (b.gate && done) ? b.gate.rows : [];
+  const full = src.text, shown = full.slice(0, Math.max(0, Math.floor(src.shown)));
+  const cols = 46, lines = wrapChars(shown, cols), done = src.shown >= full.length;
+  const headL = src.headL, headC = src.headC, headR = src.headR, gate = src.gate;
+  const gateRows = (gate && done) ? gate.rows : [];
   const padX = 13, padY = 10, lh = 16, headH = 15;
-  const headL = `LESSON ${lesson.i + 1}/${LESSON.beats.length}`, headC = lessonActName(), headR = `[${lesson.node ? lesson.node.id : '—'}]`;
 
   ctx.font = '600 10px ui-monospace,SFMono-Regular,Consolas,monospace';
   let wMax = ctx.measureText(headL).width + 14 + ctx.measureText(headR).width;
@@ -10071,14 +10118,14 @@ function drawLessonBubbleHUD() {
   wMax = Math.max(wMax, ctx.measureText(headL).width + 8 + ctx.measureText(headC).width + 14 + ctx.measureText(headR).width);
   ctx.font = '12px ui-monospace,SFMono-Regular,Consolas,monospace';
   for (const ln of lines) wMax = Math.max(wMax, ctx.measureText(ln).width);
-  if (b.gate) {
+  if (gate) {
     ctx.font = '600 11px ui-monospace,SFMono-Regular,Consolas,monospace';
-    wMax = Math.max(wMax, ctx.measureText(`▸ GATE ${b.gate.name} · ${b.gate.score}`).width);
+    wMax = Math.max(wMax, ctx.measureText('▸ GATE ' + gate.name + ' · ' + gate.score).width);
     ctx.font = '10px ui-monospace,SFMono-Regular,Consolas,monospace';
     for (const r of gateRows) wMax = Math.max(wMax, ctx.measureText('· ' + r).width);
   }
   const bw = Math.min(W - 24, Math.max(190, wMax + padX * 2));
-  const bh = padY * 2 + headH + lines.length * lh + (b.gate ? 16 + gateRows.length * 14 : 0);
+  const bh = padY * 2 + headH + lines.length * lh + (gate ? 16 + gateRows.length * 14 : 0);
 
   const cr = lessonCardRect();
   const bp1 = cam.proj(V.add(bodyCenter(), V.mul(spider.up, BODY_RAD * 1.25)));
@@ -10106,7 +10153,7 @@ function drawLessonBubbleHUD() {
   }
   window.__bubble = { bx: Math.round(bx), by: Math.round(by), bw: Math.round(bw), bh: Math.round(bh), W, H, px: Math.round(p.x), py: Math.round(p.y), selfR: Math.round(selfR) };
 
-  const accent = 'rgba(150,255,214,0.85)';
+  const accent = src.accent;
   ctx.save();
   const cxB = bx + bw * 0.5, cyB = by + bh * 0.5, vertical = Math.abs(p.y - cyB) >= Math.abs(p.x - cxB);
   ctx.beginPath();
@@ -10133,18 +10180,18 @@ function drawLessonBubbleHUD() {
   y += headH - 6;
   ctx.strokeStyle = 'rgba(110,240,196,0.20)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(bx + padX, y); ctx.lineTo(bx + bw - padX, y); ctx.stroke();
   y += 12;
-  ctx.font = '12px ui-monospace,SFMono-Regular,Consolas,monospace'; ctx.fillStyle = '#d8fff2';
+  ctx.font = '12px ui-monospace,SFMono-Regular,Consolas,monospace'; ctx.fillStyle = src.ink;
   for (const ln of lines) { ctx.fillText(ln, bx + padX, y); y += lh; }
   if (!done && Math.floor(timeNow * 2.4) % 2 === 0) {
-    ctx.fillStyle = 'rgba(160,255,222,0.9)';
+    ctx.fillStyle = src.caret;
     ctx.fillRect(bx + padX + Math.min(cols, lines.length ? lines[lines.length - 1].length : 0) * 7.2, y - lh + 3, 6, 11);
   }
-  if (b.gate) {
+  if (gate) {
     y += 3; ctx.font = '600 11px ui-monospace,SFMono-Regular,Consolas,monospace';
-    ctx.fillStyle = done ? '#ffd166' : 'rgba(255,209,102,0.35)'; ctx.fillText(`▸ GATE ${b.gate.name} · ${b.gate.score}`, bx + padX, y); y += 14;
+    ctx.fillStyle = done ? '#ffd166' : 'rgba(255,209,102,0.35)'; ctx.fillText('▸ GATE ' + gate.name + ' · ' + gate.score, bx + padX, y); y += 14;
     ctx.font = '10px ui-monospace,SFMono-Regular,Consolas,monospace';
     for (let i = 0; i < gateRows.length; i++) {
-      const appear = done && lesson.t > full.length / 64 + 0.35 + i * 0.42;
+      const appear = done && (lesson.active ? lesson.t : 0) > full.length / 64 + 0.35 + i * 0.42;
       ctx.fillStyle = appear ? 'rgba(196,240,222,0.92)' : 'rgba(120,170,150,0.18)';
       ctx.fillText('· ' + gateRows[i], bx + padX, y); y += 14;
     }
@@ -10345,7 +10392,7 @@ function render(time) {
   /* HUD 2D overlay pass */
   ctx.clearRect(0, 0, W, H);
   drawDebugOverlayHUD();
-  drawLessonBubbleHUD();
+  drawSpeechBubbleHUD();
   drawTouchHUD();
 
   /* Everything that hit-tests a screen position captures the camera HERE, after the
