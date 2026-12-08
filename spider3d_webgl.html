@@ -1984,7 +1984,6 @@ function ctrlReasonerTick(dt) {
   R.hopNode = (ctrlHumanActive() && stick.mag > 0.20 && !(hopWish && hopWish.z > CTRL_CFG.LANE_TOWARD_SCREEN))
     ? ctrlPickWebNode({ x: stick.x, y: -stick.y }, CTRL_CFG.EDGE_HOP_MAX_RANGE)
     : null;
-  R.aimZoom = (ctrl.r.mag > 0.14 || (spider.mode === 'silk' && spider.silk && spider.silk.manual)) ? 1 : 0;
   R.wallCard = spider.mode === 'jump' ? ctrlFindWallKick() : null;
 
   R.anticipating = false;
@@ -8083,7 +8082,18 @@ if (elWeb) {
       ctrlCutWeb(false);
       return;
     }
-    const node = ctrl.reasoner.webNode;
+    /* A TAP IN THE FIRST FRAME MUST STILL WORK. spider.reasoner.webNode is only recomputed on a
+       tick, and if the AI has been holding the body the last tick ran with no human input, so the
+       field can be null at the exact moment the thumb lands - the press then did nothing but
+       toast at you. Ask the same picker again, right now, with the direction the stick is holding. */
+    let node = ctrl.reasoner.webNode;
+    if (!node) {
+      const aimNow = ctrl.r.mag > 0.15
+        ? { x: ctrl.r.x, y: -ctrl.r.y }
+        : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) };
+      node = ctrlPickWebNode(aimNow, SINGLE_WEB_MAX);
+      if (node) ctrl.reasoner.webNode = node;
+    }
     if (node) ctrlFireWeb(node);
     else showToast('aim the right stick at a card', 1.1);
   });
