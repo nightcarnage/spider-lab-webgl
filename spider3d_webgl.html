@@ -24,12 +24,13 @@
   #dock{position:fixed;left:50%;transform:translateX(-50%);
         bottom:calc(4px + env(safe-area-inset-bottom, 0px));z-index:6;
         display:flex;flex-direction:column;align-items:center;max-width:94vw;pointer-events:none}
-  /* OPEN: THE TAB IS A CORNER HANDLE, NOT A ROW. In flow it added its own height under the chip,
-     so opening pushed the whole status line up - and the line changes every frame during a
-     lesson, so every update read as the chatter jumping. Absolute costs no height: the chip
-     stays exactly where it is closed, and the handle hangs a few px lower on its corner. */
-  #dock.open #docktab{position:absolute;right:-3px;bottom:-2px;margin:0;padding:1px 6px;font-size:9px;
-                      border-radius:5px;letter-spacing:0}
+  /* OPEN: A NOTCH, NOT A CONTROL. Just a short line centred under the box, the way a drawer shows
+     it can be pushed back in. It costs no height, covers no text, and the box itself is the tap
+     target - tapping the chip hides it again. */
+  #dock.open #docktab{position:absolute;left:50%;transform:translateX(-50%);bottom:-3px;
+                      width:28px;height:3px;padding:0;margin:0;border:0;border-radius:2px;
+                      background:rgba(150,255,220,.60);box-shadow:0 0 8px rgba(60,220,170,.40);
+                      font-size:0;line-height:0;overflow:hidden;letter-spacing:0;opacity:1}
   #dock.open #status{pointer-events:auto;cursor:pointer}
   #status{max-width:min(1100px, 94vw);text-align:center;
           font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
@@ -6938,11 +6939,11 @@ function setDock(open) {
   if (dock) dock.classList.toggle('open', dockOpen);
   if (st) st.classList.toggle('closed', !dockOpen);
   if (tab) {
-    /* the word only exists when the tab is the only thing on screen; when the chip is open the
-       tab is a bare chevron in the corner, small enough not to cover the end of the line */
-    tab.textContent = dockOpen ? '▾' : '▴ status';
+    /* when the chip is open the tab is only the notch line: no text at all, so it cannot cover
+       the end of the status and there is nothing to misread as a second control */
+    tab.textContent = dockOpen ? '' : '▴ status';
     tab.setAttribute('aria-expanded', String(dockOpen));
-    tab.title = dockOpen ? 'hide the oracle status' : 'show the oracle status';
+    tab.title = dockOpen ? 'tap the status to hide it' : 'show the oracle status';
   }
 }
 setDock(dockOpen);
