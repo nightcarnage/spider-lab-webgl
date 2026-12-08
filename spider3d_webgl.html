@@ -11297,10 +11297,69 @@ if (elHat) {
   elHat.addEventListener('pointercancel', endHat);
 }
 
+/* ---- THE WEB RADAR: EVERY NODE HE COULD REACH, AS A BEARING ON THE AIM DIAL ----
+   A compass of neon ticks INSIDE the web dial's own bezel, one for each node inside the web's own
+   reach, redrawn every frame because the set is not something he can remember: he moves, and the
+   cards within shooting distance move with him. The bearing is taken from him to the card on
+   screen, so it is a map of the shot rather than decoration - swing the dial onto a tick and the
+   web goes to the card under it.
+   Distance is carried by the tick: near cards are longer and brighter, the ones at the edge of the
+   reach fade out, and the card the dial has genuinely locked is gold. This is the same reach
+   ctrlPickWebNode uses, so a tick you can see is a card you can hit. */
+const RADAR_MAX_TICKS = 72;
+function drawWebRadar(sp) {
+  if (!sp) return;
+  const el = document.getElementById('dial-r');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (!r.width) return;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, half = r.width / 2;
+  /* the graduation band, not the well: the ticks sit where the dial's own bearing ring is, clear of
+     the knob at rest and clear of the gold pad in the corner */
+  const rIn = half * 0.38, rOut = half * 0.70;
+  const reach = webReach(), reach2 = reach * reach;
+  const lockedId = ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null;
+  let drawn = 0;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const n of graph.nodes) {
+    if (drawn >= RADAR_MAX_TICKS) break;
+    const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > reach2) continue;
+    const p = cam.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z + BOX_HD });
+    if (!p) continue;
+    const vx = p.x - sp.x, vy = p.y - sp.y;
+    if (Math.hypot(vx, vy) < 8) continue;     /* he is standing on it: no bearing to give */
+    const a = Math.atan2(vy, vx);
+    const ux = Math.cos(a), uy = Math.sin(a);
+    const near = 1 - Math.sqrt(d2) / reach;   /* 1 at his feet, 0 at the edge of the reach */
+    const locked = (n.id === lockedId);
+    const t1 = rIn, t2 = rIn + (rOut - rIn) * (0.34 + 0.66 * near) * (locked ? 1.25 : 1);
+    ctx.beginPath();
+    ctx.moveTo(cx + ux * t1, cy + uy * t1);
+    ctx.lineTo(cx + ux * t2, cy + uy * t2);
+    if (locked) {
+      ctx.strokeStyle = 'rgba(255,232,168,0.98)';
+      ctx.shadowColor = 'rgba(255,214,110,0.95)';
+      ctx.lineWidth = 3.4; ctx.shadowBlur = 13;
+    } else {
+      ctx.strokeStyle = 'rgba(120,255,214,' + (0.28 + 0.62 * near).toFixed(2) + ')';
+      ctx.shadowColor = 'rgba(90,255,200,0.95)';
+      ctx.lineWidth = 1.3 + 1.6 * near; ctx.shadowBlur = 9;
+    }
+    ctx.stroke();
+    drawn++;
+  }
+  ctx.restore();
+}
+
 function drawTouchHUD() {
   if (lesson.active) return;
   const R = ctrl.reasoner;
   const sp = cam.proj(spider.pos);
+  /* the radar goes down first, so every other marker in here is legible on top of it */
+  drawWebRadar(sp);
   /* A SHORT TICK ALWAYS ANSWERS THE STICK. The reticle only exists once a card has been found;
      this draws from the body in the direction he is pointing on every frame the stick is off
      centre, so the thumb has feedback even when there is nothing in the cone to lock.
