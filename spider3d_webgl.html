@@ -1705,7 +1705,19 @@ function ctrlPickWebNode(dir2D, maxDist) {
       /* HOW FAR OFF THE RAY THE CARD IS, in units. A card 3000 away and 2 degrees off beats a
          card 400 away and 20 degrees off, which is what the eye expects from a clock face. */
       const perp = Math.sqrt(Math.max(0, 1 - align * align)) * d;
-      const score = align * 1400 - perp * 1.45 - d * 0.24;
+      let score = align * 1400 - perp * 1.45 - d * 0.24;
+      /* A SWING SHOULD CONTINUE, NOT REVERSE. When the aim is inferred (thumb off the stick) the
+         card in front of the travel wins, because that is the shot a swinger actually wants; when
+         the thumb IS on the stick the geometry stays in charge, with only enough of a forward
+         bias to stop an idle drift from picking the card he has already flown past. */
+      const vxp = spider.vel.x, vyp = spider.vel.y;
+      const vsp = Math.hypot(vxp, vyp);
+      if (vsp > 180) {
+        const ahead = (dx * vxp + dy * vyp) / (d * vsp);
+        score += ahead * (ctrl.r.mag > 0.15 ? 260 : 900);
+      }
+      /* AND WHILE HE IS DROPPING, A CARD ABOVE HIM IS WORTH MORE THAN ONE AT HIS FEET. */
+      if (spider.vel.y < -200) score += clamp((n.y - spider.pos.y) / 2200, -1, 1) * 420;
       if (score > bestScore) { bestScore = score; best = n; }
     }
     return best;
@@ -3833,6 +3845,15 @@ function step(dt, time) {
      it, which is what made walking on a card stall at faceStep and on the floor stall at
      align*align. */
   ctrlReasonerTick(dt);
+  /* SLOW-MO HAS AN OWNER. Only the aim legitimately holds the sim below 1x, and only while a
+     stick is actually held; every other thing that sets timeScale (the sunburst, the neo, an
+     emote) clears it on the way out. Nothing enforced that, so a state that forgot to clear it
+     left the whole simulation running at 0.6x - the kind of bug that reads as "the game got
+     sluggish" and is nearly impossible to attribute. In the air, with no thumb on the aim, it
+     walks back to real time. */
+  if (spider.mode === 'jump' && !(ctrl.r.mag > 0.22) && spider.timeScale < 1) {
+    spider.timeScale = Math.min(1, spider.timeScale + dt * 3.5);
+  }
   fireUpdate(dt); brainTick(dt); lessonTick(dt);
 
   const talkWant = (lesson.active && lesson.phase === 'talk') ? 1 : 0;
@@ -6599,9 +6620,27 @@ function buildSpider3() {
       foot = V.add(bc, V.add(V.mul(sectorDir, REST_R * 0.68 + Math.sin(timeNow * 3.2 + leg.i * 0.9) * 14 * legScale), V.mul(bb.u, -24 * legScale)));
       footUp = bb.u;
     } else if (swinging) {
-      foot = V.sub(V.add(bc, V.add(V.mul(sectorDir, REST_R * (leg.k < 2 ? 0.78 : 0.62)), V.mul(bb.u, -36 * legScale))), V.mul(airTrail, 0.012));
-      foot = V.add(foot, V.mul(bb.r, Math.sin(timeNow * 5.2 + leg.i * 0.9) * 8 * legScale * leg.side));
-      footUp = bb.u;
+      /* THE SWING IS A SHAPE, NOT A POSE. Every leg used to reach out radially with a little sway,
+         which reads as standing in the air holding a string. A real swing has a direction: the
+         FRONT PAIR holds the line and points up it, and the back six trail the way he is actually
+         travelling, further back the further down the body they are. That silhouette is the whole
+         difference between "hanging off a strand" and "floating next to one". */
+      const anchorP = (spider.silk && spider.silk.anchor) ? spider.silk.anchor : null;
+      if (leg.k === 0 && anchorP) {
+        const toA = V.sub(anchorP, bc);
+        const aLen = V.len(toA);
+        const aDir = aLen > 1 ? V.mul(toA, 1 / aLen) : bb.u;
+        foot = V.add(bc, V.add(V.mul(aDir, REST_R * 0.66), V.mul(sectorDir, REST_R * 0.16)));
+        footUp = bb.u;
+      } else {
+        const vLen = V.len(spider.vel);
+        const back = vLen > 60 ? V.mul(spider.vel, -1 / vLen) : { x: 0, y: -1, z: 0 };
+        foot = V.add(bc, V.add(V.mul(sectorDir, REST_R * (leg.k < 2 ? 0.84 : 0.70)), V.mul(bb.u, -30 * legScale)));
+        foot = V.sub(foot, V.mul(airTrail, 0.010));
+        foot = V.add(foot, V.mul(back, REST_R * 0.17 * (leg.k - 1)));
+        foot = V.add(foot, V.mul(bb.r, Math.sin(timeNow * 5.2 + leg.i * 0.9) * 10 * legScale * leg.side));
+        footUp = bb.u;
+      }
     } else { foot = leg.foot; footUp = leg.footN; }
 
     const spanV = V.sub(foot, hip), spanL = V.len(spanV);
