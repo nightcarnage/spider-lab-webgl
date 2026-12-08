@@ -1183,7 +1183,9 @@ function hatUpdate(dt) {
   hat.u = V.norm(rotAxis(hat.u, r, stepAng));
   hat.f = V.norm(rotAxis(hat.f, r, stepAng));
   hat.ang += stepAng; hat.life -= dt;
-  if (hat.life <= 0 || hat.pos.y < FLOOR_Y - 200) hat.state = 'off';
+  /* A PROP THAT LEAVES IS GONE BEFORE IT LANDS. The old cut-off was 200 units BELOW the floor, so a
+     thrown hat visibly sank into it first. It disappears as it touches. */
+  if (hat.life <= 0 || hat.pos.y < FLOOR_Y + 12) hat.state = 'off';
 }
 /* THE CANE CAN BE FLUNG, the same way the hat can. There is no rigid body here - the rod is drawn
    between two points - so throwing it is giving both points one velocity and rotating the pair
@@ -1191,7 +1193,10 @@ function hatUpdate(dt) {
    and a prop that fades out is a prop the costume takes off rather than one he throws. */
 function caneThrow() {
   if (!cane.on || cane.flying) return;
-  cane.flying = true; cane.flight = 1.9; cane.spinVel = 13.5;
+  /* SHORT ENOUGH THAT IT IS OFF THE STAGE BEFORE IT COMES DOWN. Gravity brings a 1780 up throw back
+     to launch height at 1.8s, and the lower half of the rod would be through the floor by then; 1.15s
+     has it still climbing and out of frame. */
+  cane.flying = true; cane.flight = 1.15; cane.spinVel = 13.5;
   const dir = V.norm(V.sub(cane.B, cane.A));
   let out = V.cross(dir, { x: 0, y: 1, z: 0 });
   if (V.len(out) < 1e-3) out = V.cross(dir, { x: 1, y: 0, z: 0 });
@@ -1210,7 +1215,7 @@ function caneUpdate(dt) {
   const h2 = rotAxis(half, ax, cane.spinVel * dt);
   cane.A = V.sub(moved, h2); cane.B = V.add(moved, h2);
   cane.flight -= dt;
-  if (cane.flight <= 0 || moved.y < FLOOR_Y - 260) { cane.on = false; cane.flying = false; }
+  if (cane.flight <= 0 || Math.min(cane.A.y, cane.B.y) < FLOOR_Y + 12) { cane.on = false; cane.flying = false; }
 }
 
 const pointer = { x: 0, y: 0, lastMove: -1e9, hover: null, ground: null, wallHit: null, attention: 0 };
@@ -5896,9 +5901,26 @@ function step(dt, time) {
         /* the ground MOVES WITH HIM: the cane is planted beside the foot he is standing on, so the
            whole stage frame has to carry the walk or the rod stays on his mark while he walks off */
         const ground = V.add(V.add(em.basePos, em.latR ? em.latR : { x: 0, y: 0, z: 0 }), V.mul(surfU, -STAND));
-        /* up beside his shoulder, ferrule on the floor just ahead of it */
-        const grip = V.add(ground, V.add(V.mul(surfU, (176 + 8 * accent) * stand),
-          V.add(V.mul(imgR, 118 * SP_S), V.mul(travel, 4 * SP_S))));
+        /* up in his HAND, not at a stage point. The grip used to be ground + 176 up, which was
+           about right when the arms hung at his waist; once the arms went up to a chorus line that
+           spot was 360 units below the fist, so the rod stood there in mid-air beside him for the
+           whole number. It is bound to the toe of the front arm on the cane's own side (+imgR), the
+           same way the hat is bound to the other hand.
+           AND IT SETTLES RATHER THAN SNAPPING. The toe it reads is the one the leg rig drew last
+           frame, and the arm target itself jumps when the walk hands over to the kick-walk, so the
+           grip is low-passed by half a frame's worth: the rod tracks the fist through anything the
+           number does without ever being able to teleport out of it. */
+        const handNow = drawnToe(0, 1);
+        let grip;
+        if (handNow) {
+          /* BOUND, not followed. Same frame now that pushCane3 runs after buildSpider3, so the rod
+             is placed on the fist that was just solved - no filter, no lag, nothing to tune. */
+          em.gripSm = handNow;
+          grip = handNow;
+        } else {
+          grip = V.add(ground, V.add(V.mul(surfU, (176 + 8 * accent) * stand),
+            V.add(V.mul(imgR, 118 * SP_S), V.mul(travel, 4 * SP_S))));
+        }
         em.caneShown = u >= UP1 && u < TH0;
         if (u >= TH0) {
           /* THE BUTTON: BOTH PROPS LEAVE, once each. caneThrow/hatThrow own the flight from here,
@@ -8265,6 +8287,19 @@ function hatPoseWorld() {
 /* WHERE A HELD HAT SITS. The frame comes from the stage geometry, in the camera's plane, because
    he is upright and side-on: crown up and tilted out to the open side, brim facing along his travel
    so the house sees the opening of the hat and not its side. */
+/* WHERE A HAND ACTUALLY IS. The rig stores the toe it drew on the leg (toeW), and a prop that is
+   supposed to be HELD has to be placed there rather than at a stage point that merely looks about
+   right - the arm targets moved when the pose did and a computed grip does not follow them, which is
+   how the cane ended up hanging in the air a body-length below his hand. One frame behind the leg
+   rig (pushCane3/pushHat3 run before buildSpider3), which at 60fps is not findable by eye. */
+function drawnToe(k, side) {
+  let best = null, bestY = -1e9;
+  for (const l of spider.legs) {
+    if (l.k !== k || l.side !== side || !l.toeW) continue;
+    if (l.toeW.y > bestY) { bestY = l.toeW.y; best = l; }
+  }
+  return best ? best.toeW : null;
+}
 function handHeldHatFrame(bc, s) {
   const surfU = V.norm(spider.up);
   const camR = V.sub(cam.right, V.mul(surfU, V.dot(cam.right, surfU)));
@@ -8272,12 +8307,7 @@ function handHeldHatFrame(bc, s) {
   const imgR = V.len(camR) > 1e-3 ? V.norm(camR) : V.norm(V.cross(surfU, bbH.r));
   const travel = V.mul(imgR, V.dot(spider.fwd, imgR) >= 0 ? 1 : -1);
   /* the front arm on the cane's far side, as drawn */
-  let best = null, bestY = -1e9;
-  for (const l of spider.legs) {
-    if (l.k !== 0 || l.side > 0 || !l.toeW) continue;
-    if (l.toeW.y > bestY) { bestY = l.toeW.y; best = l; }
-  }
-  const grip = best ? best.toeW : V.add(bc, V.add(V.mul(surfU, 150 * s), V.mul(travel, -110 * s)));
+  const grip = drawnToe(0, -1) || V.add(bc, V.add(V.mul(surfU, 150 * s), V.mul(travel, -110 * s)));
   const u = V.norm(V.add(V.mul(surfU, 0.80), V.add(V.mul(travel, -0.52), V.mul(imgR, -0.24))));
   let f = V.sub(travel, V.mul(u, V.dot(travel, u)));
   if (V.len(f) < 1e-3) f = V.sub(surfU, V.mul(u, V.dot(surfU, u)));
@@ -8333,6 +8363,16 @@ function pushHat3() {
 
 function pushCane3() {
   if (!cane.on) return;
+  /* THE GRIP IS RE-BOUND HERE, IN THE FRAME THE HAND WAS SOLVED. cane.A is chosen in the tick, which
+     runs BEFORE the legs are posed, so the rod was always one frame behind the fist it is supposed to
+     be held in - and on the frames where the arm target moves a lot (the walk handing over to the
+     kick-walk) one frame is a visible slip. The DIRECTION of the rod is the number's business and is
+     left exactly as the tick asked; the ORIGIN is the hand's, so it is taken from the toe that was
+     just drawn. A thrown cane owns both of its points and is left alone. */
+  if (!cane.flying) {
+    const handNow = drawnToe(0, 1);
+    if (handNow) cane.A = V.copy(handNow);
+  }
   const A = cane.A, B = cane.B;
   /* THE SHAFT RUNS PAST THE HAND. cane.A is the grip and cane.B the ferrule; the handle end is
      another 62 units above the grip, so the cane is longer than his reach and he holds it a third
@@ -10064,9 +10104,14 @@ function render(time) {
   }
 
   buildWebsAndRings3();
+  /* THE PROPS COME AFTER THE BODY. They are bound to HANDS - the hat to the front arm on one side,
+     the cane to the front arm on the other - and a hand only exists once the leg rig has solved it,
+     which happens in buildSpider3. Pushed before it, both props read the previous frame's toes and
+     trailed their own hands; the cane in particular read as hanging in the air beside him. Buffer
+     order does not care where in the pass they are pushed, so they go last. */
+  buildSpider3();
   pushHat3();
   pushCane3();
-  buildSpider3();
   pushBodyStrobe3();
 
   /* Pass 3: textured 3D node cards */
