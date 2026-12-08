@@ -362,12 +362,12 @@ WEBGL_RULES = [
         'side, a top or an underside the hand turned him one way and the AI turned him back.',
     ),
     (
-        'the web pad is opposite the stick that aims',
+        'the web pad mirrors jump/cling about the aim dial',
+        '#pad-web{right:calc(clamp(164px, 42vmin, 236px) - 62px + env(safe-area-inset-right,0px));',
         '#pad-web{left:calc(12px + env(safe-area-inset-left,0px));',
-        '#pad-web{right:calc(12px + env(safe-area-inset-right,0px));',
-        'web used to sit above the RIGHT stick, so aiming and firing were the same thumb. It now sits '
-        'in the mirrored corner from jump/cling, above the LEFT dial, which is the corner the movement '
-        'thumb owns - if it ever moves to the right half, one thumb is doing both jobs again.',
+        'the right hand owns the aim, so it owns the shot: the reel button sits on the same line as '
+        'jump/cling, mirrored about the dial centre line at the same radius, so the two read as one '
+        'cluster instead of a button floating above it.',
     ),
     (
         'a clicked goal is planned as a whole path, not one hop',

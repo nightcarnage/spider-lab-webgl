@@ -221,7 +221,13 @@
   /* TUCKED INTO THE CORNERS. They used to float a button-height above their own dial; now they
      sit down against the top of it, so each corner reads as one cluster instead of a control with
      a button hovering over it, and both are right on the screen edge where a thumb rests. */
-  #pad-web{left:calc(12px + env(safe-area-inset-left,0px));
+  /* THE REEL BUTTON IS JUMP/CLING'S MIRROR, NOT A SECOND GUESS AT WHERE IT SHOULD GO. Both sit on
+     the same line above the dial, one either side of the dial's own centre line, and both offsets
+     fall out of the dial's size: the jump button is 12 from the edge, so its mirror is 2*(6 + D/2)
+     - 43 from the other side, which is D - 62 of `right` for a 62px button. That lands it on eleven
+     o'clock at the JUMP button's radius, which is the cluster's radius - the earlier placement had
+     the right bearing at the wrong distance and read as a button floating above the others. */
+  #pad-web{right:calc(clamp(164px, 42vmin, 236px) - 62px + env(safe-area-inset-right,0px));
            bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
            flex-direction:column;gap:1px}
   #pad-web .webicon{width:17px;height:17px;display:block;flex:0 0 auto;color:rgba(198,255,236,.95)}
@@ -311,7 +317,7 @@
   </svg>
   <div id="stick-r" class="stick"><i></i></div>
 </div>
-<button id="pad-web" class="pad" aria-label="shoot, wind up or release a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g></svg><span>web</span></button>
+<button id="pad-web" class="pad" aria-label="shoot, reel or release a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g></svg><span>web</span></button>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <div id="err"></div>
 
@@ -9592,7 +9598,7 @@ function dialTick(dt) {
       elWeb.classList.remove('st-shoot', 'st-wind', 'st-winding', 'st-go');
       elWeb.classList.add(wState);
     }
-    if (padWord) padWord.textContent = wState === 'st-shoot' ? 'web' : (wState === 'st-go' ? 'let go' : 'wind');
+    if (padWord) padWord.textContent = wState === 'st-shoot' ? 'web' : (wState === 'st-go' ? 'let go' : 'reel');
   }
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {
