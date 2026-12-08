@@ -409,6 +409,15 @@ WEBGL_RULES = [
         'later press. The end of a gesture is listened for at the WINDOW, where it cannot be missed.',
     ),
     (
+        'a drag retargets on the release, and only then',
+        "if (kind === 'up' && r.travelled && r.aim && !r.canceled && silkAttached()) {",
+        None,
+        'dragging on a live line means "not that card, this one", and the new strand has to go out '
+        'when the finger comes off so the aim is finished before anything flies. Firing during the '
+        'drag instead threw a web per frame and reset the charge each time; firing on every lift '
+        'turned a tap-to-reel into a release. Both are gated by travelled + canceled + a live line.',
+    ),
+    (
         'a clicked goal is planned as a whole path, not one hop',
         'planMatrixPath(spider.perchNode, node, 5, 4, true)',
         None,

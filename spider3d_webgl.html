@@ -9995,6 +9995,32 @@ function webPress() {
   return true;
 }
 
+/* A DRAG ON A LIVE LINE IS A RETARGET, AND IT FIRES ON THE RELEASE. The press has already shot, so
+   sliding the thumb is the player saying "not that card, this one" - and the new strand goes out
+   when the finger comes off, not under it, so the aim is finished before anything flies. Without a
+   drag the press means what it means on the other side of the dial: reel, and only reel. */
+function webFireAt(node) {
+  if (!node) return false;
+  if (silkAttached()) fadingWebs.push({ a: V.copy(spider.silk.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
+  return ctrlFireWeb(node);
+}
+
+/* THE END OF THE GESTURE, IN ONE PLACE. Window-level so a pointerup delivered anywhere at all still
+   ends it (pointer capture is not dependable - see the note on stickAbortOn).
+
+   THE ONLY THING A LIFT EVER DOES is finish a retarget: if the thumb travelled, the dial was being
+   aimed, and on a live line that means "put the web THERE". A tap or a hold never travelled, so a
+   lift is nothing at all - the press did its work on contact. */
+function endStickGesture(kind) {
+  const r = ctrl.r;
+  if (r.id === null) return;
+  if (kind === 'up' && r.travelled && r.aim && !r.canceled && silkAttached()) {
+    const node = webTargetNow({ x: r.aim.x, y: -r.aim.y });
+    if (node) webFireAt(node);
+  }
+  resetStickR();
+}
+
 if (stickREl) {
   stickREl.addEventListener('pointerdown', (e) => {
     if (ctrl.r.gesture !== 'idle') return;
@@ -10020,7 +10046,7 @@ if (stickREl) {
       if (Math.hypot(e.clientX - r.downX, e.clientY - r.downY) < WEB_STICK.DRAG_PX) return;
       r.travelled = true;                 /* travel is measured from the PRESS, not from the centre */
     }
-    stickAimTo(e.clientX, e.clientY);     /* the aim follows the thumb; the strand does NOT */
+    stickAimTo(e.clientX, e.clientY);     /* the aim follows the thumb; the web leaves on release */
   });
 }
 
@@ -10031,11 +10057,11 @@ if (stickREl) {
    swallowed EVERY later press: the dial was dead for the rest of the session, silently.
    So the end of the gesture is listened for at the WINDOW, where it cannot be missed, and
    lostpointercapture counts as an end too - whatever ends the pointer, the machine lets go. */
-function stickAbortOn(e) { if (ctrl.r.id !== null && e.pointerId === ctrl.r.id) resetStickR(); }
+function stickAbortOn(e) { if (ctrl.r.id !== null && e.pointerId === ctrl.r.id) endStickGesture(e.type === 'pointerup' ? 'up' : 'abort'); }
 window.addEventListener('pointerup', stickAbortOn, true);
 window.addEventListener('pointercancel', stickAbortOn, true);
 window.addEventListener('lostpointercapture', stickAbortOn, true);
-window.addEventListener('blur', () => { if (ctrl.r.gesture !== 'idle') resetStickR(); });
+window.addEventListener('blur', () => { if (ctrl.r.gesture !== 'idle') endStickGesture('abort'); });
 
 /* ---- THE DIAL: ONE ARROW, AND IT TELLS YOU SOMETHING YOU CANNOT SEE ----
    The concept art had arrows fanning out of the dial; they were demo. The left dial is the WALK
