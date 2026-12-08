@@ -11371,32 +11371,46 @@ function paintRadarFace() {
   el.style.background = 'conic-gradient(from -90deg, ' + stops.join(',') + ')';
 }
 
-/* THE LIT MARKS REACH OUT past the face. A conic gradient can say WHICH marks are lit and never
-   how far each one goes, because it is pure angle - so the ones with a card on them get a ray on
-   the HUD canvas at the mark's own bearing, starting exactly where the graduation band ends. That
-   is the same tick, continued: nearer cards push further out and burn heavier, so distance reads
-   as length first and colour second. */
+/* THE LIT MARKS RUN INWARD. A conic gradient can say WHICH marks are lit and never how far each one
+   goes - it is pure angle - so the ones with a card on them get a ray on the HUD canvas, laid on
+   the mark's OWN bearing (the centre of the wedge, not its edge) and running from the graduation
+   band's outer edge toward the middle of the dial. That is the tick continued toward the centre,
+   which is the direction the dial already reads in: outside is the face, inside is the shot.
+   Nearer cards run further in and burn hotter, so distance is length first and colour second. The
+   inner end stops at 0.30 of the half width, well clear of the core well, so a long ray never
+   swallows the knob. */
 function drawRadarRays() {
   const b = radarFaceBox;
   if (!b || !radarLit) return;
   const cx = b.left + b.width / 2, cy = b.top + b.height / 2, half = b.width / 2;
-  const r0 = half * 0.60, rMax = half * 0.34;
+  const rOut = half * 0.60, rMin = half * 0.30, span = rOut - rMin;
   ctx.save();
   ctx.lineCap = 'round';
   for (let i = 0; i < RADAR_TICK_N; i++) {
     const v = radarLit[i];
     if (v <= 0.10) continue;
-    const a = (i * RADAR_TICK_DEG - 90) * Math.PI / 180;   /* the conic's 0 is twelve o'clock */
+    /* the wedge's own centre, so the ray is a continuation of that mark and not a mark beside it */
+    const wDeg = (i % 6) === 0 ? 1.7 : 1.05;
+    const a = ((i * RADAR_TICK_DEG) + wDeg * 0.5 - 90) * Math.PI / 180;
     const ux = Math.cos(a), uy = Math.sin(a);
-    const len = rMax * (0.22 + 0.78 * v);
-    ctx.beginPath();
-    ctx.moveTo(cx + ux * r0, cy + uy * r0);
-    ctx.lineTo(cx + ux * (r0 + len), cy + uy * (r0 + len));
-    ctx.strokeStyle = 'rgba(96,238,132,' + (0.38 + 0.60 * v).toFixed(2) + ')';
+    const len = span * (0.30 + 0.70 * v);
+    const x0 = cx + ux * rOut, y0 = cy + uy * rOut;
+    const x1 = cx + ux * (rOut - len), y1 = cy + uy * (rOut - len);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+    ctx.strokeStyle = 'rgba(96,238,132,' + (0.45 + 0.55 * v).toFixed(2) + ')';
     ctx.shadowColor = 'rgba(74,226,116,0.95)';
-    ctx.shadowBlur = 8 + 11 * v;
-    ctx.lineWidth = 1.4 + 2.4 * v;
+    ctx.shadowBlur = 9 + 13 * v;
+    ctx.lineWidth = 1.5 + 2.7 * v;
     ctx.stroke();
+    /* a hot core on the near ones: the glow alone reads as brightness, the core is what reads as
+       CLOSE, and the two together are what makes the nearest card unmistakable */
+    if (v > 0.55) {
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      ctx.strokeStyle = 'rgba(214,255,214,' + (0.30 + 0.55 * (v - 0.55) / 0.45).toFixed(2) + ')';
+      ctx.shadowBlur = 4;
+      ctx.lineWidth = 1.0 + 1.1 * v;
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
