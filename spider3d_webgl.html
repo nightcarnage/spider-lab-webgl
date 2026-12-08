@@ -1740,8 +1740,19 @@ const SWING_FUN = {
   WINDUP_REEL: 0.42,                      /* share of the line drawn in over a full charge */
   WINDUP_MIN: 0.62,                       /* ... but never shorter than this share of the shot */
   WINDUP_BOOST: 1.40,                     /* the release multiplier at a full charge */
-  LAUNCH_CAP: 6600                        /* and the speed the release tops out at, whatever it multiplied */
+  /* ONE KNOB FOR HOW BIG THE SPACE IS. The swing's own governor (V_CAP) is left alone - it is what
+     makes the pendulum feel like a pendulum - but everything about the THROW scales with the space
+     the cards actually occupy, because a cap that was sized for an 8,000 unit hop is a wall once
+     the arena is three times that. Raise WORLD_SCALE when the room grows and the throws grow with
+     it; nothing else needs touching. */
+  WORLD_SCALE: 1.45,
+  RELEASE_CAP: 5800,                      /* the swing speed a release may keep, before WORLD_SCALE */
+  LAUNCH_CAP: 6600,                       /* the throw's own ceiling, before WORLD_SCALE */
+  RELEASE_UP: 4400                        /* ... and how much of it may point at the ceiling */
 };
+SWING_FUN.RELEASE_CAP *= SWING_FUN.WORLD_SCALE;
+SWING_FUN.LAUNCH_CAP *= SWING_FUN.WORLD_SCALE;
+SWING_FUN.RELEASE_UP *= SWING_FUN.WORLD_SCALE;
 
 const ctrl = {
   l: { id: null, ox: 0, oy: 0, x: 0, y: 0, mag: 0 },
@@ -2531,8 +2542,13 @@ function ctrlCutWeb(withBoost) {
      has just been told to stop - which is why letting go dropped him like a stone. k.vxReal and
      k.vyReal are measured from POSITIONS after the constraint and the reel have both been
      applied, so they are the speed he actually has. */
-  const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -SWING_FUN.V_CAP, SWING_FUN.V_CAP);
-  const vy = clamp(k.vyReal !== undefined ? k.vyReal : spider.vel.y, -3000, 4400);
+  /* THE GAIN IS THE PLAYER'S, NOT THE AI'S. The world scale widens the throw for a hand-flown line;
+     the AI's own cuts keep the ceiling they were tuned to land with, because an AI that overshoots
+     every card is not a bigger game, it is a broken one. A hand line carries k.manual, so the two
+     can be told apart at the one place it matters. */
+  const throwScale = k.manual ? 1 : (1 / SWING_FUN.WORLD_SCALE);
+  const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -SWING_FUN.RELEASE_CAP * throwScale, SWING_FUN.RELEASE_CAP * throwScale);
+  const vy = clamp(k.vyReal !== undefined ? k.vyReal : spider.vel.y, -3000, SWING_FUN.RELEASE_UP * throwScale);
   /* THE FLING. A cut keeps the swing's PEAK speed, not the speed of the last frame - release at
      the bottom of the arc and it throws you across the gap, release at the top and it does not
      pretend you were still moving. Capped so a long floor zip cannot turn into a launch to orbit. */
@@ -2564,7 +2580,7 @@ function ctrlCutWeb(withBoost) {
      on it. The release tops out where the swing's own cap does, with a margin for the throw. */
   const capLaunch = (lx, ly) => {
     const s = Math.hypot(lx, ly) || 1;
-    const f = Math.min(1, SWING_FUN.LAUNCH_CAP / s);
+    const f = Math.min(1, (SWING_FUN.LAUNCH_CAP * throwScale) / s);
     return { x: lx * f, y: ly * f, z: 0 };
   };
   if (withBoost) {
@@ -2573,7 +2589,7 @@ function ctrlCutWeb(withBoost) {
   } else {
     /* an athletic open release, never a curled ball: rising cuts open into a pounce, falling
        cuts open into a starfish, and both are in the wall lane so a card can still catch him */
-    ctrlLaunchFreeAir(capLaunch(vx * 1.05 * totalBoosted, Math.max(vy * totalBoosted, -900)), vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
+    ctrlLaunchFreeAir(capLaunch(vx * 1.05 * totalBoosted, Math.max(vy * totalBoosted, -900 * SWING_FUN.WORLD_SCALE)), vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
     ctrlLog(perfect ? 'PERFECT_RELEASE' : 'WEB_RELEASE', (perfect ? 'perfect fling at ' : 'fling at ') + Math.round(Math.hypot(vx, vy) * total) + ' u/s'
       + (k.windCharge > 0.05 ? ' — cocked ' + Math.round(k.windCharge * 100) + '%' : ''));
   }
