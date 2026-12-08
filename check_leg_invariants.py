@@ -296,9 +296,30 @@ WEBGL_RULES = [
         'of the arc. On a manual line the only ways off are the pad tapped again or reeling in.',
     ),
     (
-        'the cut velocity is measured, not the constrained one',
-        'const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -3200, 3200);',
+        'the landing roll ends on a whole turn',
+        'spider.emoteRoll = 0;',
         None,
+        'A FULL TURN IS VISUALLY ZERO. Easing 6.28 rad back to 0 is a whole extra revolution the '
+        'wrong way, and it is the one thing that reads as a glitch in an otherwise clean recovery.',
+    ),
+    (
+        'the landing roll publishes an angle instead of writing the channel',
+        'wantEmoteRoll += landingRollWant();',
+        'spider.emoteRoll = smooth(u) * Math.PI * 2;',
+        'spider.emoteRoll is an eased follow of wantEmoteRoll. Writing the channel directly is a tug '
+        'of war with that easing: the body never got past about 0.68 of a turn.',
+    ),
+    (
+        'placing him clears everything that owns the body',
+        'spider.pendingJump = null; spider.safety = null; spider.target = null; spider.walkGoal = null;',
+        None,
+        '__place used to null four fields and call it a day, so a placement requested mid-flight '
+        'left the aerial rig live and the jump pad held, and the next frames put him straight back '
+        'in the air.',
+    ),
+    (
+        'the cut velocity is measured, not the constrained one',
+        'const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -3200, 3200);',        None,
         'the rope hinge removes the outward component on the frame it is applied, so spider.vel '
         'at the moment of a cut is the velocity of a body that has just been told to stop.',
     ),

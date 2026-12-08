@@ -2257,6 +2257,40 @@ function ctrlCutWeb(withBoost) {
   }
 }
 
+/* THE LANDING ROLL, and the impact splay's clock. Both are pure overlay: they read the surface he
+   is on, never change how he arrived, and both expire on their own. The ROLL ANGLE is NOT written
+   here - spider.emoteRoll is an eased follow of wantEmoteRoll, so writing the channel directly was a
+   tug of war with that easing and the body never got past about 0.68 of a turn. The roll publishes
+   its angle through landingRollWant() and step() adds it to the channel's input. */
+function landingRollWant() {
+  const r = spider.roll;
+  if (!r || spider.emote || spider.mode !== 'perch' || !spider.perchNode) return 0;
+  return smooth(clamp(r.t / r.dur, 0, 1)) * Math.PI * 2;
+}
+function landingRollTick(dt) {
+  spider.impactT = Math.max(0, (spider.impactT || 0) - dt * 4.5);
+  const r = spider.roll;
+  if (!r) return;
+  if (spider.emote || spider.mode !== 'perch' || !spider.perchNode) { spider.roll = null; return; }
+  r.t += dt;
+  const u = clamp(r.t / r.dur, 0, 1);
+  const dirT = V.sub(r.dir, V.mul(spider.up, V.dot(r.dir, spider.up)));
+  if (V.len(dirT) > 1e-3) {
+    const step = r.spd * dt * (1 - u);
+    const q = V.add(spider.pos, V.mul(V.norm(dirT), step));
+    const surf = closestPointOnNode(spider.perchNode, q);
+    spider.pos = V.add(surf.point, V.mul(surf.normal, STAND));
+    spider.up = V.norm(V.lerp(spider.up, surf.normal, Math.min(1, dt * 14)));
+  }
+  if (r.t >= r.dur) {
+    /* A FULL TURN IS VISUALLY ZERO, so end on zero rather than easing 6.28 rad back to 0 - that
+       decay is a whole extra revolution the wrong way, and it is the one thing that reads as a
+       glitch in an otherwise clean recovery. */
+    spider.roll = null;
+    spider.emoteRoll = 0;
+  }
+}
+
 /* ---- THE SECOND PRESS IS A CLING ----
    Jump is jump and cling. On the ground it launches; in the air the SAME button grabs, because an
    airborne press can never be "jump again" - he is already in the air, that verb is spent. So the
@@ -3413,6 +3447,10 @@ function landingFaceOk(node, p, n) {
 }
 
 function latchOntoNode(node, hitPoint, hitNormal) {
+  /* HOW HARD HE ARRIVED, measured before any of the state below is torn down. */
+  const inVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
+  const wasCling = !!(spider.jump && spider.jump.cling);
+  const rigMove = airRig.active ? airRig.move : null;
   airRigReset();          /* a landing ends the aerial spell - the rig must not survive it */
   const fac = closestPointOnNode(node, hitPoint);
   hitPoint = fac.point; hitNormal = fac.normal;
@@ -3432,6 +3470,11 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   spider.pendingJump = null; spider.biteClock = 0; spider.jump = null; spider.silk = null; spider.hang = null;
   spider.emote = null; spider.jumpFlipAngle = 0; spider.jumpRoll = 0; spider.vel = { x: 0, y: 0, z: 0 }; spider.speed = 0;
   spider.landSquash = 14 * SP_S;
+  /* A HARD ARRIVAL LEAVES A MARK ON THE BODY. Everything the pose system knows about a landing is
+     a squash number, so a cling or a fast touchdown looked exactly like stepping off a kerb. The
+     legs now splay flat for a fifth of a second, and a genuinely fast horizontal arrival rolls him
+     out of it instead of stopping dead. */
+  spider.impactT = (wasCling || Math.hypot(inVel.x, inVel.y) > 900) ? 1 : 0;
   const stomp = !!spider.stomp; spider.stomp = false;
   spider.spinAngle = 0; spider.spinAxis = null; spider.safety = null; spider.dragRetries = 0;
   spider.timeScale = 1; spider.roamHeading = null;
@@ -3444,6 +3487,13 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   if (V.len(f) < 0.05) f = Math.abs(spider.up.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
   spider.fwd = V.norm(V.sub(f, V.mul(spider.up, V.dot(f, spider.up))));
   spider.turnAt = timeNow + 1.0 + Math.random() * 1.4;
+  /* THE ROLL. Only on a fast arrival onto a roughly flat face, and never during a lesson - it
+     carries him forward along the surface for half a second while the body turns over once. */
+  const horiz = V.sub(inVel, V.mul(spider.up, V.dot(inVel, spider.up)));
+  const hSpd = V.len(horiz);
+  if (!spider.roll && !lesson.active && hSpd > 1500 && Math.abs(spider.up.y) > 0.5) {
+    spider.roll = { t: 0, dur: 0.50, dir: V.norm(horiz), spd: Math.min(hSpd * 0.34, 900) };
+  }
 
   shakeNode(node, stomp ? 30 : 14);
   /* THE LANDING LIGHTS THE CARD UP. He arrives on a card by web, by leap and by neo
@@ -3461,6 +3511,7 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   } else {
     shockwave(node, 9);
   }
+  if (rigMove || wasCling) motionRec.event('rig', { move: rigMove || 'cling', land: node.id, spd: Math.round(Math.hypot(inVel.x, inVel.y, inVel.z)) });
   if (spider.softLand) {
     spider.softLand = false; spawnPixelDust(hitPoint, hitNormal, 22);
     if (!stomp) { spider.landSquash = 9 * SP_S; shakeNode(node, 4); }
@@ -4250,6 +4301,7 @@ function step(dt, time) {
      it, which is what made walking on a card stall at faceStep and on the floor stall at
      align*align. */
   ctrlReasonerTick(dt);
+  landingRollTick(dt);
   /* SLOW-MO HAS AN OWNER. Only the aim legitimately holds the sim below 1x, and only while a
      stick is actually held; every other thing that sets timeScale (the sunburst, the neo, an
      emote) clears it on the way out. Nothing enforced that, so a state that forgot to clear it
@@ -5892,7 +5944,9 @@ function step(dt, time) {
   motionRec.sample(dt);
   spider.buttPitch += (clamp(wantButtPitch, -BUTT_PITCH_ROM, BUTT_PITCH_ROM) - spider.buttPitch) * kb;
   spider.emotePitch += (wantEmotePitch - spider.emotePitch) * Math.min(1, dt * 12);
-  spider.emoteRoll  += (wantEmoteRoll  - spider.emoteRoll)  * Math.min(1, dt * 14);
+  /* the landing roll is an input to this channel, not a writer of it */
+  wantEmoteRoll += landingRollWant();
+  spider.emoteRoll  += (wantEmoteRoll  - spider.emoteRoll)  * Math.min(1, dt * (spider.roll ? 34 : 14));
   spider.jawOpen    += (wantJaw        - spider.jawOpen)    * Math.min(1, dt * 22);
   if (spider.talkAmt > 0.02) {
     const syll = 0.5 + 0.5 * Math.sin(time * 17.0), phrase = 0.5 + 0.5 * Math.sin(time * 2.3 + 1.1);
@@ -7078,7 +7132,16 @@ function buildSpider3() {
         foot = V.add(foot, V.mul(bb.r, Math.sin(timeNow * 5.2 + leg.i * 0.9) * 10 * legScale * leg.side));
         footUp = bb.u;
       }
-    } else { foot = leg.foot; footUp = leg.footN; }
+    } else {
+      foot = leg.foot; footUp = leg.footN;
+      /* IMPACT SPLAY. A cling or a hard touchdown flattens all eight legs out and down for a fifth
+         of a second, then the gait takes over again - the body language of catching something. */
+      if ((spider.impactT || 0) > 0.01 && spider.mode === 'perch') {
+        const t = smooth(clamp(spider.impactT, 0, 1));
+        foot = V.lerp(foot, V.add(bc, V.add(V.mul(sectorDir, REST_R * 1.10), V.mul(bb.u, -6 * legScale))), t * 0.7);
+        footUp = bb.u;
+      }
+    }
 
     const spanV = V.sub(foot, hip), spanL = V.len(spanV);
     if (spanL > ikReach * 0.985) foot = V.add(hip, V.mul(spanV, (ikReach * 0.985) / spanL));
@@ -9478,7 +9541,22 @@ window.__place = (id, face = 'front', action = 'munch') => {
     right: [{ x: c.x + hw, y: c.y, z: c.z }, { x: 1, y: 0, z: 0 }]
   };
   const f = F[face] || F.front;
-  spider.jump = null; spider.silk = null; spider.hang = null; spider.emote = null; spider.queuedEmote = false; spider.wantHang = false; spider.mode = 'walk';
+  /* PLACING HIM MUST WORK FROM ANYWHERE, INCLUDING MID-FLIGHT. This used to null four fields and
+     call it a day, so a placement requested while he was airborne left the aerial rig live, the
+     jump pad held, a pending jump queued and a dragline owed - and the next frames put him straight
+     back in the air. Anything that owns the body is cleared here, which is also what makes this
+     hook usable as a reset. */
+  airRigReset();
+  spider.jump = null; spider.silk = null; spider.hang = null; spider.emote = null;
+  spider.queuedEmote = false; spider.wantHang = false; spider.mode = 'walk';
+  spider.pendingJump = null; spider.safety = null; spider.target = null; spider.walkGoal = null;
+  spider.inspect = null; spider.faceStep = null; spider.faceCam = null; spider.stomp = false;
+  spider.vel = { x: 0, y: 0, z: 0 }; spider.speed = 0;
+  spider.timeScale = 1; spider.jumpFlipAngle = 0; spider.jumpRoll = 0;
+  spider.spinAngle = 0; spider.spinAxis = null; spider.dragRetries = 0;
+  ctrl.transport.active = false;
+  ctrl.jump.down = false; ctrl.jump.holdT = 0; ctrl.jump.bufT = 0;
+  ctrl.web.down = false;
   latchOntoNode(node, f[0], f[1]);
   spider.perchAction = action; spider.actionTimer = 999;
   cam.tx = spider.pos.x; cam.ty = spider.pos.y; cam.tz = spider.pos.z;
