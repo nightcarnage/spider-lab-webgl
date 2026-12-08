@@ -300,6 +300,30 @@
   #pad-dance{right:calc(clamp(164px, 42vmin, 236px) * 0.154 - 13px + env(safe-area-inset-right,0px));
              bottom:calc(clamp(164px, 42vmin, 236px) * 0.154 - 13px + env(safe-area-inset-bottom,0px));
              width:38px;height:38px;font-size:8px;letter-spacing:.02em}
+  /* ---- THE HAT PAD: THE FOURTH BALL IN THE RIGHT-HAND CLUSTER, AT 10:30 ----
+     The dance pad is at 4:30 of this dial, so the hat sits at the opposite bearing on the SAME dial -
+     mirrored across the cluster centre, not across the screen: centre distance 2*(6 + D/2) - dance,
+     which works out to 0.846D - 13px for the same 38px ball. 4:30 and 10:30 are the two bearings in
+     this cluster a thumb can reach without leaving the glass, and jump (1:00) stays clear.
+
+     IT IS DRAWN AS THE HAT HE WEARS. Not a generic hat glyph: the felt is the feltFill he is
+     actually rendered in (103,108,83), the band is that hat's own gold band (255,204,102) and the
+     brim carries its gold stroke. The button is the object, which is why it needs no label. */
+  #pad-hat{right:calc(clamp(164px, 42vmin, 236px) * 0.846 - 13px + env(safe-area-inset-right,0px));
+           bottom:calc(clamp(164px, 42vmin, 236px) * 0.846 - 13px + env(safe-area-inset-bottom,0px));
+           width:38px;height:38px;padding:0;font-size:0;letter-spacing:0;
+           background:rgba(10,26,23,.20);border-color:rgba(255,214,110,.50)}
+  #pad-hat svg{width:21px;height:21px;display:block;overflow:visible;
+               filter:drop-shadow(0 1px 2px rgba(0,0,0,.95))}
+  #pad-hat .hatcrown{fill:#7c8163;stroke:#ffd27a;stroke-width:.5}
+  #pad-hat .hatgloss{fill:rgba(255,244,208,.26)}
+  #pad-hat .hatband{fill:#ffcc66;stroke:#ffe8a8;stroke-width:.35}
+  #pad-hat .hatbrim{fill:#868b69;stroke:#e8bb63;stroke-width:.8}
+  #pad-hat.down{background:rgba(96,70,14,.55);border-color:rgba(255,242,196,.98);transform:scale(.92)}
+  /* WORN: a steady gold ring, no animation. The armed-cling blink means "a promise is pending";
+     this one means "it is on his head right now" and must not pulse or it reads as a prompt. */
+  #pad-hat.on{border-color:rgba(255,226,140,.96);background:rgba(86,64,14,.42)}
+  #pad-hat.on svg{filter:drop-shadow(0 0 4px rgba(255,222,130,.80))}
 
   /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
      came out as one ring in the wrong place and one that never appeared: a canvas coordinate is
@@ -365,6 +389,7 @@
 </div>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <button id="pad-dance" class="pad" aria-label="dance">dance</button>
+<button id="pad-hat" class="pad" aria-label="top hat"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse class="hatbrim" cx="12" cy="18.05" rx="10.3" ry="2.85"/><path class="hatcrown" d="M7.15 3.5h9.7v14.5H7.15z"/><path class="hatgloss" d="M9.15 3.5h1.5v14.5H9.15z"/><rect class="hatband" x="7.15" y="13.5" width="9.7" height="3"/></svg></button>
 <div id="err"></div>
 
 <!-- Baked world JSON (re-generated & injected by build_world.py) -->
@@ -1032,7 +1057,7 @@ const EMOTES = [
   /* THE MAGNUM OPUS. Fourteen and a half seconds: the hat goes on, twelve bars of cakewalk with a
      gold cane, a twirl, and a bow. It is the only pose in the table long enough to need its own
      band, which is why it also carries a lyric - see HMB_LEAD and the 'song' kind in sfxEmote. */
-  { id: 'hellomybaby', label: 'hello ma baby',    dur: 14.60, face: 'flat' },
+  { id: 'hellomybaby', label: 'hello ma baby',    dur: 22.00, face: 'flat' },
   { id: 'handstand', label: 'handstand',       dur: 2.4, face: 'flat' },
   { id: 'cartwheel', label: 'cartwheel',       dur: 1.8 },
   { id: 'kipup',     label: 'kip-up',          dur: 1.7 },
@@ -1086,7 +1111,9 @@ const spider = {
   /* PETTING AND POINTING. strobe is the gentle glow after a touch on the abdomen; walkGoal is
      a CLICKED destination on the floor (as opposed to the mouse simply being nearby); inspect
      is the beat after he arrives, where he stops and looks at the spot instead of wandering off. */
-  strobe: 0, walkGoal: null, inspect: null, faceStep: null, faceCam: null, legs: []
+  strobe: 0, walkGoal: null, inspect: null, faceStep: null, faceCam: null, legs: [],
+  /* hatHeld: 0 on the crown ... 1 in the hand of a number that doffed it (see hatPoseWorld) */
+  hatHeld: 0
 };
 
 for (let i = 0; i < 8; i++) {
@@ -1113,7 +1140,9 @@ const HAT = { R: 31, BR: 64, H: 80 };
 /* THE CANE. Gold shaft, a corkscrew of his own green wound up it, hooked handle. It is a prop with
    no physics: the number drives A (the grip) and B (the tip) every frame and pushCane3 draws the
    rod between them, so planting, tapping and twirling are all just two points moving. */
-const cane = { on: false, A: { x: 0, y: 0, z: 0 }, B: { x: 0, y: 0, z: 0 }, spin: 0 };
+const cane = { on: false, A: { x: 0, y: 0, z: 0 }, B: { x: 0, y: 0, z: 0 }, spin: 0,
+  /* flung props: the rod is still just two points, but when it is thrown they are integrated */
+  flying: false, flight: 0, vel: { x: 0, y: 0, z: 0 }, spinVel: 0 };
 const hat = {
   state: 'off', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
   u: { x: 0, y: 1, z: 0 }, f: { x: 0, y: 0, z: 1 }, ang: 0, angVel: 0, life: 0, tip: 0, flourish: 0
@@ -1128,14 +1157,21 @@ function hatAnchorWorld() {
 function hatWear() {
   hat.state = 'worn'; hat.tip = 0; hat.flourish = 0; hat.ang = 0; hat.angVel = 0;
   hat.u = { x: 0, y: 1, z: 0 }; hat.f = { x: 0, y: 0, z: 1 };
+  /* a hat put back on the head is not in a hand any more */
+  spider.hatHeld = 0;
 }
 function hatThrow() {
   if (hat.state === 'off' || hat.state === 'thrown') return;
-  const bb = bodyBasis();
-  hat.pos = hatAnchorWorld(); hat.u = V.copy(bb.u); hat.f = V.copy(bb.f);
-  hat.vel = V.add(V.mul(bb.u, 1500 * SP_S), V.add(V.mul(bb.f, -780 * SP_S), { x: 0, y: 0, z: 620 }));
+  /* SEEDED FROM THE LIVE POSE. hat.u used to be bb.u, which is the dorsal axis - correct for a hat
+     sitting on the crown of a spider on all fours, wrong the moment he is upright (bb.u is then
+     horizontal, so the thrown hat started on its side) and wrong when the hat is in his HAND, which
+     is where a number that doffed it is holding it. hatPoseWorld already knows where it is and which
+     way it faces; throw it from there. */
+  const hp = hatPoseWorld();
+  hat.pos = hp.pos; hat.u = V.copy(hp.u); hat.f = V.copy(hp.f);
+  hat.vel = V.add(V.mul(hp.u, 1500 * SP_S), V.add(V.mul(hp.f, -780 * SP_S), { x: 0, y: 0, z: 620 }));
   hat.ang = 0; hat.angVel = 9.2; hat.life = 2.8; hat.state = 'thrown';
-  if (spider.perchNode) spawnCrumbs(hat.pos, bb.u, 'rgba(255,214,120,0.95)', 8);
+  if (spider.perchNode) spawnCrumbs(hat.pos, hp.u, 'rgba(255,214,120,0.95)', 8);
   showToast('tk-tk — hats are for ceremonies', 2.1);
 }
 function hatUpdate(dt) {
@@ -1148,6 +1184,33 @@ function hatUpdate(dt) {
   hat.f = V.norm(rotAxis(hat.f, r, stepAng));
   hat.ang += stepAng; hat.life -= dt;
   if (hat.life <= 0 || hat.pos.y < FLOOR_Y - 200) hat.state = 'off';
+}
+/* THE CANE CAN BE FLUNG, the same way the hat can. There is no rigid body here - the rod is drawn
+   between two points - so throwing it is giving both points one velocity and rotating the pair
+   about their own midpoint. It exists because the number ends with both props leaving the stage,
+   and a prop that fades out is a prop the costume takes off rather than one he throws. */
+function caneThrow() {
+  if (!cane.on || cane.flying) return;
+  cane.flying = true; cane.flight = 1.9; cane.spinVel = 13.5;
+  const dir = V.norm(V.sub(cane.B, cane.A));
+  let out = V.cross(dir, { x: 0, y: 1, z: 0 });
+  if (V.len(out) < 1e-3) out = V.cross(dir, { x: 1, y: 0, z: 0 });
+  out = V.norm(out);
+  /* away from the audience and up, so it leaves the frame instead of landing on the stage */
+  cane.vel = V.add(V.mul({ x: 0, y: 1, z: 0 }, 1780 * SP_S), V.mul(out, 1180 * SP_S));
+  if (V.dot(out, cam.fwd) > 0) cane.vel = V.sub(cane.vel, V.mul(out, 2360 * SP_S));
+}
+function caneUpdate(dt) {
+  if (!cane.on || !cane.flying) return;
+  cane.vel.y -= GRAVITY * 0.62 * dt;
+  const mid = V.lerp(cane.A, cane.B, 0.5);
+  const moved = V.add(mid, V.mul(cane.vel, dt));
+  const half = V.mul(V.sub(cane.B, cane.A), 0.5);
+  const ax = V.norm(V.cross(half, cane.vel));
+  const h2 = rotAxis(half, ax, cane.spinVel * dt);
+  cane.A = V.sub(moved, h2); cane.B = V.add(moved, h2);
+  cane.flight -= dt;
+  if (cane.flight <= 0 || moved.y < FLOOR_Y - 260) { cane.on = false; cane.flying = false; }
 }
 
 const pointer = { x: 0, y: 0, lastMove: -1e9, hover: null, ground: null, wallHit: null, attention: 0 };
@@ -1418,8 +1481,16 @@ function playEmote(id, announce = false, afterFace = false) {
     }
   }
   spider.emote = { id: def.id, label: def.label, stage: 'climb', t: 0, dur: def.dur, sparked: false, baseFwd: { x: 0, y: 0, z: 1 } };
+  /* WHAT HE WAS DOING BEFORE THE SHOW. The staging walks him off the card and onto a clear piece of
+     ground, so by the time the number starts the mode he arrived in is already gone. It is recorded
+     here - before a single frame of staging - and put back when the number ends. */
+  spider.emote.prev = {
+    mode: spider.mode, perchNode: spider.perchNode,
+    pos: V.copy(spider.pos), up: V.copy(spider.up), fwd: V.copy(spider.fwd)
+  };
   cane.on = false;                 /* every number starts without the cane; the cakewalk brings it out */
   spider.emoteKnee = null;         /* and every number starts with the rig's own knee poles */
+  spider.hatHeld = 0;              /* and with the hat where a hat lives, unless he puts it on */
   spider.speed = 0; spider.perchAction = 'munch';
   if (announce) showToast('oracle emote: ' + def.label);
   return true;
@@ -5337,6 +5408,7 @@ function step(dt, time) {
   spider.talkAmt += (talkWant - spider.talkAmt) * Math.min(1, dt * 5);
   if (spider.talkAmt < 0.004) spider.talkAmt = 0;
   hatUpdate(dt);
+  caneUpdate(dt);
 
   const ew = eyeWant(), ek = Math.min(1, dt * 6);
   spider.eye.r += (ew.r - spider.eye.r) * ek;
@@ -5704,26 +5776,40 @@ function step(dt, time) {
         wantJaw = 0.35 + 0.35 * Math.abs(Math.sin(em.drumPhase));
       }
       else if (em.id === 'hellomybaby') {
-        /* HELLO MA BABY - THE CAKEWALK, ON TWO FEET. Michigan J. Frog's number is a BIPED's number:
-           he stands up, turns side-on to the house, and struts with his cane. Eight legs doing a
-           spider shuffle would be a different act, so for twelve bars the back pair becomes a pair
-           of LEGS, the other six become arms, and the body pitches up onto them. That is what the
-           frog does, and it is the only way the kick-walk reads.
+        /* HELLO MA BABY - THE CAKEWALK, ON TWO FEET AND ACROSS THE STAGE. He stands up FACING THE
+           HOUSE and does the whole thing down the front of the boards: a real walk, half a node out
+           and back to his right, then half a node out and back to his left, then the kick-walk and
+           the cane twirl on the spot, the bow, and then he throws both props away and sits down.
 
-             beat = 0.6s (100 BPM, 2/4). Twelve bars, and the lyric in HMB_LEAD sings on these
-             same beats, so the steps and the syllables cannot drift apart.
+           WHY HE WALKS. It used to be a step in place, which is a mime of walking, not a walk - the
+           feet lifted and the body stayed put. NODE_W is 1024, so half of it is 512 world units:
+           that is the size of the trip, measured rather than guessed, and he ends where he started
+           because each leg is a sine lobe with zero velocity at both ends.
 
-             0.00-0.04  the hat goes on, with a tip
-             0.04-0.14  he stands UP and turns to PROFILE (kick-walk is a side-on step)
-             0.14-0.80  the kick-walk: the two legs take turns high-stepping, cane tapped on the beat
-             0.80-0.92  the cane twirl, two turns by the handle
-             0.92-1.00  the bow, and back down onto all eight */
+             beat = 0.6s (100 BPM, 2/4), and the lyric in HMB_LEAD sings these same beats.
+
+             0.030-0.110  the hat goes on, he stands UP and squares up to the camera
+             0.110-0.400  walk stage right:  +512 and back
+             0.400-0.690  walk stage left:   -512 and back (he doffs the hat into his hand)
+             0.690-0.790  the kick-walk on the spot and the cane twirl
+             0.790-0.860  the bow
+             0.860-0.900  THE BUTTON: hat and cane both thrown off the stage
+             0.900-0.960  he sits down on his abdomen
+             0.960-1.000  back to the way he was standing before the number */
         const BEAT = 0.6;
         const beat = em.t / BEAT, bi = Math.floor(beat), bf = beat - bi;
         const accent = Math.max(0, Math.sin(Math.PI * bf));
-        const bow = smooth(clamp((u - 0.92) / 0.08, 0, 1));
-        /* THE STAND. Up fast, down at the end, and the whole number is graded by it. */
-        const stand = smooth(clamp((u - 0.04) / 0.10, 0, 1)) * (1 - smooth(clamp((u - 0.90) / 0.08, 0, 1)));
+        const UP0 = 0.030, UP1 = 0.110;
+        const R0 = 0.110, R1 = 0.400;          /* stage right, out and back */
+        const L0 = 0.400, L1 = 0.690;          /* stage left,  out and back */
+        const K0 = 0.690, K1 = 0.790;          /* kick-walk in place, cane twirl */
+        const BW0 = 0.790, BW1 = 0.860;        /* the bow */
+        const TH0 = 0.860, TH1 = 0.900;        /* props thrown */
+        const ST0 = 0.900, ST1 = 0.960;        /* he sits */
+        const bow = smooth(clamp((u - BW0) / (BW1 - BW0), 0, 1)) * (1 - smooth(clamp((u - TH0) / 0.03, 0, 1)));
+        /* THE STAND. Up fast, and back down to a SIT at the end - so the same ramp that put him on
+           two feet is the one that lays him back onto his abdomen. */
+        const stand = smooth(clamp((u - UP0) / (UP1 - UP0), 0, 1)) * (1 - smooth(clamp((u - ST0) / (ST1 - ST0), 0, 1)));
         em.stand = stand;
         if (!em.hatOn) { em.hatOn = true; hatWear(); showToast('tk-tk — my magnum opus', 2.4); }
         /* NOSE UP, ONTO TWO FEET. +pi/2 takes the body's own forward from horizontal to vertical;
@@ -5739,23 +5825,61 @@ function step(dt, time) {
         const hipStand = REACH * 0.62;
         const plie = 26 * Math.pow(Math.abs(Math.sin(beat * Math.PI)), 1.55) * accent;
         hopU = ((hipStand - STAND) * stand) * SP_S - plie * SP_S * stand;
-        /* weight over the stance foot before the other lifts, so the step reads as carried rather
-           than slid - tanh so he dwells over each foot instead of sailing through the middle */
-        hopR = -54 * Math.tanh(2.1 * Math.sin(beat * Math.PI)) * stand * SP_S;
+        /* THE WALK IS A REAL DISPLACEMENT. One sine lobe per leg of the trip: it leaves at zero
+           speed, peaks at exactly half a node, and comes back to zero speed at the same place it
+           started, so "and back" needs no second control and he is never off his mark when the next
+           beat starts. The walk itself is presented through hopR, which is the lateral channel - so
+           spider.pos is still his mark and nothing downstream has to know he moved. */
+        const HALF_NODE = NODE_W * 0.5;
+        const lobe = (a, b) => { const p = (u - a) / (b - a); return (p > 0 && p < 1) ? Math.sin(Math.PI * p) : 0; };
+        const lobeV = (a, b) => { const p = (u - a) / (b - a); return (p > 0 && p < 1) ? Math.abs(Math.cos(Math.PI * p)) : 0; };
+        const stageX = HALF_NODE * (lobe(R0, R1) - lobe(L0, L1));
+        em.stageX = stageX;
+        hopR = stageX - 40 * Math.tanh(2.1 * Math.sin(beat * Math.PI)) * stand * SP_S;
+        /* the foot rig needs the same displacement, or the feet stay on the mark and the legs
+           stretch out behind him - em.latR is where the stage has moved to, in world space */
+        const bSideW = V.norm(V.cross(spider.fwd, spider.up));
+        em.latR = V.mul(bSideW, stageX);
+        /* a stepping clock that only runs while there is ground to cover */
+        const walking = (u > R0 && u < L1);
+        if (walking) em.walkPhase = (em.walkPhase || 0) + dt * (3.4 + 9.5 * (lobeV(R0, R1) + lobeV(L0, L1)));
         spider.landSquash = plie * 0.5 * SP_S;
+        /* HE SITS. The stand ramp already lays him back down over ST0-ST1; what makes that read as
+           sitting rather than the number switching off is the weight arriving - a squash, a puff of
+           dust off the abdomen, and a node shake if he is on a card. Fired once. */
+        if (!em.sat && u >= ST1) {
+          em.sat = true;
+          spider.landSquash = 26 * SP_S;
+          spawnPixelDust(em.basePos, V.norm(spider.up), 14);
+          if (spider.perchNode) shakeNode(spider.perchNode, 6);
+          showToast('tk-tk — thank you, thank you', 2.0);
+        }
+        /* THE DOFF. He wears it up, doffs it into the open hand once he is on his feet, flourishes
+           it on the beat through the kick-walk, and has it back on his head for the bow - which is
+           the order the gesture has to happen in. A hat that is already in his hand when he stands
+           is a hat he was carrying, not one he took off. */
+        const doff = smooth(clamp((u - 0.42) / 0.06, 0, 1)) * (1 - smooth(clamp((u - TH0) / 0.02, 0, 1)));
+        spider.hatHeld = doff;
+        hat.tip = 0;
+        hat.flourish = doff * (0.26 + 0.30 * accent);
         wantJaw = 0.16 + 0.34 * accent;
-        /* TURN SIDE-ON. The staging already pointed him at the camera; a cakewalk is played in
-           profile, so the flat facing is rotated onto the lateral axis of the view. */
+        /* HE STANDS WITH HIS BACK TO THE LENS, AND THAT IS WHAT FACES HIM AT IT.
+           Pitching up rotates his dorsal (bb.u) from vertical to horizontal, and that rotation
+           swings bb.u BACKWARD along his own facing. His eyes are on the dorsal side, so if he is
+           facing the camera when he starts to rise, standing up turns his face away from it and the
+           audience gets his underside for the whole number - which is exactly what "he's not facing
+           camera" was. Facing AWAY before the pitch puts his eyes on the house once he is up, head
+           to the ceiling and abdomen on the floor, which is the pose.
+           Staging turns him TOWARD the camera (correct for every other pose), so the number turns
+           him back: one 180 at 5.2 rad/s over about half a second, while he is still down on all
+           eight and it reads as taking his position. */
         const surfU = V.norm(spider.up);
-        let flatF = V.sub(spider.fwd, V.mul(surfU, V.dot(spider.fwd, surfU)));
-        if (V.len(flatF) > 1e-3 && stand > 0.35) {
-          const cur = V.norm(flatF);
-          const toEye = V.sub(cam.eye, bodyCenter());
-          let prof = V.cross(surfU, toEye);
-          if (V.len(prof) > 1e-3) {
-            prof = V.norm(prof);
-            if (V.dot(prof, em.baseFwd || cur) < 0) prof = V.mul(prof, -1);
-            if (V.dot(cur, prof) < 0.999) spider.fwd = rotateInPlane(cur, prof, surfU, 6.5 * dt);
+        {
+          const bbF = baseBasis();
+          const cur = V.sub(bbF.f, V.mul(surfU, V.dot(bbF.f, surfU)));
+          if (V.len(cur) > 1e-3) {
+            const want = V.mul(cameraFacingDir(bbF), -1);
+            if (V.dot(V.norm(cur), want) < 0.9995) spider.fwd = rotateInPlane(bbF.f, want, surfU, 5.2 * dt);
           }
         }
         /* THE CANE IS BUILT IN THE PLANE THE CAMERA SEES. He is pitched upright and turned
@@ -5769,26 +5893,38 @@ function step(dt, time) {
         const imgF = V.norm(V.cross(surfU, imgR));
         const faceSgn = V.dot(spider.fwd, imgR) >= 0 ? 1 : -1;
         const travel = V.mul(imgR, faceSgn);
-        const ground = V.add(em.basePos, V.mul(surfU, -STAND));
+        /* the ground MOVES WITH HIM: the cane is planted beside the foot he is standing on, so the
+           whole stage frame has to carry the walk or the rod stays on his mark while he walks off */
+        const ground = V.add(V.add(em.basePos, em.latR ? em.latR : { x: 0, y: 0, z: 0 }), V.mul(surfU, -STAND));
         /* up beside his shoulder, ferrule on the floor just ahead of it */
         const grip = V.add(ground, V.add(V.mul(surfU, (176 + 8 * accent) * stand),
           V.add(V.mul(imgR, 118 * SP_S), V.mul(travel, 4 * SP_S))));
-        let tipPt;
-        if (u < 0.80) {
-          /* planted beside him and tapped on the beat */
-          const lift = 38 * accent;
-          tipPt = V.add(ground, V.add(V.mul(imgR, 126 * SP_S),
-            V.add(V.mul(travel, 46 * SP_S), V.mul(surfU, (6 + lift) * SP_S))));
-        } else if (u < 0.92) {
-          /* TWIRL: two turns about the grip, in the camera's plane */
-          const a = ((u - 0.80) / 0.12) * Math.PI * 4;
-          tipPt = V.add(grip, V.add(V.mul(travel, Math.cos(a) * 170 * SP_S),
-            V.add(V.mul(surfU, Math.sin(a) * 170 * SP_S), V.mul(imgR, 30 * SP_S))));
+        em.caneShown = u >= UP1 && u < TH0;
+        if (u >= TH0) {
+          /* THE BUTTON: BOTH PROPS LEAVE, once each. caneThrow/hatThrow own the flight from here,
+             so the number stops writing their points - a prop being animated by two systems at
+             once is how a thrown hat ends up hanging in the air at the end of a number. */
+          if (!em.thrown) { em.thrown = true; caneThrow(); hatThrow(); }
+        } else if (!em.caneShown) {
+          cane.on = false;
         } else {
-          tipPt = V.add(grip, V.add(V.mul(travel, 196 * SP_S), V.mul(imgR, -30 * SP_S)));
+          let tipPt;
+          if (u < K0) {
+            /* planted beside him as he walks, tapped on the beat */
+            const lift = 38 * accent;
+            tipPt = V.add(ground, V.add(V.mul(imgR, 126 * SP_S),
+              V.add(V.mul(travel, 46 * SP_S), V.mul(surfU, (6 + lift) * SP_S))));
+          } else if (u < K1) {
+            /* TWIRL: two turns about the grip, in the camera's plane */
+            const a = ((u - K0) / (K1 - K0)) * Math.PI * 4;
+            tipPt = V.add(grip, V.add(V.mul(travel, Math.cos(a) * 170 * SP_S),
+              V.add(V.mul(surfU, Math.sin(a) * 170 * SP_S), V.mul(imgR, 30 * SP_S))));
+          } else {
+            tipPt = V.add(grip, V.add(V.mul(travel, 196 * SP_S), V.mul(imgR, -30 * SP_S)));
+          }
+          cane.A = grip; cane.B = tipPt; cane.on = true; cane.flying = false;
+          cane.spin += dt * 5.5;
         }
-        cane.A = grip; cane.B = tipPt; cane.on = true;
-        cane.spin += dt * 5.5;
         /* KNEE POLES, IN STAGE SPACE. The rig's own pole is dorsal - fine while he is flat, wrong
            the moment he stands - so the two stance legs get a pole along the kick direction (knees
            bulge forward, like a frog) and the six arms get one out to their own side (elbows flare
@@ -6134,6 +6270,19 @@ function step(dt, time) {
         if (em.pose) delete em.pose; delete em.footLocal; seatAllFeet();
         cane.on = false;          /* the props come off with the costume that wore them */
         spider.emoteKnee = null;
+        spider.hatHeld = 0;
+        /* AND BACK TO WHAT HE WAS DOING. The staging takes him off the card and onto his feet to
+           play, and nothing used to put him back - so a number played from a perch ended with him
+           standing on the floor, which is not where the audience left him. Only a number that moved
+           him is restored; an ordinary emote played in place must not teleport him. */
+        if (em.prev) {
+          const pv = em.prev;
+          spider.mode = pv.mode;
+          spider.perchNode = pv.perchNode;
+          if (pv.perchNode) { spider.pos = V.copy(pv.pos); spider.up = V.copy(pv.up); seatAllFeet(); }
+          em.prev = null;
+        }
+        em.latR = null; em.stageX = 0;
         /* and the hat comes off with them - left 'worn' he would keep wearing a top hat for the
            rest of the session, over every wall and every card */
         if (hat.state === 'worn' || hat.state === 'tipped') { hat.state = 'off'; hat.tip = 0; hat.flourish = 0; }
@@ -8091,8 +8240,52 @@ function hatPoseWorld() {
     pos = V.add(brim, V.add(V.mul(u, lift - flourish * 76 * s),
       V.add(V.mul(f, (tip * 18 + flourish * 58) * s), V.mul(r, -(tip * 22 + flourish * 88) * s))));
   }
+  /* HAT IN HAND. A doff is the whole point of a vaudeville hat: it comes off the crown and is held
+     out toward the house while the feet do the work. The seat moves to the FRONT ARM ON THE SIDE
+     AWAY FROM THE CANE - the cane is planted on imgR +, so the hat goes to imgR - and it is picked
+     up from leg.toeW, the toe that was actually drawn, not from a re-derivation of the arm target:
+     if the arm formula changes the hat follows it for free. pushHat3 runs before the leg rig, so
+     this is one frame behind the hand; at 60 fps that is not something an eye can find.
+
+       held 0 = on the skull, held 1 = in the fingers, and a lerp of the whole frame between them so
+       the doff is a movement rather than a jump between two anchors. */
+  const doff = clamp(spider.hatHeld || 0, 0, 1);
+  if (doff > 1e-3) {
+    const hand = handHeldHatFrame(bc, s);
+    if (hand) {
+      pos = V.lerp(pos, hand.pos, doff);
+      u = V.norm(V.lerp(u, hand.u, doff));
+      f = V.norm(V.sub(V.lerp(f, hand.f, doff), V.mul(u, V.dot(V.lerp(f, hand.f, doff), u))));
+      r = V.norm(V.cross(f, u));
+    }
+  }
   hat.pos = pos; hat.u = u; hat.f = f;
   return { pos, u, f, r };
+}
+/* WHERE A HELD HAT SITS. The frame comes from the stage geometry, in the camera's plane, because
+   he is upright and side-on: crown up and tilted out to the open side, brim facing along his travel
+   so the house sees the opening of the hat and not its side. */
+function handHeldHatFrame(bc, s) {
+  const surfU = V.norm(spider.up);
+  const camR = V.sub(cam.right, V.mul(surfU, V.dot(cam.right, surfU)));
+  const bbH = bodyBasis();
+  const imgR = V.len(camR) > 1e-3 ? V.norm(camR) : V.norm(V.cross(surfU, bbH.r));
+  const travel = V.mul(imgR, V.dot(spider.fwd, imgR) >= 0 ? 1 : -1);
+  /* the front arm on the cane's far side, as drawn */
+  let best = null, bestY = -1e9;
+  for (const l of spider.legs) {
+    if (l.k !== 0 || l.side > 0 || !l.toeW) continue;
+    if (l.toeW.y > bestY) { bestY = l.toeW.y; best = l; }
+  }
+  const grip = best ? best.toeW : V.add(bc, V.add(V.mul(surfU, 150 * s), V.mul(travel, -110 * s)));
+  const u = V.norm(V.add(V.mul(surfU, 0.80), V.add(V.mul(travel, -0.52), V.mul(imgR, -0.24))));
+  let f = V.sub(travel, V.mul(u, V.dot(travel, u)));
+  if (V.len(f) < 1e-3) f = V.sub(surfU, V.mul(u, V.dot(surfU, u)));
+  f = V.norm(f);
+  /* the crown sits IN the fist: back the seat off along the crown axis so the brim lands in the
+     fingers instead of the whole hat floating a dome-radius clear of them */
+  const pos = V.sub(grip, V.mul(u, HAT_BIND.domeR * s * 0.55));
+  return { pos, u, f };
 }
 
 function pushHat3() {
@@ -8232,29 +8425,42 @@ function emoteFootOverride(leg, bb, bc, legScale) {
        in-plane lateral) because the body is pitched upright and a foot expressed in that pitched
        basis would be driven into the card under him. */
     const BEAT = 0.6, beat = em.t / BEAT, bi = Math.floor(beat), bf = beat - bi;
-    const stand = smooth(clamp((u - 0.04) / 0.10, 0, 1)) * (1 - smooth(clamp((u - 0.90) / 0.08, 0, 1)));
+    /* the SAME phases as the tick above - one set of numbers for the body and the feet, or the
+       step and the stage drift apart exactly when the walk matters most */
+    const stand = smooth(clamp((u - 0.030) / 0.080, 0, 1)) * (1 - smooth(clamp((u - 0.900) / 0.060, 0, 1)));
     if (stand < 0.03) return null;
     const surfU = V.norm(spider.up);
-    /* THE POSE IS DRAWN IN THE CAMERA'S PLANE. He is upright and side-on, so his own axes cross
-       the view; fanned along them the six arms stacked on top of each other and the whole thing
-       read as a knot of green lines. imgR is screen-horizontal on his surface, imgF toward the
-       house - a chorus line of arms spreads along imgR, which is where an audience can see it. */
+    /* THE POSE IS DRAWN IN THE CAMERA'S PLANE. He is upright and facing the house, so his own axes
+       are pointing at the lens; fanned along them the six arms stacked on top of each other and the
+       whole thing read as a knot of green lines. imgR is screen-horizontal on his surface, imgF
+       toward the house - a chorus line of arms spreads along imgR, which is where the audience is. */
     const camR = V.sub(cam.right, V.mul(surfU, V.dot(cam.right, surfU)));
     const imgR = V.len(camR) > 1e-3 ? V.norm(camR) : V.norm(V.cross(surfU, bb.r));
     const imgF = V.mul(V.norm(V.cross(surfU, imgR)), 0.5);
     const faceSgn = V.dot(spider.fwd, imgR) >= 0 ? 1 : -1;
     const travel = V.mul(imgR, faceSgn);
-    const ground = V.add(em.basePos || spider.pos, V.mul(surfU, -STAND));
+    /* THE GROUND HE IS STANDING ON MOVES WITH HIM. Without this the feet stay on the mark while he
+       walks off it, and the body is dragged sideways by its own legs. */
+    const ground = V.add(V.add(em.basePos || spider.pos, em.latR ? em.latR : { x: 0, y: 0, z: 0 }),
+      V.mul(surfU, -STAND));
+    /* the walk's own clock, and which way he is going: +1 to his right, -1 to his left */
+    const walkDir = (em.stageX || 0) < -4 ? -1 : 1;
+    const walking = Math.abs(em.stageX || 0) > 4;
     if (leg.k === 3) {
-      /* THE LEGS. He is side-on, so both are under him and they read as one column; the kick swings
-         one forward along the image and up, which IS the kick-walk. Same 0.6s beat as the lyric. */
-      const mine = (leg.side > 0) ? (bi % 2 === 0) : (bi % 2 === 1);
-      const kick = mine ? Math.sin(Math.PI * clamp(bf / 0.72, 0, 1)) : 0;
-      const back = mine ? 0 : 10 * Math.sin(Math.PI * clamp(bf / 0.72, 0, 1));
-      const foot = V.add(ground, V.add(V.mul(travel, (2 + 136 * kick - back) * legScale),
+      /* THE LEGS. Facing the house, the trip is a SIDE-STEP: the two legs trade the weight while the
+         free one swings out along the way he is going. Two phases, PI apart, so exactly one foot is
+         planted at any moment - and when he is on the spot (the kick-walk) the same clock becomes
+         the cakewalk's high step, which is why there is only one clock.
+         -cos(ph) rather than cos(ph): while the foot is LIFTED (sin > 0) it swings back to front,
+         and while it is planted it travels front to back under him. The other sign is a moonwalk. */
+      const ph = (em.walkPhase || 0) + (leg.side > 0 ? 0 : Math.PI);
+      const lift = Math.max(0, Math.sin(ph));
+      const stride = walking ? -78 * Math.cos(ph) * walkDir * legScale : 0;
+      const kick = walking ? 0 : Math.sin(Math.PI * clamp(bf / 0.72, 0, 1)) * ((leg.side > 0) === (bi % 2 === 0) ? 1 : 0);
+      const foot = V.add(ground, V.add(V.mul(travel, stride + 92 * kick * legScale),
         V.add(V.mul(imgR, leg.side * 16 * legScale),
-              V.mul(surfU, (46 + 96 * kick) * legScale * stand))));
-      return { foot: V.lerp(leg.foot, foot, stand * env), up: surfU };
+              V.mul(surfU, (walking ? 6 + 104 * lift : 46 + 96 * kick) * legScale * stand))));
+      return { foot: V.lerp(leg.foot, foot, stand), up: surfU };
     }
     /* THE ARMS, IN SURFACE SPACE LIKE THE LEGS, BUT MEASURED FROM THE SHOULDER. Two separate
        mistakes had them reading as a splay of sticks:
@@ -8267,13 +8473,20 @@ function emoteFootOverride(leg, bb, bc, legScale) {
        in, each pair waving on its own beat. The ramp is stand alone now, which already brings
        them in over 0.04-0.14 and drops them for the bow. */
     const wave = Math.sin(Math.PI * bf);
-    const down = 1 - clamp((u - 0.90) / 0.08, 0, 1);      /* the arms come down for the bow */
+    const down = 1 - clamp((u - 0.790) / 0.070, 0, 1);    /* the arms come down for the bow */
     const pair = leg.k;
+    /* THE ARMS COUNTER-SWING THE WALK. A walk with the arms pinned up is a dance step, not a walk;
+       the pair opposite the planted leg swings out along the direction of travel, which is the
+       thing that makes a body read as carried rather than levitating. On the spot the swing becomes
+       the cakewalk's arm pump on the beat. */
+    const armSwing = walking
+      ? -46 * Math.cos((em.walkPhase || 0) + (leg.side > 0 ? Math.PI : 0)) * walkDir * legScale
+      : 18 * wave * legScale;
     const armUp = (196 - 34 * pair + 26 * wave) * legScale;
     const armOut = (96 + 22 * pair) * legScale;
     const armFwd = (14 + 24 * wave) * legScale;
     const arm = V.add(bc, V.add(V.mul(surfU, armUp * stand * down),
-      V.add(V.mul(imgR, leg.side * armOut), V.mul(travel, armFwd))));
+      V.add(V.mul(imgR, leg.side * armOut), V.mul(travel, armFwd + armSwing))));
     /* a hand's breadth toward the house, so a raised arm is in FRONT of the body silhouette
        rather than drawn through it */
     const armHouse = V.add(arm, V.mul(imgF, 24 * legScale));
@@ -10702,6 +10915,9 @@ function dialTick(dt) {
     dialCache.armed = armedNow;
     elJump.classList.toggle('armed', armedNow);
   }
+  /* the hat pad lights from the hat's own state, so a number that puts the hat away clears it
+     without the pad having to be told */
+  syncHatPad();
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {
       dialCache.thumb *= 0.90;                    /* the control relaxes back to its rest position */
@@ -10877,6 +11093,33 @@ if (elDance) {
   const endDance = () => elDance.classList.remove('down');
   elDance.addEventListener('pointerup', endDance);
   elDance.addEventListener('pointercancel', endDance);
+}
+/* ================================ THE HAT PAD ================================
+   A dedicated gold button, the mirror of the dance pad, that owns the top hat outright: press it and
+   he puts it on, press it again and he throws it. It is NOT a second dance button - the number still
+   wears the hat itself, and while a number is running the pad stands down for the same reason the
+   dance pad does, because the number is already telling the hat what to do (doff, flourish, bow).
+   The toggle state is read from the hat itself rather than remembered here, so a hat put on by the
+   lesson, or thrown off by the end of a number, lights and clears the button correctly. */
+const elHat = document.getElementById('pad-hat');
+function syncHatPad() {
+  if (!elHat) return;
+  elHat.classList.toggle('on', hat.state === 'worn' || hat.state === 'tipped');
+}
+if (elHat) {
+  elHat.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    if (lesson.active) return;
+    elHat.classList.add('down');
+    if (spider.emote || spider.faceCam) { showToast('the hat is in the number', 1.2); return; }
+    if (hat.state === 'thrown') return;
+    if (hat.state === 'worn' || hat.state === 'tipped') hatThrow();
+    else { hatWear(); showToast('tk-tk — do you like it?', 1.4); }
+    syncHatPad();
+  });
+  const endHat = () => elHat.classList.remove('down');
+  elHat.addEventListener('pointerup', endHat);
+  elHat.addEventListener('pointercancel', endHat);
 }
 
 function drawTouchHUD() {
@@ -11454,6 +11697,15 @@ window.__mouth = () => {
   const m = mouthWorld(), h = closestPointOnNode(n, m);
   return { d: +h.dist.toFixed(1), point: [+h.point.x.toFixed(0), +h.point.y.toFixed(0), +h.point.z.toFixed(0)],
            mouth: [+m.x.toFixed(0), +m.y.toFixed(0), +m.z.toFixed(0)] };
+};
+/* THE FLOOR CLEARANCE OF THE BODY ITSELF. The leg probe cannot see a pose that drives the ABDOMEN
+   through the floor - which is exactly what a stand-up does, because pitching vertical swings the
+   abdomen down along his own axis. Both ends are measured against FLOOR_Y: the head, and the
+   spinneret (which is 78 * SP_S along -bb.f, the thing that actually goes through first). */
+window.__clearance = () => {
+  const bc = bodyCenter(), sp = spinneretWorld(), hd = mouthWorld();
+  return { body: Math.round(bc.y - FLOOR_Y), head: Math.round(hd.y - FLOOR_Y),
+           spin: Math.round(sp.y - FLOOR_Y), min: Math.round(Math.min(bc.y, hd.y, sp.y) - FLOOR_Y) };
 };
 window.__sdf = (id, p) => {
   const n = nodeById[id]; if (!n) return null;
