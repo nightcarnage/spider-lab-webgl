@@ -25,7 +25,11 @@
      with it. The handle reserves NOTHING: it is absolutely positioned inside the dock's bottom
      padding, so the strip's position does not depend on whether it is showing. */
   #dock{position:fixed;left:50%;transform:translateX(-50%);
-        bottom:calc(3px + env(safe-area-inset-bottom, 0px));z-index:6;
+        /* THE STRIP AND ITS TOAST LIVE ABOVE THE DIALS. They used to sit on the bottom centre,
+           which is exactly where the swing capsule's lowest point now is - an opaque toast over
+           the control you are supposed to drag. Lifting the dock clear costs nothing: it is a
+           status line, and the bottom corners belong to the hands. */
+        bottom:calc(clamp(164px, 42vmin, 236px) + 6px + env(safe-area-inset-bottom, 0px));z-index:6;
         display:flex;flex-direction:column;align-items:center;max-width:94vw;
         padding-bottom:7px;pointer-events:none}
   /* THE HANDLE. 28x3 - the same bar the old open dock drew under its line - and the only thing
@@ -155,7 +159,7 @@
   #swing-arc.live{opacity:1}
   #dial-l.arc-drag #arc-rim{stroke:rgba(190,255,238,1)}
   #dial-l.arc-drag #arc-hit{cursor:grabbing}
-  #swing-arc.perfect #arc-fill{stroke:#ffd98f}
+  #swing-arc.perfect #arc-rim{stroke:#ffd98f}
   #swing-arc.perfect #arc-puck{fill:#fff3d0}
   /* THE JOYSTICK IS A REAL CIRCLE WITH A REAL EDGE. It used to be an invisible surface filling the
      box, so the touch area had no relationship to anything drawn. 66% of the box matches the drawn
@@ -9168,14 +9172,14 @@ if (arcPerfect) {
   arcPerfect.setAttribute('cy', pf.y.toFixed(1));
 }
 
-/* ---- THE SWING TUBE IS THE PUMP ----
-   Dragging along the capsule adds momentum to a live swing. The joystick could already pump a
-   pendulum, but it is a thumb on a 2D pad: the up/down component keeps slipping in, each slip
-   bleeds the arc, and the swing dies while you fight it. This is one-dimensional - the only
-   information is which way along the tube the finger moved - so it cannot introduce a vertical
-   error, and every stroke in either direction is momentum. It is the same verb as a real swing:
-   keep pulling, and the arc gets bigger. */
-const arcDrag = { id: null, last: 0 };
+/* ---- THE SWING TUBE IS A THROTTLE, NOT A GAUGE ----
+   It used to fill with the swing's own flatness, which made it a read-out: it told you how the
+   pendulum was doing and you could not push it. It is the other way round now. The fill is the
+   THUMB's position along the tube, and the momentum comes from how fast that thumb is moving - a
+   left-to-right walk across the bottom of the arc, exactly as a real pump works. Slow stroke, small
+   push; fast stroke, big push; stop, and the push decays. It stays one-dimensional, so the up/down
+   slip that bleeds a joystick pendulum cannot happen here at all. */
+const arcDrag = { id: null, last: 0, t: 0, q: 0, rate: 0 };
 function arcQ(px, py) {
   if (!dialEl) return 0;
   const r = dialEl.getBoundingClientRect();
@@ -9190,31 +9194,37 @@ if (arcHit && dialEl) {
     ctrlInterruptAI();
     try { arcHit.setPointerCapture(e.pointerId); } catch (err) { }
     arcDrag.id = e.pointerId;
-    arcDrag.last = arcQ(e.clientX, e.clientY);
+    arcDrag.q = arcQ(e.clientX, e.clientY);
+    arcDrag.last = arcDrag.q;
+    arcDrag.t = performance.now();
+    arcDrag.rate = 0;
     dialEl.classList.add('arc-drag');
-    if (spider.mode === 'silk' && spider.silk) spider.silk.arcPump = (spider.silk.arcPump || 0) + 900;
   });
   arcHit.addEventListener('pointermove', (e) => {
     if (e.pointerId !== arcDrag.id) return;
     e.stopPropagation();
     const q = arcQ(e.clientX, e.clientY);
-    const dq = q - arcDrag.last;
-    arcDrag.last = q;
-    if (!(spider.mode === 'silk' && spider.silk)) return;
-    const k = spider.silk;
-    /* |dq| per event is small, so this is deliberately generous: a normal drag across a third of
-       the tube at 60Hz should saturate in a few frames, not creep. */
-    k.arcPump = clamp((k.arcPump || 0) + Math.abs(dq) * 26000, 0, 4200);
+    const now = performance.now();
+    const dtm = Math.max(0.008, (now - arcDrag.t) / 1000);
+    /* THUMB SPEED, IN TUBES PER SECOND. A full sweep of the tube in 0.3s is a rate of ~3.3, which
+       is about as fast as a thumb goes; 900 units of acceleration per tube-per-second puts a hard
+       stroke at roughly five times the swing's own autopilot pump, and a lazy one at about one. */
+    arcDrag.rate = Math.abs(q - arcDrag.last) / dtm;
+    arcDrag.last = q; arcDrag.t = now; arcDrag.q = q;
+    if (spider.mode === 'silk' && spider.silk) {
+      spider.silk.arcPump = clamp(arcDrag.rate * 900, 0, 5200);
+    }
   });
   const arcEnd = (e) => {
     if (e.pointerId !== arcDrag.id) return;
     arcDrag.id = null;
     dialEl.classList.remove('arc-drag');
+    arcDrag.rate = 0;
   };
   arcHit.addEventListener('pointerup', arcEnd);
   arcHit.addEventListener('pointercancel', arcEnd);
 }
-const dialCache = { ang: null, q: -1, live: null, glow: -1 };
+const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null };
 function dialTick() {
   if (!dialEl) return;
   const live = spider.mode === 'silk' && spider.silk && !webReleased(spider.silk);
@@ -9239,34 +9249,47 @@ function dialTick() {
       if (ang !== null) moveArrow.setAttribute('transform', 'rotate(' + ang.toFixed(1) + ' 100 100)');
     }
   }
-  /* 2. THE SWING ARC. Rope out and it appears; let go and it fades - no other state. */
+  /* 2. THE SWING TUBE. The fill is the THUMB, not the physics: while a finger is on the tube it
+        sits wherever that finger is, and when the finger lifts it walks back to the left cap. The
+        colour carries the stroke rate instead, so a fast pull reads bright and a lazy one dim -
+        that is the whole feedback loop for "faster thumb, more momentum". */
   if (swingArc) {
-    let q = 0;
-    if (live) {
-      const k = spider.silk;
-      const vx = k.vxReal !== undefined ? k.vxReal : spider.vel.x;
-      const vy = k.vyReal !== undefined ? k.vyReal : spider.vel.y;
-      q = clamp(Math.abs(vx) / (Math.hypot(vx, vy) || 1), 0, 1);
+    if (arcDrag.id === null && dialCache.thumb > 0.002) {
+      dialCache.thumb *= 0.90;                    /* the control relaxes back to its rest position */
+      if (dialCache.thumb < 0.004) dialCache.thumb = 0;
+    } else if (arcDrag.id !== null) {
+      dialCache.thumb = arcDrag.q;
     }
+    const q = dialCache.thumb || 0;
     if (live !== dialCache.live) {
       dialCache.live = live;
       swingArc.classList.toggle('live', !!live);
-      /* at rest the capsule is empty, not last swing's leftovers */
-      if (!live) { dialCache.q = -1; if (arcFill) arcFill.setAttribute('d', arcPath(ARC_A0, ARC_A0)); }
     }
-    if (live) {
-      const step = Math.round(q * 60) / 60;      /* the gauge does not need sub-pixel updates */
-      if (step !== dialCache.q) {
-        dialCache.q = step;
-        const a1 = ARC_A0 - ARC_SPAN * step;
-        if (arcFill) arcFill.setAttribute('d', arcPath(ARC_A0, a1));
-        if (arcPuck) {
-          const pt = dialPt(ARC_R, a1);
-          arcPuck.setAttribute('cx', pt.x.toFixed(1));
-          arcPuck.setAttribute('cy', pt.y.toFixed(1));
-        }
-        swingArc.classList.toggle('perfect', step >= AIR_CFG.PERFECT_HORIZ);
+    const step = Math.round(q * 60) / 60;
+    if (step !== dialCache.q) {
+      dialCache.q = step;
+      const a1 = ARC_A0 - ARC_SPAN * step;
+      if (arcFill) arcFill.setAttribute('d', arcPath(ARC_A0, a1));
+      if (arcPuck) {
+        const pt = dialPt(ARC_R, a1);
+        arcPuck.setAttribute('cx', pt.x.toFixed(1));
+        arcPuck.setAttribute('cy', pt.y.toFixed(1));
       }
+    }
+    const rate = arcDrag.id !== null ? arcDrag.rate : 0;
+    if (arcFill) arcFill.style.opacity = String(0.45 + 0.55 * clamp(rate / 2.5, 0, 1));
+    /* the gold flash is a fact about the swing, so it lives on the RIM - the fill belongs to the
+       thumb and must never be repainted by physics. */
+    const perfect = !!live && (() => {
+      const k = spider.silk;
+      const vx = k.vxReal !== undefined ? k.vxReal : spider.vel.x;
+      const vy = k.vyReal !== undefined ? k.vyReal : spider.vel.y;
+      const spd = Math.hypot(vx, vy) || 1;
+      return Math.abs(vx) / spd > AIR_CFG.PERFECT_HORIZ && spd > 420;
+    })();
+    if (perfect !== dialCache.perfect) {
+      dialCache.perfect = perfect;
+      swingArc.classList.toggle('perfect', perfect);
     }
   }
 }
