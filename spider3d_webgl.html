@@ -25,16 +25,17 @@
      with it. The handle reserves NOTHING: it is absolutely positioned inside the dock's bottom
      padding, so the strip's position does not depend on whether it is showing. */
   #dock{position:fixed;left:50%;transform:translateX(-50%);
-        /* THE STRIP CLEARS THE BUTTONS, NOT JUST THE DIALS. It was `dial + 6`, which put it in the
-           same band as the two pads above the aim dial - measured at a 175px dial the pads spanned
-           151-213 from the bottom and the strip 181-200, so the strip passed straight behind the
-           reel and jump/cling buttons and the translucent plate picked up whatever was behind it.
-           The offset is now derived from the pad's own height (62) plus the same 6px margin the
-           dial uses, so the whole right-hand cluster sits BELOW the status line with room to spare
-           and nothing has to be guessed when the dial size clamps. */
-        bottom:calc(clamp(164px, 42vmin, 236px) + 44px + env(safe-area-inset-bottom, 0px));z-index:6;
-        display:flex;flex-direction:column;align-items:center;max-width:94vw;
-        padding-bottom:7px;pointer-events:none}
+        /* THE STATUS LIVES ON THE BOTTOM EDGE NOW, AND THE BOTTOM OF A DIAL IS EMPTY SPACE.
+           The controls do not move for it: the swing capsule's lowest stroke ends about 14px above
+           the dial's box at the small end of the clamp (16.6 at the large end) and the stick's own
+           disc stops at 83%, so a thin line pinned to the edge passes UNDER the whole cluster
+           without touching anything a thumb uses. Everything about the strip is therefore sized to
+           that band - 3px of padding for the handle and a 7.5-9.5px line - so the plate's top edge
+           stays below the capsule at BOTH ends of the clamp. The old `dial + 44` offset existed
+           only to lift the strip over the pads; at the edge there is nothing to lift over. */
+        bottom:calc(0px + env(safe-area-inset-bottom, 0px));z-index:6;
+        display:flex;flex-direction:column;align-items:center;max-width:min(94vw, 780px);
+        padding-bottom:2px;pointer-events:none}
   /* THE HANDLE. 28x3 - the same bar the old open dock drew under its line - and the only thing
      on screen until someone asks for the line. Zero layout height by construction. */
   #docktab{position:absolute;left:50%;transform:translateX(-50%);bottom:0;
@@ -43,19 +44,23 @@
            pointer-events:auto;cursor:pointer;font-size:0;line-height:0;overflow:hidden;letter-spacing:0}
   #docktab:hover{background:rgba(200,255,240,.95)}
   #dock.open #status{pointer-events:auto;cursor:pointer}
-  /* the strip: 10px type, 2px of padding, and a .22 plate. It is a status line, not a panel -
-     every pixel of height it holds is a pixel of scene it takes. */
-  #status{max-width:min(780px, 90vw);text-align:center;
-          font:10px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;
+  /* the strip: 8-ish px type, 1px of padding, and a .22 plate. It is a status line, not a panel -
+     every pixel of height it holds is a pixel of the band under the dials it has to stay inside. */
+  #status{max-width:100%;text-align:center;
+          font:clamp(8px, 1.55vmin, 9.5px)/1.05 ui-monospace,SFMono-Regular,Consolas,monospace;
           color:#8fffd9;background:rgba(6,14,16,.22);border:1px solid rgba(110,240,196,.16);
-          padding:2px 9px;border-radius:5px;pointer-events:none;letter-spacing:.03em;
+          padding:0 8px;border-radius:4px;pointer-events:none;letter-spacing:.02em;
           backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
           /* the panel is glass now, so the TEXT carries its own contrast - a shadow costs no
              opacity and keeps the line readable when a bright card label passes behind it */
           text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 6px rgba(0,0,0,.55);
           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #status.closed{display:none}
-  #toast{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:8px;
+  /* THE TALK BOX DOES NOT GO WITH IT. It used to be positioned off the dock's top edge, so moving
+     the dock to the bottom would have dragged the one piece of text the player is meant to read
+     down onto the controls. It keeps the height it always floated at - just above the pads. */
+  #toast{position:fixed;left:50%;transform:translateX(-50%);
+         bottom:calc(clamp(164px, 42vmin, 236px) + 59px + env(safe-area-inset-bottom, 0px));
          max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
          font:11px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em;
          color:#d8fff2;background:rgba(10,26,24,.92);border:1px solid rgba(125,255,207,.5);
@@ -279,7 +284,6 @@
   #stick-r{right:calc(18px + env(safe-area-inset-right,0px));
            bottom:calc(22px + env(safe-area-inset-bottom,0px))}
   @media (max-width: 700px), (orientation: portrait) {
-    #status{max-width:94vw;font-size:10px}
     #bar{padding:6px 8px;gap:7px}
     #bar button{padding:6px 11px}
   }
