@@ -186,6 +186,10 @@
   #arc-perfect{transition:fill .1s}
   #swing-arc.perfect #arc-perfect{fill:#ffffff}
   #swing-arc.perfect #arc-puck{fill:#fff3d0}
+  /* THE COCK BREATHES. Three presses on one button means the button has to say which press it is on,
+     so the rim blinks while the line is wound and the pad's own word changes with it. */
+  @keyframes arcWind{0%,100%{stroke:rgba(120,246,220,.95)}50%{stroke:rgba(240,255,250,1)}}
+  #swing-arc.wind #arc-rim{animation:arcWind .3s linear infinite}
   /* THE JOYSTICK IS A REAL CIRCLE WITH A REAL EDGE. It used to be an invisible surface filling the
      box, so the touch area had no relationship to anything drawn. 66% of the box matches the drawn
      bezel exactly, and the web pill sits ABOVE its top edge - not on the ring. */
@@ -288,7 +292,7 @@
   </svg>
   <div id="stick-r" class="stick"><i></i></div>
 </div>
-<button id="pad-web" class="pad" aria-label="shoot, cut or reel a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/></g><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg><span>web</span></button>
+<button id="pad-web" class="pad" aria-label="shoot, wind up or release a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/></g><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg><span>web</span></button>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <div id="err"></div>
 
@@ -1703,7 +1707,13 @@ const SWING_FUN = {
   WHIP_ETA: 0.38,                         /* radial fall energy redirected tangentially */
   HOLD_FLOOR: 0.60,                       /* a thumb held on the tube is a steady push */
   THETA_MAX: 1.75,                        /* the swing arc the phase dot is scaled to (~100deg) */
-  WINDOW_RAD: 0.845                       /* |theta| inside this is where the push kernel > 0.6 */
+  WINDOW_RAD: 0.845,                      /* |theta| inside this is where the push kernel > 0.6 */
+  WINDUP_T: 1.05,                         /* seconds of pad-held cock to a full charge */
+  WINDUP_PUMP: 3400,                      /* what the cock feeds, in the tube's own units */
+  WINDUP_REEL: 0.42,                      /* share of the line drawn in over a full charge */
+  WINDUP_MIN: 0.62,                       /* ... but never shorter than this share of the shot */
+  WINDUP_BOOST: 1.40,                     /* the release multiplier at a full charge */
+  LAUNCH_CAP: 6600                        /* and the speed the release tops out at, whatever it multiplied */
 };
 
 const ctrl = {
@@ -2488,8 +2498,7 @@ function ctrlFireWeb(node) {
 
 function ctrlCutWeb(withBoost) {
   const k = spider.silk;
-  if (!k) return;
-  fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
+  if (!k) return;  fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
   /* THE ROPE LIES ABOUT VELOCITY. The hinge constraint removes the outward radial component on
      the frame it is applied, so spider.vel at the moment of a cut is the velocity of a body that
      has just been told to stop - which is why letting go dropped him like a stone. k.vxReal and
@@ -2517,16 +2526,45 @@ function ctrlCutWeb(withBoost) {
      and it composes with the timing bonus instead of replacing it. Gravity never sees this number,
      so a free fall is still a spider drifting down. */
   const surge = Math.sqrt(clamp(k.arcMass || 1, 1, SWING_FUN.MASS_MAX));
-  const totalBoosted = clamp(total * surge, 1, 3.0);
+  /* AND THE COCK IS CASHED HERE. A wound-up line releases with the charge still in it: the reel has
+     shortened the radius under him, the drive has kept the whole of that shortening, and this is the
+     one number that turns the cock into distance instead of a longer look at the same arc. */
+  const cock = 1 + (SWING_FUN.WINDUP_BOOST - 1) * clamp(k.windCharge || 0, 0, 1);
+  const totalBoosted = clamp(total * surge * cock, 1, 3.4);
+  /* THE WORLD HAS EDGES, AND THE MULTIPLIERS DO NOT KNOW IT. The cock speeds the swing up AND
+     multiplies the throw, so the two together stack - measured from a full cock: 8,965 u/s,
+     thirty thousand units of travel, straight past the last card and onto a floor with nothing
+     on it. The release tops out where the swing's own cap does, with a margin for the throw. */
+  const capLaunch = (lx, ly) => {
+    const s = Math.hypot(lx, ly) || 1;
+    const f = Math.min(1, SWING_FUN.LAUNCH_CAP / s);
+    return { x: lx * f, y: ly * f, z: 0 };
+  };
   if (withBoost) {
-    ctrlLaunchFreeAir({ x: vx * 1.10 * totalBoosted, y: Math.max(vy * totalBoosted + 900, 1250), z: 0 }, 'walljump', null, 'wall', 0.55);
+    ctrlLaunchFreeAir(capLaunch(vx * 1.10 * totalBoosted, Math.max(vy * totalBoosted + 900, 1250)), 'walljump', null, 'wall', 0.55);
     ctrlLog('SWING_CANCEL', 'boost launch' + (perfect ? ' — perfect' : '') + (surge > 1.02 ? ' +surge ' + surge.toFixed(2) : ''));
   } else {
     /* an athletic open release, never a curled ball: rising cuts open into a pounce, falling
        cuts open into a starfish, and both are in the wall lane so a card can still catch him */
-    ctrlLaunchFreeAir({ x: vx * 1.05 * totalBoosted, y: Math.max(vy * totalBoosted, -900), z: 0 }, vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
-    ctrlLog(perfect ? 'PERFECT_RELEASE' : 'WEB_RELEASE', (perfect ? 'perfect fling at ' : 'fling at ') + Math.round(Math.hypot(vx, vy) * total) + ' u/s');
+    ctrlLaunchFreeAir(capLaunch(vx * 1.05 * totalBoosted, Math.max(vy * totalBoosted, -900)), vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
+    ctrlLog(perfect ? 'PERFECT_RELEASE' : 'WEB_RELEASE', (perfect ? 'perfect fling at ' : 'fling at ') + Math.round(Math.hypot(vx, vy) * total) + ' u/s'
+      + (k.windCharge > 0.05 ? ' — cocked ' + Math.round(k.windCharge * 100) + '%' : ''));
   }
+}
+
+/* THE COCK. One button, three presses: shoot, cock, let go. The second press used to cut, which
+   made the button its own worst enemy - you had exactly one shot at the timing and the press that
+   could have rescued the swing ended it instead. Cocked, the line is drawn in and the drive runs
+   until the radius is short and the speed is up; the third press throws all of it. CLINGING IS NOT
+   IN THIS CHAIN: the pad never lands him on a wall, and a cock that lurched into a latch would be
+   the worst possible outcome of pressing the button twice. */
+function beginWindup() {
+  const k = spider.silk;
+  if (!k || k.windup || k.cling || k.phase !== 'swing') return false;
+  k.windup = true; k.windupT = 0; k.windCharge = 0;
+  try { motionRec.event('web', { windup: 1, len: Math.round(k.len) }); } catch (e) { }
+  showToast('cocked — press again to let go', 1.3);
+  return true;
 }
 
 /* THE LANDING ROLL, and the impact splay's clock. Both are pure overlay: they read the surface he
@@ -2820,6 +2858,12 @@ function ctrlReasonerTick(dt) {
     if (k.cling) {
       /* a cling owns its reel - nobody is holding the pad, so the hold state machine is bypassed */
       k.manualReel = true;
+    } else if (k.windup) {
+      /* THE COCK OWNS THE ROPE, AND IT NEVER CLINGS. Hold-to-reel is what opens the auto-latch, and
+         an auto-latch is a cling; the windup draws the line in by its own rate instead, so the pad
+         can be held through the whole cock without ever handing him to a wall. */
+      k.manualReel = false;
+      k.holdT = 0;
     } else if (ctrl.web.down && k.shotHold) {
       k.holdT = (k.holdT || 0) + dt;
       k.manualReel = k.holdT > CTRL_CFG.WEB_REEL_HOLD;
@@ -5907,7 +5951,24 @@ function step(dt, time) {
         /* 3. ONE SIGNED COMMAND. The tube's rate and swipe direction plus the stick's sideways
                stroke, so both controls drive the same equation. */
         const st2 = k.manual ? ctrlStickCombined() : { x: 0, y: 0, mag: 0 };
-        const rawSwipe = (k.arcPump > 1 ? (k.arcPump / 2200) * (arcDrag.dirX || 1) : 0)
+        /* THE COCK FEEDS THE SAME EQUATION THE THUMB DOES. The line is drawn in while the drive runs
+           at full, so the radius shortens under a swing that is still being pushed - and the whip in
+           the constraint turns that shortening into speed instead of deleting it. Standing still it
+           is just a reel; part-way through an arc it is a slingshot. */
+        let cockPump = 0;
+        if (k.windup) {
+          k.windupT = (k.windupT || 0) + sdt;
+          k.windCharge = clamp(k.windupT / SWING_FUN.WINDUP_T, 0, 1);
+          if (!k.manualReel && !k.cling) {
+            const wMin = Math.max(140 * SP_S, (k.len0 || k.len) * SWING_FUN.WINDUP_MIN);
+            const pull = k.len * SWING_FUN.WINDUP_REEL * (0.5 + 0.5 * k.windCharge) * sdt;
+            k.len = Math.max(wMin, k.len - pull);
+          }
+          cockPump = SWING_FUN.WINDUP_PUMP * (0.45 + 0.55 * k.windCharge);
+          /* the cock is always in phase - it is the swing pumping itself, not a thumb guessing */
+          if (Math.abs(omega) > 0.05) arcDrag.dirX = Math.sign(omega);
+        }
+        const rawSwipe = (Math.max(k.arcPump || 0, cockPump) > 1 ? (Math.max(k.arcPump || 0, cockPump) / 2200) * (arcDrag.dirX || 1) : 0)
                        + (Math.abs(st2.x) > 0.10 ? st2.x * 0.85 : 0);
         const uAbs = clamp(Math.abs(rawSwipe), 0, 1.8);
         /* 4. THE BOTTOM IS WHERE THE PUSH COUNTS - a child kicks through the trough and coasts
@@ -9249,6 +9310,8 @@ function bindThumbStick(el, st) {
 }
 
 const elWeb = document.getElementById('pad-web');
+/* the pad has three states, so it gets three words - see the press chain below */
+const padWord = elWeb ? elWeb.querySelector('span') : null;
 const elJump = document.getElementById('pad-jump');
 bindThumbStick(document.getElementById('stick-l'), ctrl.l);
 bindThumbStick(document.getElementById('stick-r'), ctrl.r);
@@ -9367,7 +9430,7 @@ if (arcHit && dialEl) {
   arcHit.addEventListener('pointercancel', arcEnd);
 }
 const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null,
-                    qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0 };
+                    qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null, word: '' };
 function dialTick(dt) {
   const frameDt = Math.max(0.001, Math.min(0.05, dt || 0.016));
   if (!dialEl) return;
@@ -9419,6 +9482,17 @@ function dialTick(dt) {
     dialCache.hinted = 1;
     showToast('swing: press the tube and hold — the gold is where a push counts', 3.6);
   }
+  /* THE PAD SAYS WHICH PRESS IT IS ON. shoot -> wind -> let go on one button: a control with three
+     states and one name is a control you fire by accident. */
+  const woundUp = !!(live && spider.silk && spider.silk.windup);
+  if (padWord) {
+    /* "wind" is only the truth once there is an arc to wind - mid-flight a press still cuts, and
+       a button that invites a press it will not honour is worse than one with no label at all. */
+    const word = !live ? 'web'
+      : woundUp ? 'let go'
+      : (spider.silk.phase === 'swing' ? 'wind' : 'cut');
+    if (word !== dialCache.word) { dialCache.word = word; padWord.textContent = word; }
+  }
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {
       dialCache.thumb *= 0.90;                    /* the control relaxes back to its rest position */
@@ -9435,6 +9509,10 @@ function dialTick(dt) {
     if (driving !== dialCache.driveOn) {
       dialCache.driveOn = driving;
       swingArc.classList.toggle('drive', driving);
+    }
+    if (woundUp !== dialCache.windOn) {
+      dialCache.windOn = woundUp;
+      swingArc.classList.toggle('wind', woundUp);
     }
     /* THE PHASE RING. theta is where the body sits against the rope - the one number a swinger
        cannot read off the spider, because at the bottom he is fastest and a push is worth the
@@ -9506,10 +9584,13 @@ if (elWeb) {
     try { elWeb.setPointerCapture(e.pointerId); } catch (err) { }
     ctrl.web.id = e.pointerId; ctrl.web.down = true;
     elWeb.classList.add('down');
-    /* A SECOND PRESS LETS GO. While a hand-flown line is live the pad IS the release, so the
-       whole move is one gesture: tap to shoot, keep holding to reel, lift to keep swinging, tap
-       again to cut - and re-aim on the way down for the next shot. */
+    /* ONE BUTTON, THREE PRESSES: SHOOT, COCK, LET GO. While a hand-flown line is live the pad IS the
+       move - tap to shoot, tap again to draw the line in and wind up, tap a third time to throw it.
+       Clinging is deliberately not one of the three: the pad never lands him on a wall, that is the
+       jump button's job, and a cock that turned into a latch would be the worst possible surprise. */
     if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
+      const kLive = spider.silk;
+      if (kLive.phase === 'swing' && !kLive.windup && !kLive.cling) { beginWindup(); return; }
       ctrlCutWeb(false);
       return;
     }
