@@ -1758,6 +1758,10 @@ function brainChoosePerchAction(node) {
 const CTRL_CFG = {
   AI_RESUME_DELAY: 1.6, COYOTE_TIME: 0.13, JUMP_BUFFER: 0.16,
   WALK_SPEED: 240, SPRINT_SPEED: 520,
+  /* HOW LONG THE LEFT STICK'S LAST DIRECTION IS REMEMBERED after the thumb comes off it. A target
+     that is only computed while the stick is down has no hysteresis - see the perceive block in
+     ctrlReasonerTick. */
+  STICK_MEMORY: 0.60,
   PERCH_TURN_RATE: 10.5, FLOOR_TURN_RATE: 11.5,
   AIR_DRIFT_ACCEL: 1900, AIR_MAX_X: 1650,
   SWING_PUMP: 2900, SWING_REEL_RATE: 2600,  EDGE_ANTICIPATE_DIST: 180, EDGE_CREST_DIST: 65,
@@ -1858,6 +1862,7 @@ const ctrl = {
   reasoner: {
     edgeDist: 999, nearBend: 0, farBend: 0, atCrest: false, anticipating: false,
     edgeHoldT: 0, wrapLockT: 0, hopNode: null, webNode: null, wallCard: null,
+    stickDir: null, stickAt: -99,
     decision: 'IDLE', reason: '', log: []
   }
 };
@@ -3139,9 +3144,21 @@ function ctrlReasonerTick(dt) {
   }
 
   /* PERCEIVE */
+  /* ---- STICK MEMORY: WHAT THE THUMB JUST SAID STAYS TRUE FOR A MOMENT ----
+     The aim and the hop target were computed from the LIVE stick only, so on the frame the thumb
+     came off, the reticle blinked out, the web aim snapped back to his facing and the hop target
+     vanished - the controller changed its mind about where you were pointing the instant you let
+     go. The last direction is kept for STICK_MEMORY and used as the aim while the thumb is off.
+     It is a MEMORY, not a hold: movement still reads the live stick (he stops when you stop), and
+     nothing fires from it - the auto edge-hop and the jump-pad hop both still require the stick
+     held, so a flick-and-lift cannot launch him at something he is no longer pointing at. */
+  if (stick.mag > 0.20) { R.stickDir = { x: stick.x, y: stick.y }; R.stickAt = timeNow; }
+  const stickRemembered = !!(R.stickDir && (timeNow - R.stickAt) < CTRL_CFG.STICK_MEMORY);
+  const aimStick = stick.mag > 0.18 ? stick : (stickRemembered ? R.stickDir : null);
+  const aimMag = aimStick ? Math.hypot(aimStick.x, aimStick.y) : 0;
   const webAim = ctrl.r.mag > 0.15
     ? { x: ctrl.r.x, y: -ctrl.r.y }
-    : (stick.mag > 0.18 ? { x: stick.x, y: -stick.y }
+    : (aimStick ? { x: aimStick.x, y: -aimStick.y }
       : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) });
   R.webNode = (ctrlHumanActive() || ctrl.r.mag > 0.15)
     ? ctrlPickWebNode(webAim, webReach(), true)
@@ -3149,9 +3166,9 @@ function ctrlReasonerTick(dt) {
   /* THE LEFT STICK'S HOP CONE IS A WALL CONE. If the thumb is pointing at the camera the jump is
      an air move, so there is nothing to hop ONTO and the cone must stay empty - otherwise the
      gold reticle promises a card that the lane choice is about to ignore. */
-  const hopWish = stick.mag > 0.20 ? ctrlSurfaceWishDir(stick.x, stick.y, V.norm(spider.up)) : null;
-  R.hopNode = (ctrlHumanActive() && stick.mag > 0.20 && !(hopWish && hopWish.z > CTRL_CFG.LANE_TOWARD_SCREEN))
-    ? ctrlPickWebNode({ x: stick.x, y: -stick.y }, CTRL_CFG.EDGE_HOP_MAX_RANGE)
+  const hopWish = aimMag > 0.20 ? ctrlSurfaceWishDir(aimStick.x, aimStick.y, V.norm(spider.up)) : null;
+  R.hopNode = (ctrlHumanActive() && aimMag > 0.20 && !(hopWish && hopWish.z > CTRL_CFG.LANE_TOWARD_SCREEN))
+    ? ctrlPickWebNode({ x: aimStick.x, y: -aimStick.y }, CTRL_CFG.EDGE_HOP_MAX_RANGE)
     : null;
   R.wallCard = spider.mode === 'jump' ? ctrlFindWallKick() : null;
 
@@ -10799,6 +10816,9 @@ window.__hunt = (v, idleSecs) => {
 /* the whole controller as numbers: the edge sensor, the decision it logged, and the pads */
 window.__ctl = () => ({
   human: ctrlHumanActive(), stickMag: +ctrl.l.mag.toFixed(2), aimMag: +ctrl.r.mag.toFixed(2),
+  /* the left stick's remembered direction and how long is left on it - the hysteresis in one line */
+  stickMem: ctrl.reasoner.stickDir ? { x: +ctrl.reasoner.stickDir.x.toFixed(2), y: +ctrl.reasoner.stickDir.y.toFixed(2),
+    age: +(timeNow - ctrl.reasoner.stickAt).toFixed(2), on: (timeNow - ctrl.reasoner.stickAt) < CTRL_CFG.STICK_MEMORY } : null,
   webNode: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null,
   hopNode: ctrl.reasoner.hopNode ? ctrl.reasoner.hopNode.id : null,
   edgeDist: +ctrl.reasoner.edgeDist.toFixed(0), nearBend: +ctrl.reasoner.nearBend.toFixed(2),
