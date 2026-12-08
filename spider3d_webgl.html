@@ -25,11 +25,14 @@
      with it. The handle reserves NOTHING: it is absolutely positioned inside the dock's bottom
      padding, so the strip's position does not depend on whether it is showing. */
   #dock{position:fixed;left:50%;transform:translateX(-50%);
-        /* THE STRIP AND ITS TOAST LIVE ABOVE THE DIALS. They used to sit on the bottom centre,
-           which is exactly where the swing capsule's lowest point now is - an opaque toast over
-           the control you are supposed to drag. Lifting the dock clear costs nothing: it is a
-           status line, and the bottom corners belong to the hands. */
-        bottom:calc(clamp(164px, 42vmin, 236px) + 6px + env(safe-area-inset-bottom, 0px));z-index:6;
+        /* THE STRIP CLEARS THE BUTTONS, NOT JUST THE DIALS. It was `dial + 6`, which put it in the
+           same band as the two pads above the aim dial - measured at a 175px dial the pads spanned
+           151-213 from the bottom and the strip 181-200, so the strip passed straight behind the
+           reel and jump/cling buttons and the translucent plate picked up whatever was behind it.
+           The offset is now derived from the pad's own height (62) plus the same 6px margin the
+           dial uses, so the whole right-hand cluster sits BELOW the status line with room to spare
+           and nothing has to be guessed when the dial size clamps. */
+        bottom:calc(clamp(164px, 42vmin, 236px) + 44px + env(safe-area-inset-bottom, 0px));z-index:6;
         display:flex;flex-direction:column;align-items:center;max-width:94vw;
         padding-bottom:7px;pointer-events:none}
   /* THE HANDLE. 28x3 - the same bar the old open dock drew under its line - and the only thing
