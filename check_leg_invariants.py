@@ -193,13 +193,33 @@ WEBGL_RULES = [
         'extra steps.',
     ),
     (
-        'the touch pads are real buttons, hidden until a finger is used',
-        'body.touch #pads{display:flex}',
+        'two sticks, two pads, and the aim picks what the line crosses',
+        'if (along < bestAlong) { bestAlong = along; bestPerp = perp; best = n; }',
         None,
-        'the pads carry the two verbs the keyboard already has - shoot or cut the web, and jump '
-        'or let go - and nothing else. They are buttons rather than drawn shapes because a 6px '
-        'miss on a phone is a missed jump, and the body.touch class is never set on a desktop, '
-        'so no circles sit over the shot there.',
+        'the right stick is a clock face around him and the web goes to the FIRST CARD THAT LINE '
+        'CROSSES - nearest-in-space picked whatever happened to be beside him, which is why the '
+        'web went sideways when the aim was straight down the wall. The sticks are elements at '
+        'their corners at all times, not only while held: a control that only appears once you '
+        'are already using it is a control nobody finds. The web pad is tap-fire, tap-again-cut, '
+        'hold-reel (240ms, because the tap has to be able to win), and jump sits beside it while '
+        'pressing into a lip still leaps him on its own.',
+    ),
+    (
+        'the web reels while the pad is held',
+        'if (k.manualReel) reel = Math.max(reel, 2600 * SP_S * sdt);',
+        None,
+        'hold asks for MORE reel than the automatic rate, never less, so letting go can only drop '
+        'back to what the AI would have chosen - it can never leave the rope doing something the '
+        'AI did not intend.',
+    ),
+    (
+        'jumping is a left-stick act, not a button',
+        'if (V.dot(hit.normal, spider.up) > 0.50) return;',
+        None,
+        'there is no jump pad. He leaps because the walk stick is still pressed when the shelf '
+        'runs out, and he leaps the way the stick points. The pill has no edge to fall off - '
+        'walking at a lip rolls him onto the front face - so the edge has to be read off the '
+        'surface: the point one step ahead turning more than ~60 degrees from the face under him.',
     ),
     (
         'the hand may steer, and a held direction is still only an intent',
