@@ -431,12 +431,23 @@ WEBGL_RULES = [
         'surface before the legs were drawn in through the turn.',
     ),
     (
-        'the card is solid under a drawn foot',
-        'if (rawClear < 0) foot = V.add(foot, V.mul(surfU, FOOT_MIN_CLEAR - rawClear));',
+        'the card is solid under a drawn foot - measured against the box, not the plane',
+        'const hit = closestPointOnBox(card, foot);',
         None,
         'every pose is hand-tuned, so one constant can always be a few units wrong at a seam. '
-        'This floor is measured against the pose own anchor point and guarantees the toe is never '
-        'drawn through the card, whatever the pose asks for.',
+        'This floor guarantees no drawn toe is ever INSIDE a card, whatever a pose asks for. '
+        'It has to be the box test: measured against the top plane, a leg deliberately splayed '
+        'out over the lip reads as clipping and gets fought by the floor.',
+    ),
+    (
+        'no emote freezes the feet in body space any more (rigidRoll)',
+        'const arc = cheerArc(u, em.dur, 0.34);',
+        'rigidRoll = true',
+        'rigidRoll captured the feet where they stood and then rebuilt them from the ROTATING '
+        'body basis, so a trick that turned the body swept those frozen feet through the card: '
+        'the backflip, the cartwheel and the spin feint all did it. A turning trick now holds '
+        'its legs in body space through the foot override instead, which is the same visual '
+        'without the collision.',
     ),
 ]
 
