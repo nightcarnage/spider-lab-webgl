@@ -80,11 +80,15 @@ WEBGL_RULES = [
     ),
     (
         'the card border is drawn geometry, not a baked texture stroke',
-        'const pushRing = (off, col) =>',
-        None,
-        'a 4-texel stroke blurs under LINEAR filtering, stretches over the rounded '
-        'shoulder and can never change colour, so an activated card has nothing crisp '
-        'to light up. The contour line is the border.',
+        'const pushRing = (off, col) => pushRingW(off, col,',
+        'ox.lineWidth = 4; ox.stroke();',
+        'the border used to be BOTH a ring and a four-texel stroke in the card texture. '
+        'The baked one was the one you could see, and the print stretches it over the '
+        'rolled shoulder so LINEAR filtering smeared it: a fat gold band from above, a '
+        'dim smudge face-on, and a different weight at every angle. The ring is the whole '
+        'border now, and it goes into the bone pass as a screen-space ribbon - GL cannot '
+        'widen a line past one device pixel, and that shader does no lighting, so it '
+        'draws a line the way the Canvas build does instead of shading a surface.',
     ),
     (
         'a landing activates the card it lands on',

@@ -4871,9 +4871,6 @@ function bakeNodeTextures() {
     rrPath(pad, pad, cw - pad * 2, ch - pad * 2, r);
     ox.fillStyle = 'rgba(9,19,24,0.97)';
     ox.fill();
-    ox.strokeStyle = col;
-    ox.lineWidth = 4;
-    ox.stroke();
 
     ox.save();
     ox.clip();
@@ -6510,11 +6507,11 @@ function drawNodesWebGL() {
       ba = 1.0;
     } else {
       br = gg[0] * 0.55 + 0.18; bgc = gg[1] * 0.55 + 0.19; bbc = gg[2] * 0.55 + 0.19;
-      ba = 0.34;
+      ba = 0.42;
     }
     if (prox > 0.01 && !hot) {
       br += (gg[0] - br) * prox * 0.55; bgc += (gg[1] - bgc) * prox * 0.55; bbc += (gg[2] - bbc) * prox * 0.55;
-      ba = Math.max(ba, 0.34 + 0.34 * prox);
+      ba = Math.max(ba, 0.42 + 0.32 * prox);
     }
     if (onIt > 0) ba = Math.max(ba, 0.55 + 0.25 * onIt);
     /* THE CARD UNDER THE CURSOR SAYS SO. Without this there is no way to tell a card
@@ -6527,18 +6524,42 @@ function drawNodesWebGL() {
       ba = Math.max(ba, 0.55 + 0.45 * act);
     }
     const prof = nodeSlabDims(a, b, dd);
+    /* ONE CRISP LINE ON THE SILHOUETTE, THE WAY THE CANVAS BUILD DRAWS A CARD.
+       The border used to be two things at once: this ring, and a four-texel stroke baked
+       into the card texture. The baked one was the one you could actually see - it is a
+       flat, unlit texel run, so it is the same colour from every angle - but the print
+       stretches it over the rolled shoulder and LINEAR filtering smears it, so its weight
+       wandered with the view: a solid gold band from above, a smudge face-on. That is the
+       band that read as a fat rim nobody liked. The stroke is gone from the texture; this
+       ring is the whole border now.
+       It sits where the Canvas build puts its stroke - on the card's outline, at the
+       crease where the wall meets the rolled shoulder - and it is a screen-space ribbon
+       rather than gl.LINES, because GL will not widen a line past one device pixel (0.8
+       of a CSS pixel at DPR 1.25, so its weight wandered with the pixel grid too). The
+       bone pass it goes into does no lighting in its shader: it draws a line, exactly as
+       ctx.stroke() does, instead of shading a surface. */
     const cz = WALL_Z + dd - prof.rho;
     const cpts = cardContour(a, b, rx, ry, 6);
     const ringAt = (off) => cpts.map(p => ({ x: bx + p.x + p.ux * off, y: by + p.y + p.uy * off, z: cz }));
-    const pushRing = (off, col) => {
+    const pushRingW = (off, col, halfPx) => {
       const r = ringAt(off);
-      for (let i = 0; i < r.length; i++) pushLine3(r[i], r[(i + 1) % r.length], col);
+      for (let i = 0; i < r.length; i++) {
+        const A2 = r[i], B2 = r[(i + 1) % r.length];
+        /* fill and stroke carry the same value, so the ribbon is one flat colour */
+        for (const sd of [0, 1, 2, 2, 1, 3]) {
+          boneVerts.push(
+            A2.x, A2.y, A2.z, B2.x, B2.y, B2.z, halfPx, halfPx, sd,
+            col[0], col[1], col[2], col[3], col[0], col[1], col[2], col[3]
+          );
+        }
+      }
     };
+    const pushRing = (off, col) => pushRingW(off, col, hovered ? 1.05 : 0.62);
     pushRing(2.6, [br, bgc, bbc, ba]);
     if (hovered) pushRing(6.5, [br, bgc, bbc, 0.55]);
     if (act > 0.05) {
-      pushRing(8, [br, bgc, bbc, ba * 0.45 * act]);
-      pushRing(15, [br, bgc, bbc, ba * 0.22 * act]);
+      pushRingW(8, [br, bgc, bbc, ba * 0.45 * act], 0.8);
+      pushRingW(15, [br, bgc, bbc, ba * 0.22 * act], 0.9);
     }
     /* a soft halo behind the card when it is hot, as the Canvas build has: it only
        shows around the silhouette, because depth keeps it out from behind the face */
