@@ -18,20 +18,16 @@
             -webkit-user-select:none;user-select:none}
   #glc{display:block;position:fixed;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
   #hud{display:block;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
-  /* THE STATUS IS A DOCK AT THE BOTTOM EDGE. It used to sit under the buttons, which on a phone
-     ate the top of the shot; at the bottom it costs nothing and the tab brings it back. One line
-     only - the dock is a status line, not a transcript. */
+  /* THE STATUS IS A DOCK AT THE BOTTOM EDGE, AND IT IS THE ONLY THING DOWN THERE.
+     There used to be a chip beside the strip - "▴ status", which folded into a notch when the
+     strip was open - and it cost a row of height under the line, so the line was never really on
+     the bottom edge and every pixel of it was scene. The strip is a DEV READOUT: it is for us,
+     not for the player. So the strip is the whole dock, it sits on the bottom edge, and the
+     control that used to bring it back is gone. window.__dock(true|false) is the switch, which is
+     where a dev-only control belongs. One line only - the dock is a status line, not a transcript. */
   #dock{position:fixed;left:50%;transform:translateX(-50%);
-        bottom:calc(4px + env(safe-area-inset-bottom, 0px));z-index:6;
+        bottom:calc(2px + env(safe-area-inset-bottom, 0px));z-index:6;
         display:flex;flex-direction:column;align-items:center;max-width:94vw;pointer-events:none}
-  /* OPEN: A NOTCH, NOT A CONTROL. Just a short line centred under the box, the way a drawer shows
-     it can be pushed back in. It costs no height, covers no text, and the box itself is the tap
-     target - tapping the chip hides it again. */
-  #dock.open #docktab{position:absolute;left:50%;transform:translateX(-50%);bottom:-3px;
-                      width:28px;height:3px;padding:0;margin:0;border:0;border-radius:2px;
-                      background:rgba(150,255,220,.60);box-shadow:0 0 8px rgba(60,220,170,.40);
-                      font-size:0;line-height:0;overflow:hidden;letter-spacing:0;opacity:1}
-  #dock.open #status{pointer-events:auto;cursor:pointer}
   /* the strip: 10px type, 2px of padding, and a .22 plate. It is a status line, not a panel -
      every pixel of height it holds is a pixel of scene it takes. */
   #status{max-width:min(780px, 90vw);text-align:center;
@@ -44,15 +40,6 @@
           text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 6px rgba(0,0,0,.55);
           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #status.closed{display:none}
-  /* the tab IS the dock affordance: a small line with an arrow that says which way it moves.
-     It has to be findable on a phone over a black scene, so it is brighter than the chip. */
-  #docktab{pointer-events:auto;margin-top:2px;font:9px/1 ui-monospace,SFMono-Regular,Consolas,monospace;
-           color:#b6ffe8;background:rgba(10,26,24,.30);border:1px solid rgba(125,255,207,.40);
-           border-radius:999px;padding:3px 16px;cursor:pointer;letter-spacing:.14em;opacity:.9;
-           backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
-           text-shadow:0 1px 2px rgba(0,0,0,.95);
-           box-shadow:0 0 12px rgba(60,220,170,.18)}
-  #docktab:hover{opacity:1;border-color:rgba(160,255,225,.9)}
   #toast{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:8px;
          max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
          font:11px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em;
@@ -88,7 +75,6 @@
 <div id="dock">
   <div id="toast"></div>
   <div id="status">oracle: initializing…</div>
-  <button id="docktab" title="show or hide the oracle status">▴ status</button>
 </div>
 <div id="bar">
   <button id="teachbtn" title="the whole sys MCU, taught: intro, 6 acts, 13 gated tests">teach</button>
@@ -7132,41 +7118,22 @@ function syncCamButtons() {
 }
 
 /* ---------------- the status dock ----------------
-   Bottom edge, ONE line, collapsible. On a phone the chip used to sit under the buttons and ate
-   the top of the shot; at the bottom it costs nothing when closed, and the tab is always there
-   with an arrow saying which way it moves. teach and hunt open it, because those are the two
-   modes where the line is the reason to look. */
-let dockOpen = window.innerWidth > 700;
-let dockTimer = 0;
+   Bottom edge, ONE line, and it is the only thing down there.
+   The strip used to share the dock with a chip - "▴ status" that folded into a notch when the
+   strip was open - which reserved a row of height under the line and pushed the line up off the
+   bottom edge. The strip is a DEV READOUT: it is for us, not for the player. So the strip is the
+   whole dock, it sits on the bottom edge, and the control that used to bring it back is gone.
+   window.__dock(true|false) is the switch, which is where a dev-only control belongs. */
+let dockOpen = true;
 function setDock(open) {
   dockOpen = !!open;
-  const st = document.getElementById('status'), tab = document.getElementById('docktab'), dock = document.getElementById('dock');
-  if (dock) dock.classList.toggle('open', dockOpen);
+  const st = document.getElementById('status'), dock = document.getElementById('dock');
   if (st) st.classList.toggle('closed', !dockOpen);
-  /* AUTOHIDE. The strip is ambient: it shows itself and then gets out of the way. teach and hunt
-     close it outright, because during a lesson the same words are in the lesson bubble and the
-     strip is just furniture over the shot. */
-  if (dockTimer) { clearTimeout(dockTimer); dockTimer = 0; }
-  if (dockOpen) dockTimer = setTimeout(() => setDock(false), 10000);
-  if (tab) {
-    /* when the chip is open the tab is only the notch line: no text at all, so it cannot cover
-       the end of the status and there is nothing to misread as a second control */
-    tab.textContent = dockOpen ? '' : '▴ status';
-    tab.setAttribute('aria-expanded', String(dockOpen));
-    tab.title = dockOpen ? 'tap the status to hide it' : 'show the oracle status';
-  }
+  if (dock) dock.classList.toggle('open', dockOpen);
 }
-setDock(dockOpen);
-const dockTabEl = document.getElementById('docktab');
-if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); setDock(!dockOpen); });
-/* the chip is its own close button: when it is open it takes pointer events, and a tap drops it
-   back to the tab. That is what removes the need for a second row of controls. */
-{
-  const stEl = document.getElementById('status');
-  if (stEl) stEl.addEventListener('click', () => { if (dockOpen) setDock(false); });
-}
-if (teachBtn) teachBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
-if (huntBtn) huntBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
+setDock(true);
+if (teachBtn) teachBtn.addEventListener('click', () => { if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
+if (huntBtn) huntBtn.addEventListener('click', () => { if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
 if (camBtn) camBtn.addEventListener('click', () => { wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
 /* NO POSE BUTTON. The repertoire is the character now: 37 poses, and which one he does is a
    property of his mood rather than of a button. Every trigger - the perch beat, the landing
