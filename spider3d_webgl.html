@@ -1864,6 +1864,12 @@ function brainChoosePerchAction(node) {
 const CTRL_CFG = {
   AI_RESUME_DELAY: 1.6, COYOTE_TIME: 0.13, JUMP_BUFFER: 0.16,
   WALK_SPEED: 240, SPRINT_SPEED: 520,
+  /* ---- SLINGSHOT AIM ----
+     True: the aim ring works like a slingshot - pull the band BACK and the stone goes the other
+     way, so the thumb's offset is negated before it becomes a target. False: direct aiming, the
+     thumb points where the web goes. One switch, because the negation lives in exactly one place
+     (the reasoner's webAim) and everything downstream reads that one aim. */
+  AIM_SLINGSHOT: true,
   /* HOW LONG THE LEFT STICK'S LAST DIRECTION IS REMEMBERED after the thumb comes off it. A target
      that is only computed while the stick is down has no hysteresis - see the perceive block in
      ctrlReasonerTick. */
@@ -3349,9 +3355,17 @@ function ctrlReasonerTick(dt) {
      lands the right stick is at rest, and without this the aim it was holding a moment ago was
      simply gone. Gated on ctrlHumanActive() so the AI never inherits a latched human aim. */
   const dialAim = (ctrl.r.aim && ctrl.r.mag <= 0.15 && ctrlHumanActive()) ? ctrl.r.aim : null;
+  /* ---- SLINGSHOT AIM ----
+     The ring aims the shot the way a slingshot does: you pull the band BACK and the stone goes the
+     other way, so the thumb's offset is NEGATED once, here, and everything downstream reads one
+     aim instead of three that agree by luck - the reticle, the reasoner's web ballot, the marker
+     inside the ring and the short tick in the HUD. The PUCK still follows the finger, because that
+     is the band being pulled: only where the shot goes is inverted.
+     Flip CTRL_CFG.AIM_SLINGSHOT back to false for direct aiming; nothing else has to change. */
+  const AIM_SIGN = CTRL_CFG.AIM_SLINGSHOT ? -1 : 1;
   const webAim = ctrl.r.mag > 0.15
-    ? { x: ctrl.r.x, y: -ctrl.r.y }
-    : dialAim ? { x: dialAim.x, y: -dialAim.y }
+    ? { x: AIM_SIGN * ctrl.r.x, y: -AIM_SIGN * ctrl.r.y }
+    : dialAim ? { x: AIM_SIGN * dialAim.x, y: -AIM_SIGN * dialAim.y }
     : (aimStick ? { x: aimStick.x, y: -aimStick.y }
       : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) });
   R.webNode = (ctrlHumanActive() || ctrl.r.mag > 0.15)
@@ -10744,17 +10758,19 @@ function resetStickR() {
 /* WHAT A TAP FIRES AT. A tap has no direction of its own, so it takes the lock the reasoner
    already holds, and the same left-stick / facing fallback the pad used. */
 function webTargetNow(aimDir) {
-  if (aimDir) return ctrlPickWebNode(aimDir, webReach(), true);
+  if (aimDir) return ctrlPickWebNode(V.mul(aimDir, CTRL_CFG.AIM_SLINGSHOT ? -1 : 1), webReach(), true);
   /* THE THUMB'S LAST WORD BEATS THE TICK'S. The reasoner's lock already honours the latched aim,
      but it is a frame behind and it is null before anyone has touched anything; asking here means
      the press fires where the thumb pointed regardless of when the tick last ran. */
   if (ctrl.r.aim) {
-    const n = ctrlPickWebNode({ x: ctrl.r.aim.x, y: -ctrl.r.aim.y }, webReach(), true);
+    const k = CTRL_CFG.AIM_SLINGSHOT ? -1 : 1;
+    const n = ctrlPickWebNode({ x: k * ctrl.r.aim.x, y: -k * ctrl.r.aim.y }, webReach(), true);
     if (n) return n;
   }
   if (ctrl.reasoner.webNode) return ctrl.reasoner.webNode;
   const st = ctrlStickCombined();
-  const dir = st.mag > 0.18 ? { x: st.x, y: -st.y }
+  const k2 = CTRL_CFG.AIM_SLINGSHOT ? -1 : 1;
+  const dir = st.mag > 0.18 ? { x: k2 * st.x, y: -k2 * st.y }
     : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) };
   return ctrlPickWebNode(dir, webReach(), true);
 }
@@ -11287,13 +11303,16 @@ function drawTouchHUD() {
   const sp = cam.proj(spider.pos);
   /* A SHORT TICK ALWAYS ANSWERS THE STICK. The reticle only exists once a card has been found;
      this draws from the body in the direction he is pointing on every frame the stick is off
-     centre, so the thumb has feedback even when there is nothing in the cone to lock. */
+     centre, so the thumb has feedback even when there is nothing in the cone to lock.
+     IT POINTS WHERE THE WEB WILL GO, not where the thumb is. Under slingshot aim those are
+     opposite, and a marker that drew the thumb would be telling the player the wrong thing. */
   if (ctrl.r.mag > 0.14 && sp) {
+    const tickSign = CTRL_CFG.AIM_SLINGSHOT ? -1 : 1;
     ctx.save();
     ctx.strokeStyle = 'rgba(130,255,215,0.50)'; ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(sp.x, sp.y);
-    ctx.lineTo(sp.x + ctrl.r.x * 110, sp.y + ctrl.r.y * 110);
+    ctx.lineTo(sp.x + tickSign * ctrl.r.x * 110, sp.y + tickSign * ctrl.r.y * 110);
     ctx.stroke();
     ctx.restore();
   }
@@ -11772,7 +11791,9 @@ window.__sfx = (what) => {
 window.__dock = (v) => { if (v !== undefined) setDock(v); return { open: dockOpen, hidden: document.getElementById('status').classList.contains('closed') }; };
 /* what the right stick is pointing at, and what the lock actually resolved to - the one number
    that says the aim is intersecting a card rather than grabbing the nearest one */
-window.__aim = () => ({ dir: ctrl.r.mag > 0.12 ? { x: ctrl.r.x, y: ctrl.r.y } : null, node: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null, mag: +(ctrl.r.mag || 0).toFixed(2) });
+window.__aim = () => ({ dir: ctrl.r.mag > 0.12 ? { x: ctrl.r.x, y: ctrl.r.y } : null, slingshot: !!CTRL_CFG.AIM_SLINGSHOT, node: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null, mag: +(ctrl.r.mag || 0).toFixed(2) });
+/* A/B the aim mode from the console without editing the file - __sling(false) is direct aiming. */
+window.__sling = (on) => { if (on !== undefined) CTRL_CFG.AIM_SLINGSHOT = !!on; return CTRL_CFG.AIM_SLINGSHOT; };
 /* the dial's gesture, raw: which state the thumb is in and whether it has travelled far enough to
    count as an aim. Separate from __aim because those two disagree for the whole first 170ms, and
    that disagreement is the whole point of the pending state. */
