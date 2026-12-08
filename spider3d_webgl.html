@@ -26,16 +26,21 @@
         display:flex;flex-direction:column;align-items:center;max-width:94vw;pointer-events:none}
   #status{max-width:min(1100px, 94vw);text-align:center;
           font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
-          color:#8fffd9;background:rgba(6,14,16,.86);border:1px solid rgba(110,240,196,.28);
+          color:#8fffd9;background:rgba(6,14,16,.40);border:1px solid rgba(110,240,196,.24);
           padding:5px 12px;border-radius:6px;pointer-events:none;letter-spacing:.05em;
-          backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
+          backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+          /* the panel is glass now, so the TEXT carries its own contrast - a shadow costs no
+             opacity and keeps the line readable when a bright card label passes behind it */
+          text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 6px rgba(0,0,0,.55);
           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #status.closed{display:none}
   /* the tab IS the dock affordance: a small line with an arrow that says which way it moves.
      It has to be findable on a phone over a black scene, so it is brighter than the chip. */
   #docktab{pointer-events:auto;margin-top:3px;font:10px/1 ui-monospace,SFMono-Regular,Consolas,monospace;
-           color:#b6ffe8;background:rgba(10,26,24,.94);border:1px solid rgba(125,255,207,.55);
+           color:#b6ffe8;background:rgba(10,26,24,.40);border:1px solid rgba(125,255,207,.55);
            border-radius:999px;padding:4px 22px;cursor:pointer;letter-spacing:.16em;opacity:.95;
+           backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+           text-shadow:0 1px 2px rgba(0,0,0,.95);
            box-shadow:0 0 12px rgba(60,220,170,.18)}
   #docktab:hover{opacity:1;border-color:rgba(160,255,225,.9)}
   #toast{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:8px;
@@ -47,17 +52,20 @@
   #err{display:none;position:fixed;inset:0 0 auto 0;background:#3a0d12;color:#ff9aa6;
        font:12px/1.5 ui-monospace,monospace;padding:6px 10px;z-index:9;white-space:pre-wrap}
   /* ALPHA BLENDED, NOT SOLID. The bar and its buttons were .86-.92, which reads as black slabs
-     over the scene. They are now around a half: enough that the cards and the grid show through,
-     with a blur behind the text so it stays legible over a bright card. */
+     over the scene. They are now glass - around a quarter - with a heavier blur behind them so
+     the text still holds over a bright card. THE LESSON BUBBLE IS DELIBERATELY NOT IN THIS SET:
+     it is drawn on the HUD canvas and keeps its own solid plate, because that text is the one
+     thing on screen you are meant to read. */
   #bar{position:fixed;left:50%;transform:translateX(-50%);top:calc(12px + env(safe-area-inset-top, 0px));z-index:7;display:flex;align-items:center;
-       gap:10px;padding:7px 10px;border-radius:10px;background:rgba(6,12,14,.34);
-       border:1px solid rgba(110,240,196,.30);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+       gap:10px;padding:7px 10px;border-radius:10px;background:rgba(6,12,14,.20);
+       border:1px solid rgba(110,240,196,.26);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
        font:11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#8fffd9;letter-spacing:.06em}
-  #bar button{font:11px ui-monospace,monospace;color:#a8ffe0;background:rgba(12,30,26,.48);
-       border:1px solid rgba(110,240,196,.42);border-radius:4px;padding:6px 14px;cursor:pointer;letter-spacing:.06em;
-       min-width:74px;text-align:center;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
-  #bar button:hover{background:rgba(20,44,38,.64);border-color:rgba(150,255,220,.8)}
-  #bar button.on{background:rgba(34,84,68,.60);border-color:rgba(160,255,225,.9);color:#e6fff6}
+  #bar button{font:11px ui-monospace,monospace;color:#b6ffe8;background:rgba(12,30,26,.26);
+       border:1px solid rgba(110,240,196,.38);border-radius:4px;padding:6px 14px;cursor:pointer;letter-spacing:.06em;
+       min-width:74px;text-align:center;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+       text-shadow:0 1px 2px rgba(0,0,0,.95)}
+  #bar button:hover{background:rgba(20,44,38,.40);border-color:rgba(150,255,220,.8)}
+  #bar button.on{background:rgba(34,84,68,.42);border-color:rgba(160,255,225,.9);color:#e6fff6}
   @media (max-width: 700px), (orientation: portrait) {
     #status{max-width:94vw;font-size:10px}
     #bar{padding:6px 8px;gap:7px}
