@@ -1640,7 +1640,7 @@ const CTRL_CFG = {
   WALK_SPEED: 240, SPRINT_SPEED: 520,
   PERCH_TURN_RATE: 10.5, FLOOR_TURN_RATE: 11.5,
   AIR_DRIFT_ACCEL: 1900, AIR_MAX_X: 1650,
-  SWING_PUMP: 1750, SWING_REEL_RATE: 2600,
+  SWING_PUMP: 2900, SWING_REEL_RATE: 2600,
   EDGE_ANTICIPATE_DIST: 180, EDGE_CREST_DIST: 65,
   EDGE_HOP_HOLD: 0.11, EDGE_HOP_MAX_RANGE: 3600,
   WRAP_COOLDOWN: 0.22, WALL_KICK_DIST: 135,
@@ -4629,7 +4629,7 @@ function step(dt, time) {
      align*align. */
   ctrlReasonerTick(dt);
   landingRollTick(dt);
-  dialTick();
+  dialTick(dt);
   /* SLOW-MO HAS AN OWNER. Only the aim legitimately holds the sim below 1x, and only while a
      stick is actually held; every other thing that sets timeScale (the sunburst, the neo, an
      emote) clears it on the way out. Nothing enforced that, so a state that forgot to clear it
@@ -5795,6 +5795,23 @@ function step(dt, time) {
       let latched = false;
       const hasMoreHops = k.chain.length > 0;
       const swingPlaneZ = WALL_Z + BOX_HD + STAND + (hasMoreHops ? 70 : 32);
+      /* WHICH WAY TO PUSH. The rope gives the tangent and the stroke decides which way along it to
+         go. The old version gated the pump on the body already moving (speed > 80) because a
+         tangent-along-travel is undefined at rest - so a spider HANGING STILL could never start
+         swinging, which is the one case the control had to work. Measured complaint: sitting at
+         rest, the swing did nothing. Now the tie is broken by the stick, or by the direction the
+         tube was swiped, and gravity does the rest. */
+      const pumpDir = (wantX) => {
+        const rx = spider.pos.x - k.anchor.x, ry = spider.pos.y - k.anchor.y;
+        const rl = Math.hypot(rx, ry) || 1;
+        let tx = -ry / rl, ty = rx / rl;
+        const spd2 = Math.hypot(spider.vel.x, spider.vel.y);
+        const sign = spd2 > 90
+          ? (Math.sign(spider.vel.x * tx + spider.vel.y * ty) || 1)
+          : (Math.sign(wantX * tx) || (wantX ? Math.sign(wantX) : 1));
+        if (sign < 0) { tx = -tx; ty = -ty; }
+        return { tx, ty, spd: spd2 };
+      };
 
       for (let s = 0; s < SUBS; s++) {
         spider.vel.y -= GRAVITY * sdt;
@@ -5831,18 +5848,15 @@ function step(dt, time) {
                goes in TANGENTIALLY, so |st.x| is the size of the stroke and the pendulum itself
                supplies the direction: any left-right rhythm builds the arc, and the game does the
                timing a thumb cannot. */
-            const spd2 = Math.hypot(spider.vel.x, spider.vel.y);
-            if (spd2 > 80) {
-              /* AND IT TAPERS AT THE SWING'S OWN CEILING. Without this a steady rhythm adds energy
-                 for ever - measured at 19,823 u/s from four swipes a second - because there is no
-                 drag term strong enough to balance a pump that never stops pushing. The pendulum
-                 tops out near the same 3,200 the rest of the swing code already treats as its
-                 limit, and the approach is smooth rather than a wall. */
-              const taper = clamp(1 - spd2 / 3200, 0, 1);
-              const mag = Math.abs(st.x) * CTRL_CFG.SWING_PUMP * taper;
-              spider.vel.x += (spider.vel.x / spd2) * mag * sdt;
-              spider.vel.y += (spider.vel.y / spd2) * mag * sdt;
-            }
+            const d = pumpDir(st.x);
+            /* AND IT TAPERS AT THE SWING'S OWN CEILING. Without this a steady rhythm adds energy
+               for ever - measured at 19,823 u/s from four swipes a second - because there is no
+               drag term strong enough to balance a pump that never stops pushing. The pendulum
+               tops out near the same 3,200 the rest of the swing code already treats as its
+               limit, and the approach is smooth rather than a wall. */
+            const mag = Math.abs(st.x) * CTRL_CFG.SWING_PUMP * clamp(1 - d.spd / 3200, 0, 1);
+            spider.vel.x += d.tx * mag * sdt;
+            spider.vel.y += d.ty * mag * sdt;
             /* A ZIP OWNS THE ROPE. Pushing the stick while the pad is held used to PAY OUT, which
                fought the reel the same thumb was asking for — so a zip with any stick input went
                nowhere, and the harder you pushed the slower it got. While reeling, or while a cling
@@ -5870,21 +5884,19 @@ function step(dt, time) {
            it can only ever ADD to the arc, and scaled by the surge a fast swipe earned. Outside the
            goal-tangent test above, because the pump must not switch itself off when he happens to
            be passing under the anchor. */
+        /* THE SURGE IS A FUNCTION OF TIME, NOT AN EVENT. Its size comes from the stroke rate, but
+           it ATTACKS over 90ms and REPAYS over 1.4s - so a fast swipe lends him mass for as long as
+           the stroke lasts and a little after, which is what "heavier for that duration" means. It
+           is owned here, once per frame, rather than in the pointer handler: an event only fires
+           when the finger moves, so a held-still thumb would have kept whatever mass it last had. */
         if (k.arcPump > 1) {
-          const spd3 = Math.hypot(spider.vel.x, spider.vel.y);
-          if (spd3 > 80) {
-            const taper = clamp(1 - spd3 / 3200, 0, 1);   /* same ceiling as the stick's pump */
-            const mag = k.arcPump * (k.arcMass || 1) * taper;
-            spider.vel.x += (spider.vel.x / spd3) * mag * sdt;
-            spider.vel.y += (spider.vel.y / spd3) * mag * sdt;
-          }
+          const d = pumpDir(arcDrag.dirX || 1);
+          const mag = k.arcPump * (k.arcMass || 1) * clamp(1 - d.spd / 3200, 0, 1);
+          spider.vel.x += d.tx * mag * sdt;
+          spider.vel.y += d.ty * mag * sdt;
           k.arcPump *= Math.exp(-0.9 * sdt);
         }
-        /* THE MASS SURGE COMES BACK DOWN. A fast swipe lends him mass for the stroke it covers,
-           and the loan is repaid over about a second and a half. It is confined to the swing:
-           gravity and every terminal speed are untouched, so an untethered fall is still a
-           spider drifting down and never a rock. */
-        if (k.arcMass && k.arcMass > 1.001) k.arcMass += (1 - k.arcMass) * Math.min(1, sdt * 1.6);
+        /* the surge is integrated per frame in dialTick, not per event - see there */
         spider.vel.z += (swingPlaneZ - spider.pos.z) * 18 * sdt; spider.vel.z *= Math.exp(-5.5 * sdt);
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt; spider.pos.z += spider.vel.z * sdt;
 
@@ -9215,7 +9227,7 @@ if (arcPerfect) {
    left-to-right walk across the bottom of the arc, exactly as a real pump works. Slow stroke, small
    push; fast stroke, big push; stop, and the push decays. It stays one-dimensional, so the up/down
    slip that bleeds a joystick pendulum cannot happen here at all. */
-const arcDrag = { id: null, last: 0, t: 0, q: 0, rate: 0 };
+const arcDrag = { id: null, last: 0, t: 0, q: 0, rate: 0, dirX: 1 };
 function arcQ(px, py) {
   if (!dialEl) return 0;
   const r = dialEl.getBoundingClientRect();
@@ -9246,14 +9258,13 @@ if (arcHit && dialEl) {
        is about as fast as a thumb goes; 900 units of acceleration per tube-per-second puts a hard
        stroke at roughly five times the swing's own autopilot pump, and a lazy one at about one. */
     arcDrag.rate = Math.abs(q - arcDrag.last) / dtm;
+    /* WHICH WAY THE SWIPE WENT, KEPT. Along the bottom of the tube q grows to the right, so the
+       sign of dq is the stroke's direction in world x - the only thing that can start a swing from
+       a dead hang, where there is no travel to be tangential to yet. */
+    if (Math.abs(q - arcDrag.last) > 0.004) arcDrag.dirX = Math.sign(q - arcDrag.last);
     arcDrag.last = q; arcDrag.t = now; arcDrag.q = q;
     if (spider.mode === 'silk' && spider.silk) {
       spider.silk.arcPump = clamp(arcDrag.rate * 900, 0, 5200);
-      /* THE SURGE. Speed of the thumb over the tube, not how far it has travelled and not from
-         where - any starting point on the arc works - because that is what a swing-set pump is:
-         the same stroke, done harder. Up to +1.2x effective mass for the duration and it decays
-         back to 1 on its own. His actual mass never changes. */
-      spider.silk.arcMass = 1 + clamp(arcDrag.rate * 0.42, 0, 1.2);
     }
   });
   const arcEnd = (e) => {
@@ -9266,7 +9277,8 @@ if (arcHit && dialEl) {
   arcHit.addEventListener('pointercancel', arcEnd);
 }
 const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null };
-function dialTick() {
+function dialTick(dt) {
+  const frameDt = Math.max(0.001, Math.min(0.05, dt || 0.016));
   if (!dialEl) return;
   const live = spider.mode === 'silk' && spider.silk && !webReleased(spider.silk);
   /* 1. THE AIM ARROW, ON THE DIAL THAT AIMS. It points at ctrl.reasoner.webNode - the exact node
@@ -9294,6 +9306,19 @@ function dialTick() {
         sits wherever that finger is, and when the finger lifts it walks back to the left cap. The
         colour carries the stroke rate instead, so a fast pull reads bright and a lazy one dim -
         that is the whole feedback loop for "faster thumb, more momentum". */
+  /* 1b. THE SURGE, INTEGRATED IN TIME. The stroke rate is decayed when the thumb goes quiet (no
+        pointermove arrives for 90ms) and then the mass attacks fast and repays slowly, so the
+        boost lasts for the DURATION of the stroke and a beat after - a held-still finger stops
+        earning it instead of banking the last value. */
+  if (arcDrag.id === null || performance.now() - arcDrag.t > 90) {
+    arcDrag.rate *= Math.exp(-frameDt / (arcDrag.id === null ? 0.16 : 0.10));
+  }
+  if (spider.silk) {
+    const kk = spider.silk;
+    const target = 1 + clamp(arcDrag.rate * 0.42, 0, 1.2);
+    const tau = target > (kk.arcMass || 1) ? 0.09 : 1.4;
+    kk.arcMass = (kk.arcMass || 1) + (target - (kk.arcMass || 1)) * Math.min(1, frameDt / tau);
+  }
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {
       dialCache.thumb *= 0.90;                    /* the control relaxes back to its rest position */
