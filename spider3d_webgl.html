@@ -1959,6 +1959,18 @@ function airRigEnter(launchUp, launchFwd, vel, opts) {
 /* WHAT THE HANDS ARE ASKING FOR, in the air. Pitch and yaw are the LEFT stick. Roll is Q/E, or the
    right stick when it is not being used to aim - one thumb, two jobs, disambiguated by whether
    there is a card in the cone. Starburst is X, or holding jump once the dodge is spent. */
+/* A THUMB NEEDS A MID-RANGE. The stick was wired straight into the torque demand, so a 30%
+   deflection asked for 30% of a 1.8-turn-per-second ceiling - and a 1.8-turn-per-second ceiling
+   is not something you land. The curve keeps full authority at the rim (a slam is still a slam)
+   and takes the top off the first third, which is where the changes of mind happen. Keys give a
+   clean +/-1, which the curve passes through untouched, so the keyboard stays digital.
+   Called with the same argument as the raw value everywhere else, so nothing downstream changes
+   its meaning: cmd.pitch is still "how much flip does the hand want", just not linearly. */
+function airCurl(v) {
+  const a = Math.abs(v);
+  if (a <= 1e-4) return 0;
+  return Math.sign(v) * (0.58 * a + 0.42 * a * a);
+}
 function airSampleInput() {
   const st = ctrlStickCombined();
   const k = ctrl.keys;
@@ -1971,9 +1983,9 @@ function airSampleInput() {
      button has been RELEASED since the dodge, so it is a second, deliberate press. */
   if (!ctrl.jump.down) airRig.starArmed = true;
   return {
-    pitch: st.y,          /* stick up = nose down (front flip), stick down = nose up (backflip) */
-    yaw: -st.x,           /* stick right = turn right */
-    roll: clamp(roll, -1, 1),
+    pitch: airCurl(st.y),   /* stick up = nose down (front flip), stick down = nose up (backflip) */
+    yaw: airCurl(-st.x),    /* stick right = turn right */
+    roll: airCurl(clamp(roll, -1, 1)),
     starActive: !!starActive,
     moveMag: st.mag
   };
@@ -2313,6 +2325,7 @@ function landingRollWant() {
 }
 function landingRollTick(dt) {
   spider.impactT = Math.max(0, (spider.impactT || 0) - dt * 4.5);
+  spider.clingCd = Math.max(0, (spider.clingCd || 0) - dt);
   if (landBlend.t < landBlend.dur + 1) landBlend.t += dt;
   const r = spider.roll;
   if (!r) return;
@@ -5290,7 +5303,19 @@ function step(dt, time) {
             if (V.dist(spider.pos, snap) < STAND * 3.4) {
               latchOntoNode(j.node, snap, { x: 0, y: 0, z: 1 });
             } else if (spider.safety && spider.safety.node) {
-              if (!beginDragline(spider.safety.node)) j.missed = true;
+              /* A MISS IS ALSO A CHANCE TO CLING. The dragline is the safe answer - it always
+                 works, because it was laid on the way out - but it reads as a rescue, and a
+                 machine that only ever catches its own safety line never shows the one verb
+                 that makes this game look deliberate. ctrlCling scores every card near him by
+                 distance AND by how far along his own velocity it sits, so a miss can become a
+                 grab at the card he was actually travelling toward.
+                 BOUNDED BY A COOLDOWN, because the failure mode is obvious: a card the solver
+                 cannot land would be re-chosen every frame he spends missing it, and the spider
+                 would look like it was arguing with itself. */
+              if (!(spider.clingCd > 0) && ctrlCling()) {
+                spider.clingCd = 0.9;
+                landed = true;
+              } else if (!beginDragline(spider.safety.node)) j.missed = true;
             } else {
               /* HE FALLS. landOnGround() teleports to the floor height, so calling it
                  from up here dropped him from y=9570 to y=-5146 in a single frame -
@@ -5300,7 +5325,15 @@ function step(dt, time) {
               j.missed = true;
             }
           }
-        } else landOnGround(spider.pos.x, spider.pos.z);
+        } else {
+          /* A JUMP WITH NO CARD HAS NO LANDING TO DRESS. This read landOnGround(spider.pos)
+             outright, and landOnGround() SNAPS to FLOOR_Y + STAND - so a launch that went
+             nowhere near the floor was delivered to it in one frame. The soak recorder caught
+             exactly one of these per run at 5,421 units: he was at wall height, and then he
+             was standing on the ground with no fall in between. Marking it missed lets the
+             floor check in the substep do it when he actually gets there. */
+          j.missed = true;
+        }
       }
     }
   }
