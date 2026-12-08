@@ -123,22 +123,27 @@
               mask:radial-gradient(closest-side, transparent 0 48%, #000 48.5% 60%, transparent 60.5%)}
   /* THE DIAL IS THE SMALLER CIRCLE. The swing capsule has to live OUTSIDE it - that is the shape
      of the design - so the bezel sits at 64-66% of the box and everything else moves in. */
-  #dial-rings{background:
-      radial-gradient(closest-side, transparent 0 42%, rgba(120,246,210,.30) 42.5% 44%, transparent 44.5%),
-      radial-gradient(closest-side, transparent 0 63.4%, rgba(120,246,210,.62) 64% 65.6%, transparent 66.2%)}
-  #rt-rings{background:
-      radial-gradient(closest-side, transparent 0 42%, rgba(120,246,210,.30) 42.5% 44%, transparent 44.5%),
-      radial-gradient(closest-side, transparent 0 63.4%, rgba(120,246,210,.62) 64% 65.6%, transparent 66.2%)}
+  /* EVERY RING HERE IS A BORDERED BOX, NOT A GRADIENT BAND. A radial-gradient ring is only
+     concentric with the rest of the cluster if the raster agrees with the layout to the pixel,
+     and a bordered circle centred by inset agrees by construction. That is exactly what the eye
+     caught: the white ring and the ring just outside it had two different centres. The outer
+     band is gone with it - the stick's own border is already that circle, so it was a second
+     ring a third of a pixel off the first. */
+  #dial-rings::before, #rt-rings::before{content:'';position:absolute;inset:28%;
+      box-sizing:border-box;border-radius:50%;border:1.5px solid rgba(120,246,210,.34)}
   /* NO FOG. The blurred glass disc and the soft glow washed the whole cluster out; this is hard
      edges and flat translucent fills, so it stays crisp at any scale. */
   #dial-core{background:radial-gradient(closest-side,
       rgba(170,255,232,.72) 0 11%, rgba(52,206,158,.30) 12% 26%, transparent 27%)}
-  #dial-core::after{content:'';position:absolute;left:50%;top:50%;width:34%;height:34%;
-      margin:-17% 0 0 -17%;border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
+  /* BORDER-BOX, OR THE BORDER IS NOT COUNTED IN THE 34%. A content-box pseudo-element with a
+     border is 3.2px wider than the percentage says and its margins are 1.6px short at each edge,
+     so the ring lands 1.6px right and down of the disc it is supposed to sit inside. */
+  #dial-core::after{content:'';position:absolute;inset:33%;box-sizing:border-box;
+      border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
   #rt-core{background:radial-gradient(closest-side,
       rgba(170,255,232,.72) 0 11%, rgba(52,206,158,.30) 12% 26%, transparent 27%)}
-  #rt-core::after{content:'';position:absolute;left:50%;top:50%;width:34%;height:34%;
-      margin:-17% 0 0 -17%;border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
+  #rt-core::after{content:'';position:absolute;inset:33%;box-sizing:border-box;
+      border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
   #dial-chev{position:absolute;left:50%;bottom:27%;transform:translateX(-50%);
       font:700 clamp(11px,2.7vmin,15px) ui-monospace,SFMono-Regular,Consolas,monospace;line-height:1;
       color:rgba(130,255,215,.50);pointer-events:none}
