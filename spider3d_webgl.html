@@ -1725,6 +1725,9 @@ const SWING_FUN = {
   WHIP_ETA: 0.38,                         /* radial fall energy redirected tangentially */
   SLIDE_PUMP: 5200,                       /* a thumb at the far cap feeds this much drive */
   SLIDE_HANDICAP: 1.00,                   /* ... and this scales the whole slider, for tuning */
+  SLIDE_RATE_REF: 3.0,                    /* tubes per second that count as one full-speed stroke */
+  SLIDE_RATE_BOOST: 0.90,                 /* ... and what that stroke is worth on top: 1.9x */
+  U_ABS_MAX: 2.6,                         /* headroom for the boost, above the 1.8 a still thumb gives */
   THETA_MAX: 1.75,                        /* the swing arc the phase dot is scaled to (~100deg) */
   WINDOW_RAD: 0.845,                      /* |theta| inside this is where the push kernel > 0.6 */
   WINDUP_T: 0.45,                         /* seconds of cock to a full release charge */
@@ -5995,13 +5998,14 @@ function step(dt, time) {
         }
         const rawSwipe = (Math.max(k.arcPump || 0, cockPump) > 1 ? (Math.max(k.arcPump || 0, cockPump) / 2200) * (arcDrag.dirX || 1) : 0)
                        + (Math.abs(st2.x) > 0.10 ? st2.x * 0.85 : 0);
-        const uAbs = clamp(Math.abs(rawSwipe), 0, 1.8);
+        const uAbs = clamp(Math.abs(rawSwipe), 0, SWING_FUN.U_ABS_MAX);
         /* 3b. THE SLIDER IS A POSITION, NOT A GESTURE. q is how far along the tube the thumb is,
                and it maps LINEARLY onto both numbers the swing cares about: drive (speed) and
                virtual mass (weight). Half the tube is half the push and half the weight, which is
                the one thing a 2D control on a 3D swing needs - a rate says nothing about where you
                are holding it, so the same gesture was a different swing every time. */
         const slideQ = clamp(k.slide || 0, 0, 1);
+        const slideBoost = clamp(k.slideBoost || 1, 1, 2.5);
         /* 4. THE BOTTOM IS WHERE THE PUSH COUNTS - a child kicks through the trough and coasts
                through the peaks, and the kernel is that shape. */
         const W = 0.25 + 0.75 * Math.exp(-(theta * theta) / (2 * SWING_FUN.SIGMA_THETA * SWING_FUN.SIGMA_THETA));
@@ -6015,8 +6019,8 @@ function step(dt, time) {
            thumb slightly rather than snapping, so the weight still ARRIVES - but where it arrives
            is the slider, not a rhythm. */
         if (slideQ > 0.01) {
-          const slideMass = 1 + (SWING_FUN.MASS_MAX - 1) * slideQ;
-          M += (slideMass - M) * clamp(6 * sdt, 0, 1);
+          const slideMass = 1 + (SWING_FUN.MASS_MAX - 1) * clamp(slideQ * slideBoost, 0, 1);
+          M += (slideMass - M) * clamp((6 + 5 * (slideBoost - 1)) * sdt, 0, 1);
         }
         M = clamp(M, 1, SWING_FUN.MASS_MAX);
         k.arcMass = M;
@@ -9515,13 +9519,18 @@ function dialTick(dt) {
      throttle feel foreign. Held down, the tube feeds a steady floor: press and he keeps pumping,
      swipe on top of it and you hit harder. Measured on a rig with a fixed 3000-unit line released
      from 28 degrees at rest: nothing, 29 deg; held at the floor, 64 deg and still climbing. */
-  /* THE SLIDER IS A POSITION, SO IT IS DRIVEN BY POSITION. While the thumb is on the tube the feed
-     is exactly where it sits - hold it two thirds of the way round and he gets two thirds of the
-     push - and when the thumb lifts the fill walks back to the cap and the push goes with it. */
+  /* THE SLIDER SETS THE VALUE, THE STROKE SETS THE GAIN. Position is the promise - park the thumb
+     two thirds of the way round and that is two thirds of the push - and thumb SPEED multiplies it,
+     so a hard sweep at the same place hits nearly twice as hard as a thumb resting there. Both feed
+     one number, and the resting value is still exactly linear in q. */
   if (spider.silk) {
     const qPos = clamp(dialCache.thumb || 0, 0, 1);
-    spider.silk.slide = (arcDrag.id !== null && live) ? qPos : 0;
-    spider.silk.arcPump = SWING_FUN.SLIDE_PUMP * SWING_FUN.SLIDE_HANDICAP * spider.silk.slide;
+    const onTube = arcDrag.id !== null && live;
+    const rateNorm = clamp(arcDrag.rate / SWING_FUN.SLIDE_RATE_REF, 0, 1);
+    const boost = 1 + SWING_FUN.SLIDE_RATE_BOOST * rateNorm;
+    spider.silk.slide = onTube ? qPos : 0;
+    spider.silk.slideBoost = onTube ? boost : 1;
+    spider.silk.arcPump = SWING_FUN.SLIDE_PUMP * SWING_FUN.SLIDE_HANDICAP * spider.silk.slide * spider.silk.slideBoost;
   }
   /* ONE LINE, THE FIRST TIME A HAND-FLOWN LINE GOES OUT. Nothing on the dial said which way round
      the instrument works, and a control you have to reverse-engineer is a control you do not use. */
