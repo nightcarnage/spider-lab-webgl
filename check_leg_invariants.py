@@ -376,6 +376,22 @@ WEBGL_RULES = [
         'never runs, so the pose silently does nothing.',
     ),
     (
+        'the web is a straight beam, not a sagging thread',
+        'let ctrl = V.lerp(A, B, 0.5);',
+        'V.mul({ x: 0, y: 1, z: 0 }, -Math.min(180, len * 0.06))',
+        'the control point used to hang up to 180 units BELOW the midpoint no matter what, so '
+        'every thread drooped like wet string even when it was taut. The material is a neon beam: '
+        'straight unless something is deliberately arching it.',
+    ),
+    (
+        'the arch is passed in by the caller, never invented by gravity',
+        'if (archWorld) ctrl = V.add(ctrl, archWorld);',
+        None,
+        'a curve has to be a decision - the live beam arches AGAINST the body\'s travel scaled by '
+        'reel rate, and fades to dead straight at rest. If the builder reintroduces its own sag, '
+        'the line goes limp again and no caller can stop it.',
+    ),
+    (
         'the pose button turns him to face the camera first',
         'spider.faceCam = { id: id || null, t: 0 };',
         None,

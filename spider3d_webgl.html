@@ -5394,7 +5394,7 @@ function pushGlowRibbon(A, B, halfPx, col) {
    snap rather than shimmer - and two sparks running the strand.
    The port had this as two one-pixel straight lines per web: no sag curve, no glow,
    no crackle, no sparks, no pulse. That is the whole of what a web was. */
-function pushElectric3(A, B, alpha, bowPx, widthMul) {
+function pushElectric3(A, B, alpha, bowPx, widthMul, archWorld) {
   if (alpha <= 0.01) return;
   const dAB = V.sub(B, A);
   const len = V.len(dAB);
@@ -5406,9 +5406,13 @@ function pushElectric3(A, B, alpha, bowPx, widthMul) {
   perp = V.norm(perp);
   const mA = cam.proj(V.lerp(A, B, 0.5));
   const wpp = (mA ? mA.z : 2000) / cam.f;          /* world units per screen pixel */
-  /* the sag, and the screen-space bow the live thread gets when it is loaded */
-  const ctl = V.add(V.lerp(A, B, 0.5), V.mul({ x: 0, y: 1, z: 0 }, -Math.min(180, len * 0.06)));
-  const ctrl = bowPx ? V.add(ctl, V.mul(perp, bowPx * wpp)) : ctl;
+  /* NO SAG. A taut thread is straight, so the control point starts at the midpoint - this used
+     to hang 180 units below it no matter what, which is what made the web look wet. An ARCH is a
+     deliberate curve now: either a screen-space bow (bowPx, for the twang) or a world-space
+     offset (archWorld) chosen by the caller. */
+  let ctrl = V.lerp(A, B, 0.5);
+  if (bowPx) ctrl = V.add(ctrl, V.mul(perp, bowPx * wpp));
+  if (archWorld) ctrl = V.add(ctrl, archWorld);
   const pt = (t) => {
     const it = 1 - t;
     return V.add(V.mul(A, it * it), V.add(V.mul(ctrl, 2 * it * t), V.mul(B, t * t)));
@@ -5491,12 +5495,35 @@ function buildWebsAndRings3() {
   }
   if (anchor) {
     const s = spinneretWorld();
-    /* twang: a taut rope that was just loaded rings for a beat */
-    const tw = Math.max(0, (spider.silk ? spider.silk.twang : 0) || 0);
-    const bow = tw > 0.01 ? Math.sin(timeNow * 46) * 26 * tw : 0;
-    pushElectric3(anchor, s, 1.0, bow, 1.1);
+    /* THE WEB IS A BEAM, NOT A ROPE. It does not sag, wrinkle or trail: it is a straight neon
+       line from the anchor to the spinneret, taut or being reeled, and nothing in between. A
+       Verlet rope was tried here and it was wrong for the material - the thread read as wet
+       string. What varies is how HARD IT IS WORKING: the twang after a load and the reel rate,
+       which is the difference between a slack line and a line being pulled in. */
+    const k = spider.silk;
+    if (k) {
+      const prevLen = (k._lenSeen === undefined) ? k.len : k._lenSeen;
+      k.reelRate = (k.len - prevLen) * 60;          /* units per second, negative = reeling in */
+      k._lenSeen = k.len;
+    }
+    const tw = Math.max(0, (k ? k.twang : 0) || 0);
+    const reel = k ? clamp(Math.abs(k.reelRate || 0) / 1400, 0, 1) : 0;
+    const hit = clamp(0.80 + 0.22 * tw + 0.20 * reel, 0, 1);
+    /* THE ARCH. Not sag - the line never hangs. It curves against the way the body is travelling
+       and against the reel, the way a loaded line does: at rest it is dead straight, and the
+       faster he is pulled in the deeper the bow. A twang rings on top of that. */
+    let archWorld = null, bow = 0;
+    const vel = spider.vel, along = Math.abs(V.dot(vel, V.norm(V.sub(s, anchor))));
+    const lat = V.sub(vel, V.mul(V.norm(V.sub(s, anchor)), V.dot(vel, V.norm(V.sub(s, anchor)))));
+    const latLen = V.len(lat);
+    const archAmt = Math.min(150, latLen * 0.055) * reel + tw * 40;
+    if (archAmt > 1 && latLen > 1) archWorld = V.mul(V.norm(lat), -archAmt);   /* against his motion */
+    if (tw > 0.01) bow = Math.sin(timeNow * 46) * 14 * tw;
+    /* a wide soft beam plus a hot core, so it reads as a beam and not a thread */
+    pushElectric3(anchor, s, hit * 0.80, bow, 1.55, archWorld);
+    pushElectric3(anchor, s, hit, bow * 0.45, 0.50, archWorld);
     /* the anchor end burns brighter than the spinneret */
-    ptVerts.push(anchor.x, anchor.y, anchor.z, 13.2, 0.667, 1.0, 0.196, 0.55 * 0.85);
+    ptVerts.push(anchor.x, anchor.y, anchor.z, 13.2, 0.667, 1.0, 0.196, 0.55 * hit);
     ptVerts.push(anchor.x, anchor.y, anchor.z, 5.2, 0.941, 1.0, 0.784, 0.98);
   }
 
@@ -6465,6 +6492,12 @@ window.__bodyHit = (sx, sy) => spiderBodyHit(sx, sy);
 window.__faceAt = (nodeId, p) => faceNormalAt(nodeById[nodeId], p);
 window.__edgeOf = (nodeId, n1, n2, p) => sharedEdgePoint(nodeById[nodeId], n1, n2, p);
 window.__ground = (sx, sy) => groundHit(sx, sy);
+window.__rope = () => {
+  const k = spider.silk;
+  if (!k) return null;
+  const a = k.anchor, b = spinneretWorld();
+  return { straight: true, span: +V.dist(a, b).toFixed(0), twang: +(k.twang || 0).toFixed(2), reelRate: Math.round(k.reelRate || 0) };
+};
 window.__touch = (part) => reactToTouch({ part: part || 'abdomenFront', leg: 0, point: bodyCenter() });
 window.__walkTo = (x, z) => { spider.walkGoal = { x, z }; if (spider.mode !== 'walk') landOnGround(x, z); return { mode: spider.mode, goal: spider.walkGoal }; };
 window.__interact = () => ({ strobe: +spider.strobe.toFixed(2), walkGoal: spider.walkGoal, inspect: spider.inspect ? +spider.inspect.t.toFixed(2) : null, emote: spider.emote ? spider.emote.id + ':' + spider.emote.stage : null, queued: spider.queuedEmote });
