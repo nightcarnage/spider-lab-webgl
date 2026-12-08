@@ -1668,7 +1668,6 @@ const CTRL_CFG = {
   FREEFALL_Z: 180,              /* how far in front of the wall the air lane holds him */
   WALL_HOLD_Z: 25,              /* and how close to the wall the wall lane holds him */
   WALL_GRAB_EXTRA: 38,          /* a hand-flown leap may grab a card slightly further out */
-  WEB_REEL_HOLD: 0.14,          /* hold the pad longer than this and it reels */
   SWING_REEL_HOLD: 3200,        /* the slowest the zip is allowed to be, u/s */
   SWING_REEL_HOLD_MAX: 12000,   /* and the fastest, for a long line from the floor */
   /* THE WEB HAS TO REACH FROM THE FLOOR. Every card is 8,000 to 15,000 units up the wall from
@@ -2490,7 +2489,7 @@ function ctrlFireWeb(node) {
        into the card while he is still looking at where he wants to go next. Zero here, and the
        only reel is the one ctrlReasonerTick asks for on a held thumb. */
     reelBase: 0,
-    manual: true, manualReel: false, shotHold: true, holdT: 0
+    manual: true, manualReel: false
   };
   ctrlLog('WEB_SHOOT', 'locked [' + node.id + ']');
   return true;
@@ -2849,27 +2848,13 @@ function ctrlReasonerTick(dt) {
 
   if (ctrl.r.mag > 0.22 && (spider.mode === 'jump' || spider.mode === 'silk')) spider.timeScale = 0.62;
 
-  /* TAP TO SHOOT, KEEP HOLDING TO REEL, LET GO TO KEEP SWINGING, TAP AGAIN TO CUT.
-     The pad press already fired the web; all this has to add is the part that needs a clock.
-     A press that becomes a hold asks for a reel - and because this is the only place that ever
-     sets manualReel, letting go cannot leave the rope doing something he did not ask for. */
+  /* THE PAD HAS NO HOLD. It used to be tap-reel-cut, with a hold turning into a zip - and now that
+     the button is a three-press trigger that hold is a fourth verb competing with the third. Press
+     one shoots, press two winds, press three throws: what the thumb does between presses must not
+     change anything, or the button has a hidden state again. The reel off a hand-flown line lives
+     on the left stick's up/down, and a cling still owns its own reel. */
   if (spider.mode === 'silk' && spider.silk && spider.silk.manual) {
-    const k = spider.silk;
-    if (k.cling) {
-      /* a cling owns its reel - nobody is holding the pad, so the hold state machine is bypassed */
-      k.manualReel = true;
-    } else if (k.windup) {
-      /* THE COCK OWNS THE ROPE, AND IT NEVER CLINGS. Hold-to-reel is what opens the auto-latch, and
-         an auto-latch is a cling; the windup draws the line in by its own rate instead, so the pad
-         can be held through the whole cock without ever handing him to a wall. */
-      k.manualReel = false;
-      k.holdT = 0;
-    } else if (ctrl.web.down && k.shotHold) {
-      k.holdT = (k.holdT || 0) + dt;
-      k.manualReel = k.holdT > CTRL_CFG.WEB_REEL_HOLD;
-    } else {
-      k.manualReel = false;
-    }
+    spider.silk.manualReel = !!spider.silk.cling;
   }
 
   /* PERCEIVE */
@@ -5957,16 +5942,24 @@ function step(dt, time) {
            is just a reel; part-way through an arc it is a slingshot. */
         let cockPump = 0;
         if (k.windup) {
-          k.windupT = (k.windupT || 0) + sdt;
-          k.windCharge = clamp(k.windupT / SWING_FUN.WINDUP_T, 0, 1);
-          if (!k.manualReel && !k.cling) {
-            const wMin = Math.max(140 * SP_S, (k.len0 || k.len) * SWING_FUN.WINDUP_MIN);
-            const pull = k.len * SWING_FUN.WINDUP_REEL * (0.5 + 0.5 * k.windCharge) * sdt;
-            k.len = Math.max(wMin, k.len - pull);
+          /* THE COCK IS A PRESS, NOT A HOLD. It runs its own clock from the second press and then it
+             is DONE: the drive and the reel stop at full charge, so holding the button longer cannot
+             wind it any harder. Second press winds, third press throws, and what the pad does in
+             between is nothing - that is the whole point of a press-driven trigger. */
+          if ((k.windupT || 0) < SWING_FUN.WINDUP_T) {
+            k.windupT = (k.windupT || 0) + sdt;
+            k.windCharge = clamp(k.windupT / SWING_FUN.WINDUP_T, 0, 1);
+            if (!k.manualReel && !k.cling) {
+              const wMin = Math.max(140 * SP_S, (k.len0 || k.len) * SWING_FUN.WINDUP_MIN);
+              const pull = k.len * SWING_FUN.WINDUP_REEL * (0.5 + 0.5 * k.windCharge) * sdt;
+              k.len = Math.max(wMin, k.len - pull);
+            }
+            cockPump = SWING_FUN.WINDUP_PUMP * (0.45 + 0.55 * k.windCharge);
+            /* the cock is always in phase - it is the swing pumping itself, not a thumb guessing */
+            if (Math.abs(omega) > 0.05) arcDrag.dirX = Math.sign(omega);
+          } else {
+            k.windCharge = 1;                 /* charged, and waiting for the third press */
           }
-          cockPump = SWING_FUN.WINDUP_PUMP * (0.45 + 0.55 * k.windCharge);
-          /* the cock is always in phase - it is the swing pumping itself, not a thumb guessing */
-          if (Math.abs(omega) > 0.05) arcDrag.dirX = Math.sign(omega);
         }
         const rawSwipe = (Math.max(k.arcPump || 0, cockPump) > 1 ? (Math.max(k.arcPump || 0, cockPump) / 2200) * (arcDrag.dirX || 1) : 0)
                        + (Math.abs(st2.x) > 0.10 ? st2.x * 0.85 : 0);
@@ -9613,8 +9606,8 @@ if (elWeb) {
     if (e.pointerId !== ctrl.web.id) return;
     ctrl.web.id = null; ctrl.web.down = false;
     elWeb.classList.remove('down');
-    /* LIFTING OFF STOPS THE REEL, NEVER THE SWING. */
-    if (spider.mode === 'silk' && spider.silk) { spider.silk.manualReel = false; spider.silk.shotHold = false; }
+    /* LIFTING OFF IS NOT AN INPUT ANY MORE. The pad is a press counter, so a finger coming up just
+       stops the button being pressed - nothing about the line changes. */
   };
   elWeb.addEventListener('pointerup', releaseWeb);
   elWeb.addEventListener('pointercancel', releaseWeb);
@@ -9915,9 +9908,14 @@ window.addEventListener('keydown', e => {
     ctrlInterruptAI();
     ctrl.web.down = true;
     motionRec.event('input', { k: 'fire', on: 1 });
-    /* SAME STATE MACHINE AS THE PAD: a live line means the key is the cut. */
-    if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) ctrlCutWeb(false);
-    else if (ctrl.reasoner.webNode) ctrlFireWeb(ctrl.reasoner.webNode);
+    /* SAME STATE MACHINE AS THE PAD, all three presses: shoot, wind, let go. */
+    if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
+      const kLive = spider.silk;
+      if (kLive.phase === 'swing' && !kLive.windup && !kLive.cling) { beginWindup(); return; }
+      ctrlCutWeb(false);
+      return;
+    }
+    if (ctrl.reasoner.webNode) ctrlFireWeb(ctrl.reasoner.webNode);
     else showToast('aim the right stick at a card', 1.1);
     return;
   }
@@ -9944,7 +9942,6 @@ window.addEventListener('keyup', e => {
   }
   if (k === 'f') {
     ctrl.web.down = false;
-    if (spider.mode === 'silk' && spider.silk) { spider.silk.manualReel = false; spider.silk.shotHold = false; }
   }
   if (k === ' ') { ctrl.jump.down = false; ctrl.jump.holdT = 0; }
   if (k === 'q' || k === 'e' || k === 'x') ctrl.keys[k] = false;
