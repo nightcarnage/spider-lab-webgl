@@ -602,7 +602,19 @@ const EMOTES = [
   { id: 'shuffle',   label: 'spider shuffle',  dur: 2.6 },
   { id: 'floss',     label: 'spider floss',    dur: 2.5 },
   { id: 'prophecy',  label: 'oracle prophecy', dur: 2.4 },
-  { id: 'backflip',  label: 'backflip',        dur: 1.9 },
+  /* the three airborne tricks share ONE 3-stage envelope (coil -> ballistic air -> stick),
+     so none of them floats on a sine wave and none of them can drive a foot into the card */
+  { id: 'backflip',   label: 'clap backflip',     dur: 1.45, face: 'flat' },
+  { id: 'layoutflip', label: 'layout backflip',   dur: 1.65, face: 'flat' },
+  { id: 'fulltwist',  label: 'back full twist',   dur: 1.55, face: 'flat' },
+  /* cheer jumps: upright, feet leave together, straddle/pike/tuck at the peak */
+  { id: 'toetouch',   label: 'toe-touch jump',    dur: 1.35, face: 'flat' },
+  { id: 'pikejump',   label: 'pike clap jump',    dur: 1.35, face: 'flat' },
+  { id: 'herkie',     label: 'herkie jump',       dur: 1.35, face: 'flat' },
+  /* personality pieces: headspin, drum solo, and a fake death that kips up */
+  { id: 'bboy',       label: 'headspin flare',    dur: 2.40, face: 'flat' },
+  { id: 'drummer',    label: '8-leg drum solo',   dur: 2.30, face: 'flat' },
+  { id: 'faketrip',   label: 'dramatic fake-out', dur: 2.50, face: 'flat' },
   { id: 'handstand', label: 'handstand',       dur: 2.4, face: 'flat' },
   { id: 'cartwheel', label: 'cartwheel',       dur: 1.8 },
   { id: 'kipup',     label: 'kip-up',          dur: 1.7 },
@@ -624,6 +636,14 @@ const EMOTES = [
   { id: 'situp',     label: 'CoM-constrained sit-up', dur: 2.4, face: 'flat' }
 ];
 let lastEmoteIdx = -1;
+/* ZERO-CLIP PROBE. The drawn foot is measured against the surface he is standing on, so a
+   negative reading is a foot inside the card. Cleared by __footProbe('reset'). */
+const FOOT_PROBE = { clear: 0, raw: 0, id: null, u: -1, k: -1, side: 0 };
+/* THE CARD IS SOLID UNDER A FOOT. A pose may ask for anything; the drawn toe stops here.
+   Every airborne trick is written to stay above the surface, but a hand-tuned constant can
+   always be a few units wrong at a seam, and a few units is all it takes to see a tarsus
+   poke through a card. This is the floor, measured against the pose's own anchor point. */
+const FOOT_MIN_CLEAR = 1;
 
 /* ---------------- creature & physics constants ---------------- */
 const GRAVITY = 3200;
@@ -2915,6 +2935,40 @@ function step(dt, time) {
       const u = clamp(em.t / em.dur, 0, 1), env = Math.sin(Math.PI * u);
       if (!em.basePos) em.basePos = V.copy(spider.pos);
       let hopU = 0, hopF = 0, rawSpin = 0, rawAxis = null, rawFlip = null, rigidRoll = false;
+      /* SHARED 3-STAGE KINEMATIC JUMP: coil -> ballistic air -> stick.
+         COIL: the feet stay planted (the foot override returns null) and the body compresses.
+         AIR:  a REAL parabolic arc along the surface normal, h = v0*t - g*t^2/2 with
+               v0 = gT/2, so he leaves the surface and arrives back on it exactly as the
+               rotation completes. A sine bob peaks in the middle and floats on the way
+               down, which is what made the old backflip read as weightless.
+         STICK: the feet return and the landing squash is spent on impact.
+         Nothing here can touch the card: during coil and stick the feet are the gait's own
+         planted feet, and while airborne they are driven in BODY space only. */
+      const cheerArc = (uNow, durSec, gScale) => {
+        const cEnd = 0.16, aEnd = 0.86;
+        if (uNow < cEnd) {
+          const cu = uNow / cEnd;
+          spider.landSquash = Math.sin(Math.PI * cu) * 26 * SP_S;
+          return { stage: 'coil', au: 0, h: 0 };
+        }
+        if (uNow <= aEnd) {
+          const au = (uNow - cEnd) / (aEnd - cEnd);
+          const T = durSec * (aEnd - cEnd);
+          const t = au * T;
+          const gEff = GRAVITY * (gScale === undefined ? 0.55 : gScale);
+          const vy0 = 0.5 * gEff * T;
+          if (!em.launched) { em.launched = true; spawnAirRing(em.basePos, spider.up); }
+          return { stage: 'air', au, h: Math.max(0, vy0 * t - 0.5 * gEff * t * t) };
+        }
+        const su = (uNow - aEnd) / (1 - aEnd);
+        if (!em.landed) {
+          em.landed = true;
+          spider.landSquash = 24 * SP_S;
+          spawnPixelDust(em.basePos, spider.up, 18);
+          if (spider.perchNode) shakeNode(spider.perchNode, 8);
+        }
+        return { stage: 'stick', au: 1, h: 0, su };
+      };
       if (em.id === 'wave') { wantEmotePitch = 0.28 * env; emoteLift = 12 * SP_S * env; wantJaw = 0.28 + 0.26 * Math.sin(em.t * 18); }
       else if (em.id === 'monocle') {
         wantEmotePitch = 0.20 * env; wantEmoteRoll = -0.14 * Math.sin(em.t * 7) * env; wantJaw = 0.30 * Math.abs(Math.sin(em.t * 10));
@@ -2924,7 +2978,137 @@ function step(dt, time) {
       else if (em.id === 'prophecy') {
         wantEmotePitch = 0.50 * env; emoteLift = 24 * SP_S * env; wantJaw = 0.90 * env; wantEmoteRoll = Math.sin(em.t * 32) * 0.04 * env;
         if (!em.sparked && u > 0.42) { em.sparked = true; const bc = bodyCenter(), b = bodyBasis(); spawnCrumbs(V.add(bc, V.mul(b.u, 24 * SP_S)), b.u, 'rgba(130,255,220,0.98)', 14); if (spider.perchNode) maybeTripNodeRun(spider.perchNode, 'oracle prophecy on', 1.0); }
-      } else if (em.id === 'backflip') { const ub = clamp(em.t / em.dur, 0, 1); rawFlip = smooth(clamp((ub - 0.12) / 0.74, 0, 1)) * Math.PI * 2; hopU = Math.sin(Math.PI * ub) * 210 * SP_S; rigidRoll = true; wantJaw = 0.45; }
+      } else if (em.id === 'backflip') {
+        /* CLAP BACKFLIP: crouch, launch, snap the legs together and clap at the apex, stick. */
+        const arc = cheerArc(u, em.dur, 0.62);
+        hopU = arc.h; em.arc = arc;
+        if (arc.stage === 'air') {
+          rawFlip = smooth(arc.au) * Math.PI * 2;
+          if (!em.clapped && arc.au > 0.46) {
+            em.clapped = true;
+            const bc = bodyCenter(), b = bodyBasis();
+            spawnCrumbs(V.add(bc, V.mul(b.u, -24 * SP_S)), b.u, 'rgba(255,226,120,0.98)', 12);
+            spawnAirRing(bc, b.u);
+            cam.kick = 8;
+          }
+        }
+        wantJaw = arc.stage === 'air' ? 0.65 : 0.20;
+      }
+      else if (em.id === 'layoutflip') {
+        /* LAYOUT BACKFLIP: arched body, a real hang at the top, whip down to the stick. */
+        const arc = cheerArc(u, em.dur, 0.58);
+        hopU = arc.h; em.arc = arc;
+        if (arc.stage === 'air') {
+          if (arc.au > 0.35 && arc.au < 0.65) spider.timeScale = 0.65;
+          rawFlip = smooth(arc.au) * Math.PI * 2;
+        }
+        wantJaw = 0.45;
+      }
+      else if (em.id === 'fulltwist') {
+        /* BACK FULL: 360 pitch plus 360 corkscrew, tight gymnast tuck. */
+        const arc = cheerArc(u, em.dur, 0.64);
+        hopU = arc.h; em.arc = arc;
+        if (arc.stage === 'air') {
+          rawFlip = smooth(arc.au) * Math.PI * 2;
+          rawAxis = V.copy(spider.up);
+          rawSpin = smooth(clamp((arc.au - 0.12) / 0.76, 0, 1)) * Math.PI * 2;
+        }
+        wantJaw = 0.55;
+      }
+      else if (em.id === 'toetouch') {
+        /* CHEERLEADER TOE-TOUCH: upright explosive jump, wide straddle V at the peak. */
+        const arc = cheerArc(u, em.dur, 0.58);
+        hopU = arc.h; em.arc = arc;
+        if (arc.stage === 'air') {
+          wantEmotePitch = -0.18 * Math.sin(Math.PI * arc.au);
+          if (!em.sparked && arc.au > 0.48) { em.sparked = true; spawnAirRing(bodyCenter(), spider.up); }
+        }
+        wantJaw = arc.stage === 'air' ? 0.70 : 0.15;
+      }
+      else if (em.id === 'pikejump') {
+        /* CHEERLEADER PIKE + CLAP: the front four legs snap forward and clap at the peak. */
+        const arc = cheerArc(u, em.dur, 0.58);
+        hopU = arc.h; em.arc = arc;
+        if (arc.stage === 'air') {
+          wantEmotePitch = 0.36 * Math.sin(Math.PI * arc.au);
+          if (!em.clapped && arc.au > 0.48) {
+            em.clapped = true;
+            const bc = bodyCenter(), b = bodyBasis();
+            spawnCrumbs(V.add(bc, V.mul(b.f, 120 * SP_S)), b.f, 'rgba(140,255,220,0.98)', 10);
+          }
+        }
+        wantJaw = 0.60;
+      }
+      else if (em.id === 'herkie') {
+        /* CHEERLEADER HERKIE: asymmetric kick plus a tuck, with a stylish side roll. */
+        const arc = cheerArc(u, em.dur, 0.58);
+        hopU = arc.h; em.arc = arc;
+        if (arc.stage === 'air') {
+          const hit = Math.sin(Math.PI * arc.au);
+          wantEmoteRoll = 0.34 * hit;
+          wantEmotePitch = -0.22 * hit;
+        }
+        wantJaw = 0.55;
+      }
+      else if (em.id === 'bboy') {
+        /* B-BOY HEADSPIN FLARE: flip onto his head, spin three turns with the legs helicoptering,
+           then pop back onto his feet. The inversion and the spin are separate axes so the body
+           weathervaning round the normal does not fight the flip onto the head. */
+        const flipIn = smooth(clamp(u / 0.18, 0, 1));
+        const flipOut = smooth(clamp((u - 0.80) / 0.20, 0, 1));
+        const inv = flipIn * (1 - flipOut);
+        wantEmotePitch = Math.PI * inv;
+        hopU = (18 * inv + Math.sin(Math.PI * flipOut) * 110) * SP_S;
+        if (u > 0.16 && u < 0.82) {
+          const su = (u - 0.16) / 0.66;
+          rawAxis = V.copy(spider.up);
+          rawSpin = su * Math.PI * 6;
+          if (Math.random() < 0.28) spawnCrumbs(em.basePos, spider.up, 'rgba(130,255,210,0.85)', 1);
+        }
+        if (!em.popped && u > 0.82) { em.popped = true; spawnAirRing(em.basePos, spider.up); }
+        wantJaw = 0.45;
+      }
+      else if (em.id === 'drummer') {
+        /* EIGHT-LEG DRUM SOLO: an accelerating beat on the card, then a four-leg crash. */
+        const rate = 14 + 26 * u;
+        em.drumPhase = (em.drumPhase || 0) + rate * dt;
+        wantEmotePitch = -0.32 * env;
+        wantEmoteRoll = Math.sin(em.drumPhase * 0.5) * 0.14 * env;
+        wantButtYaw = Math.sin(em.drumPhase * 0.5) * BUTT_YAW_ROM * 1.1;
+        const beatIdx = Math.floor(em.drumPhase / Math.PI);
+        if (beatIdx !== em.lastBeat && u < 0.84) {
+          em.lastBeat = beatIdx;
+          if (spider.perchNode) shakeNode(spider.perchNode, 3.2);
+          spawnCrumbs(V.add(em.basePos, V.mul(spider.fwd, 95 * SP_S)), spider.up, 'rgba(125,255,207,0.9)', 2);
+        }
+        if (!em.crashed && u > 0.86) {
+          em.crashed = true;
+          if (spider.perchNode) shakeNode(spider.perchNode, 14);
+          spawnAirRing(em.basePos, spider.up);
+          spawnCrumbs(em.basePos, spider.up, 'rgba(255,214,120,0.98)', 12);
+        }
+        wantJaw = 0.35 + 0.35 * Math.abs(Math.sin(em.drumPhase));
+      }
+      else if (em.id === 'faketrip') {
+        /* DRAMATIC FAKE-OUT: trips onto his back, twitches dead-bug style, kips up smugly. */
+        if (u < 0.24) {
+          const tu = u / 0.24;
+          hopU = Math.sin(Math.PI * tu) * 85 * SP_S;
+          wantEmotePitch = smooth(tu) * Math.PI;
+          wantEmoteRoll = Math.sin(Math.PI * tu) * 0.45;
+        } else if (u < 0.68) {
+          wantEmotePitch = Math.PI;
+          /* he lies ON his back, not in the card: 6 units of drop leaves the shell tangent */
+          hopU = -6 * SP_S;
+          wantEmoteRoll = Math.sin(em.t * 36) * 0.05 * (Math.sin(em.t * 5) > 0.5 ? 1 : 0);
+        } else {
+          const ku = (u - 0.68) / 0.32;
+          if (!em.popped) { em.popped = true; spawnAirRing(em.basePos, spider.up); }
+          hopU = Math.sin(Math.PI * ku) * 145 * SP_S;
+          wantEmotePitch = Math.PI * (1 - smooth(ku));
+        }
+        wantJaw = u > 0.24 && u < 0.68 ? 0.02 : 0.55;
+      }
       else if (em.id === 'handstand') { const up0 = smooth(clamp(u / 0.28, 0, 1)) * (1 - smooth(clamp((u - 0.78) / 0.22, 0, 1))); wantEmotePitch = -1.25 * up0; hopU = 26 * SP_S * up0; wantJaw = 0.2 + 0.15 * Math.sin(em.t * 6); em.pose = 'handstand'; }
       else if (em.id === 'cartwheel') { rawAxis = V.copy(spider.fwd); rawSpin = smooth(u) * Math.PI * 2; hopU = Math.sin(Math.PI * u) * 120 * SP_S; hopF = Math.sin(Math.PI * u) * 60 * SP_S; rigidRoll = true; wantJaw = 0.3; }
       else if (em.id === 'kipup') { const kd = clamp(u / 0.4, 0, 1), ku = clamp((u - 0.45) / 0.55, 0, 1); wantEmotePitch = 0.7 * kd - 1.9 * smooth(ku); hopU = Math.sin(Math.PI * ku) * 150 * SP_S; wantJaw = 0.15 + 0.5 * ku; }
@@ -4724,10 +4908,93 @@ function emoteFootOverride(leg, bb, bc, legScale) {
     const p = V.add(bc, V.add(V.mul(bb.f, 120 * legScale), V.add(V.mul(bb.r, leg.side * 72 * legScale + w), V.mul(bb.u, 112 * legScale))));
     return { foot: V.lerp(leg.foot, p, env), up: bb.u };
   }
-  if (em.id === 'backflip') {
-    const tuck = Math.sin(Math.PI * clamp(em.t / em.dur, 0, 1));
+  if (em.id === 'backflip' && em.arc) {
+    if (em.arc.stage !== 'air') return null;   /* feet stay planted through coil and stick */
+    const au = em.arc.au;
+    /* the clap envelope peaks sharply at au = 0.5 and is exactly zero at both ends, so the
+       legs are already at full span when he leaves the surface and again when he lands */
+    const clap = Math.pow(Math.max(0, Math.sin(Math.PI * clamp((au - 0.25) / 0.50, 0, 1))), 2);
+    const spread = REST_R * (0.85 - 0.68 * clap);
     const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
-    return { foot: V.lerp(leg.foot, V.add(bc, V.add(V.mul(dir, REST_R * (0.92 - 0.42 * tuck)), V.mul(bb.u, -18 * legScale * tuck))), tuck), up: bb.u };
+    const p = V.add(bc, V.add(V.mul(dir, spread), V.mul(bb.u, (-18 - 44 * clap) * legScale)));
+    return { foot: p, up: bb.u };
+  }
+  if (em.id === 'layoutflip' && em.arc) {
+    if (em.arc.stage !== 'air') return null;
+    const arch = Math.sin(Math.PI * em.arc.au);
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    const p = V.add(bc, V.add(V.mul(dir, REST_R * (0.85 + 0.16 * arch)), V.mul(bb.u, 22 * legScale * arch)));
+    return { foot: p, up: bb.u };
+  }
+  if (em.id === 'fulltwist' && em.arc) {
+    if (em.arc.stage !== 'air') return null;
+    const tuck = Math.sin(Math.PI * em.arc.au);
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    const p = V.add(bc, V.add(V.mul(dir, REST_R * (0.82 - 0.44 * tuck)), V.mul(bb.u, -24 * legScale * tuck)));
+    return { foot: p, up: bb.u };
+  }
+  if (em.id === 'toetouch' && em.arc) {
+    if (em.arc.stage !== 'air') return null;
+    const hit = Math.pow(Math.sin(Math.PI * em.arc.au), 0.75);
+    const lat = leg.side * REST_R * (0.70 + 0.36 * hit);
+    const fwd = Math.cos(leg.phi) * REST_R * (0.55 - 0.25 * hit);
+    const lift = (-20 + 135 * hit) * legScale;
+    return { foot: V.add(bc, V.add(V.mul(bb.f, fwd), V.add(V.mul(bb.r, lat), V.mul(bb.u, lift)))), up: bb.u };
+  }
+  if (em.id === 'pikejump' && em.arc) {
+    if (em.arc.stage !== 'air') return null;
+    const hit = Math.sin(Math.PI * em.arc.au);
+    if (leg.k < 2) {
+      /* the front four shoot forward and squeeze together: that is the clap */
+      const squeeze = 1 - 0.78 * hit;
+      const p = V.add(bc, V.add(V.mul(bb.f, REST_R * (0.75 + 0.28 * hit)), V.add(V.mul(bb.r, leg.side * 85 * squeeze * legScale), V.mul(bb.u, 45 * hit * legScale))));
+      return { foot: p, up: bb.u };
+    }
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    /* -30, not -45: at the first air frame h is still zero, and the probe caught this pair
+       3 units through the card. The back half has to stay above the surface at the seam. */
+    return { foot: V.add(bc, V.add(V.mul(dir, REST_R * 0.55), V.mul(bb.u, -30 * legScale))), up: bb.u };
+  }
+  if (em.id === 'herkie' && em.arc) {
+    if (em.arc.stage !== 'air') return null;
+    const hit = Math.sin(Math.PI * em.arc.au);
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    /* one side kicks high and straight, the other tucks tight underneath - that asymmetry
+       IS the herkie, so it is done per side rather than with a mirrored envelope */
+    const spread = leg.side > 0 ? REST_R * (0.80 + 0.25 * hit) : REST_R * (0.75 - 0.38 * hit);
+    const lift = (leg.side > 0 ? 115 : -42) * hit * legScale;
+    return { foot: V.add(bc, V.add(V.mul(dir, spread), V.mul(bb.u, lift))), up: bb.u };
+  }
+  if (em.id === 'bboy') {
+    /* TUCKED THROUGH THE ROTATION, OPEN ONCE HE IS ON HIS HEAD.
+       The body pitches about its own centre, so a leg held at full reach sweeps a
+       227-unit circle and the down-going half of that circle is the card. While he is
+       turning over the legs are drawn in to under a fifth of the reach; only when he is
+       inverted (and bb.u points at the ceiling) do they open out into the helicopter. */
+    const w = smooth(clamp(u / 0.10, 0, 1));
+    if (w < 0.02) return null;
+    const opening = smooth(clamp((u - 0.20) / 0.10, 0, 1)) * (1 - smooth(clamp((u - 0.74) / 0.08, 0, 1)));
+    const reach = REST_R * (0.18 + 0.78 * opening);
+    const wave = Math.sin(em.t * 14 + leg.k * 1.4) * 26 * legScale * opening;
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    /* bb.u is INVERTED while he is on his head, so a negative multiple points at the ceiling */
+    const p = V.add(bc, V.add(V.mul(dir, reach), V.mul(bb.u, (-8 - 4 * opening + wave) * legScale)));
+    return { foot: V.lerp(leg.foot, p, w), up: bb.u };
+  }
+  if (em.id === 'drummer' && leg.k < 2) {
+    const ph = (em.drumPhase || 0) + (leg.side > 0 ? 0 : Math.PI) + leg.k * 1.1;
+    const strike = u > 0.84 ? 0 : Math.max(0, Math.sin(ph));
+    const lift = strike * 95 * legScale * env;
+    const p = V.add(leg.foot, V.add(V.mul(bb.u, lift), V.mul(bb.f, 22 * strike * legScale)));
+    return { foot: p, up: bb.u };
+  }
+  if (em.id === 'faketrip') {
+    const curl = smooth(clamp((u - 0.10) / 0.16, 0, 1)) * (1 - smooth(clamp((u - 0.72) / 0.18, 0, 1)));
+    if (curl < 0.02) return null;
+    const twitch = Math.sin(em.t * 32 + leg.i * 2.1) * 12 * legScale * (Math.sin(em.t * 4.5) > 0.3 ? 1 : 0);
+    const dir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
+    const p = V.add(bc, V.add(V.mul(dir, REST_R * 0.36 + twitch), V.mul(bb.u, -52 * legScale)));
+    return { foot: V.lerp(leg.foot, p, curl), up: bb.u };
   }
   if (em.id === 'handstand') {
     const hk = Math.sin(Math.PI * clamp(em.t / em.dur, 0, 1));
@@ -4809,6 +5076,9 @@ function buildSpider3() {
   const airTrail = avLen > 2500 ? V.mul(avRaw, 2500 / avLen) : avRaw;
   const flatFace = spider.mode === 'perch' && Math.abs(bb.u.y) > 0.9;
   const ik = flatFace ? FLAT_FACE_IK : 1, l1 = L1 * ik, l2 = L2 * ik, ikReach = l1 + l2;
+  /* the surface normal, not the body's: a emotes that pitch the body 180 degrees must still be
+     measured against the card they are standing on, not against their own upside-down up */
+  const surfU = baseBasis().u;
 
   const headPos = V.add(bc, V.mul(bb.f, 16 * SP_S));
   const buttPos = V.add(bc, V.add(V.mul(bt.f, -62 * SP_S), V.mul(bt.u, -2 * SP_S)));
@@ -4846,6 +5116,21 @@ function buildSpider3() {
     const spanV = V.sub(foot, hip), spanL = V.len(spanV);
     if (spanL > ikReach * 0.985) foot = V.add(hip, V.mul(spanV, (ikReach * 0.985) / spanL));
 
+    /* the CARD is the reference, not the body: em.basePos is the contact point the pose is
+       anchored to. `raw` is what the pose asked for; `clear` is what is drawn, after the
+       floor below. Measuring against spider.pos instead reads negative the moment he hops. */
+    if (emPose && spider.emote && spider.emote.stage === 'perform' && spider.emote.basePos) {
+      const rawClear = V.dot(V.sub(foot, spider.emote.basePos), surfU) + STAND;
+      if (rawClear < FOOT_PROBE.raw) {
+        FOOT_PROBE.raw = rawClear; FOOT_PROBE.id = spider.emote.id;
+        FOOT_PROBE.u = +(spider.emote.t / spider.emote.dur).toFixed(2);
+        FOOT_PROBE.k = leg.k; FOOT_PROBE.side = leg.side;
+        FOOT_PROBE.dbg = { bc: +bc.y.toFixed(0), uu: +V.dot(bb.u, surfU).toFixed(2), fy: +foot.y.toFixed(0), py: +spider.pos.y.toFixed(0), lf: +leg.foot.y.toFixed(0) };
+      }
+      if (rawClear < 0) foot = V.add(foot, V.mul(surfU, FOOT_MIN_CLEAR - rawClear));
+      const clear = Math.max(rawClear, 0);
+      if (clear < FOOT_PROBE.clear) FOOT_PROBE.clear = clear;
+    }
     /* guard: the ankle is foot + footUp * TARS * 0.20, so a footUp that is not unit
        length throws the ankle arbitrarily far */
     if (V.len(footUp) > 1e-4) footUp = V.norm(footUp);
@@ -6523,6 +6808,10 @@ window.__forceMood = (m) => { if (MOOD_WEIGHTS[m]) { brainSetMood(m); brainInten
 window.__slingshot = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startSlingshot(n) : false; };
 window.__dash = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startDash(n) : false; };
 window.__emoteById = (id) => playEmote(id, true);
+window.__footProbe = (cmd) => {
+  if (cmd === 'reset') { FOOT_PROBE.clear = 1e9; FOOT_PROBE.raw = 1e9; FOOT_PROBE.id = null; FOOT_PROBE.u = -1; FOOT_PROBE.k = -1; FOOT_PROBE.side = 0; }
+  return { clear: +FOOT_PROBE.clear.toFixed(1), raw: +FOOT_PROBE.raw.toFixed(1), id: FOOT_PROBE.id, u: FOOT_PROBE.u, k: FOOT_PROBE.k, side: FOOT_PROBE.side, dbg: FOOT_PROBE.dbg || null };
+};
 window.__lesson = () => ({ active: lesson.active, i: lesson.i, phase: lesson.phase, node: lesson.node ? lesson.node.id : null, of: LESSON.beats.length, act: lessonActName(), say: lesson.text, shown: Math.round(lesson.shown), talk: +spider.talkAmt.toFixed(2), gate: lessonBeat() && lessonBeat().gate ? lessonBeat().gate.name : null });
 window.__lessonStart = () => { startLesson(); return window.__lesson(); };
 window.__lessonStop = () => { lessonStop(false); return true; };

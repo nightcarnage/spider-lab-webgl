@@ -406,6 +406,38 @@ WEBGL_RULES = [
         'top or a side of the same card did nothing and he circled one face boundary forever. '
         'He now walks to the shared edge, steps over and keeps following.',
     ),
+    (
+        'the airborne tricks share one ballistic envelope, not a sine bob',
+        'const vy0 = 0.5 * gEff * T;',
+        'Math.sin(Math.PI * ub) * 210 * SP_S',
+        'the old backflip rose and fell on a sine, so it hung at the top and drifted down - '
+        'floaty, and it was still 40% up when the feet were supposed to be landing. h = v0 t - '
+        'g t^2/2 with v0 = gT/2 puts him back on the surface exactly as the rotation completes.',
+    ),
+    (
+        'the nine new tricks stay registered and gated to a flat face',
+        "{ id: 'backflip',   label: 'clap backflip',     dur: 1.45, face: 'flat' },",
+        None,
+        'an airborne trick played on a vertical face jumps sideways out of the card. face: flat '
+        'is the gate the emote picker uses, and the id is what reaches the perform block and the '
+        'foot override.',
+    ),
+    (
+        'the headspin tucks its legs through the rotation',
+        'const reach = REST_R * (0.18 + 0.78 * opening);',
+        'V.mul(bb.u, (-45 + wave) * legScale)',
+        'the body pitches about its own centre, so a leg at full reach sweeps a 227-unit circle '
+        'and the down-going half of that circle is the card. Measured -71.4 units through the '
+        'surface before the legs were drawn in through the turn.',
+    ),
+    (
+        'the card is solid under a drawn foot',
+        'if (rawClear < 0) foot = V.add(foot, V.mul(surfU, FOOT_MIN_CLEAR - rawClear));',
+        None,
+        'every pose is hand-tuned, so one constant can always be a few units wrong at a seam. '
+        'This floor is measured against the pose own anchor point and guarantees the toe is never '
+        'drawn through the card, whatever the pose asks for.',
+    ),
 ]
 
 CANVAS_RULES = [
