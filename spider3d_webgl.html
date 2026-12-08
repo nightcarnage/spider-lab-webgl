@@ -6935,11 +6935,17 @@ function syncCamButtons() {
    with an arrow saying which way it moves. teach and hunt open it, because those are the two
    modes where the line is the reason to look. */
 let dockOpen = window.innerWidth > 700;
+let dockTimer = 0;
 function setDock(open) {
   dockOpen = !!open;
   const st = document.getElementById('status'), tab = document.getElementById('docktab'), dock = document.getElementById('dock');
   if (dock) dock.classList.toggle('open', dockOpen);
   if (st) st.classList.toggle('closed', !dockOpen);
+  /* AUTOHIDE. The strip is ambient: it shows itself and then gets out of the way. teach and hunt
+     close it outright, because during a lesson the same words are in the lesson bubble and the
+     strip is just furniture over the shot. */
+  if (dockTimer) { clearTimeout(dockTimer); dockTimer = 0; }
+  if (dockOpen) dockTimer = setTimeout(() => setDock(false), 10000);
   if (tab) {
     /* when the chip is open the tab is only the notch line: no text at all, so it cannot cover
        the end of the status and there is nothing to misread as a second control */
@@ -6957,8 +6963,8 @@ if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); 
   const stEl = document.getElementById('status');
   if (stEl) stEl.addEventListener('click', () => { if (dockOpen) setDock(false); });
 }
-if (teachBtn) teachBtn.addEventListener('click', () => { setDock(true); if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
-if (huntBtn) huntBtn.addEventListener('click', () => { setDock(true); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
+if (teachBtn) teachBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
+if (huntBtn) huntBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
 if (camBtn) camBtn.addEventListener('click', () => { wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
 /* NO POSE BUTTON. The repertoire is the character now: 37 poses, and which one he does is a
    property of his mood rather than of a button. Every trigger - the perch beat, the landing
