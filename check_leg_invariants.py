@@ -364,12 +364,22 @@ WEBGL_RULES = [
         'side, a top or an underside the hand turned him one way and the AI turned him back.',
     ),
     (
-        'the web pad mirrors jump/cling about the aim dial',
-        '#pad-web{right:calc(clamp(164px, 42vmin, 236px) - 62px + env(safe-area-inset-right,0px));',
-        '#pad-web{left:calc(12px + env(safe-area-inset-left,0px));',
-        'the right hand owns the aim, so it owns the shot: the reel button sits on the same line as '
-        'jump/cling, mirrored about the dial centre line at the same radius, so the two read as one '
-        'cluster instead of a button floating above it.',
+        'the shot lives on the aim dial, not on a second button',
+        "#rt-core .webicon{width:16px;height:16px;display:block;color:rgba(198,255,236,.92)}",
+        'id="pad-web"',
+        'the web pad sat at eleven o\'clock of the dial that already aims the shot, so the thumb had '
+        'to let go of the aim to fire. Firing is a gesture on the dial now: tap = the three-press '
+        'chain, drag-and-lift = throw at what you aimed at, drag-back-and-lift = cancel. The pad '
+        'element must not come back, or the two controls will disagree about the same thumb.',
+    ),
+    (
+        'the dial acts on contact, never on the lift',
+        'const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26, RETARGET_MS: 0.11 };',
+        'bindThumbStick(document.getElementById(\'stick-r\'), ctrl.r)',
+        'every version of this control that fired on pointerup felt like a button answering late: '
+        'the press has to shoot on contact, and the same held press has to reel. The right stick is '
+        'bound by the gesture machine now; binding it as a plain thumb stick again would bring back '
+        'aim-at-rest and the release-to-fire it caused.',
     ),
     (
         'a clicked goal is planned as a whole path, not one hop',

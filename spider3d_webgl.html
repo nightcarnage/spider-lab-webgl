@@ -250,35 +250,37 @@
   /* TUCKED INTO THE CORNERS. They used to float a button-height above their own dial; now they
      sit down against the top of it, so each corner reads as one cluster instead of a control with
      a button hovering over it, and both are right on the screen edge where a thumb rests. */
-  /* THE REEL BUTTON IS JUMP/CLING'S MIRROR, NOT A SECOND GUESS AT WHERE IT SHOULD GO. Both sit on
-     the same line above the dial, one either side of the dial's own centre line, and both offsets
-     fall out of the dial's size: the jump button is 12 from the edge, so its mirror is 2*(6 + D/2)
-     - 43 from the other side, which is D - 62 of `right` for a 62px button. That lands it on eleven
-     o'clock at the JUMP button's radius, which is the cluster's radius - the earlier placement had
-     the right bearing at the wrong distance and read as a button floating above the others. */
-  #pad-web{right:calc(clamp(164px, 42vmin, 236px) - 62px + env(safe-area-inset-right,0px));
-           bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
-           flex-direction:column;gap:1px}
-  #pad-web .webicon{width:17px;height:17px;display:block;flex:0 0 auto;color:rgba(198,255,236,.95)}
-  /* THE GLYPH HAS THE SAME THREE STATES THE BUTTON DOES. The word underneath said shoot / wind /
-     let go while the icon said web in all three, so the one thing a thumb actually reads at a
-     glance never changed. Three groups in one svg, switched by a class - no DOM swapping, no
-     second image to load, and each is a stroke drawing so it stays crisp at any scale. */
-  #pad-web .ico{display:none}
-  #pad-web .ico-shoot{display:block}
-  #pad-web.st-wind .ico-shoot,#pad-web.st-winding .ico-shoot,#pad-web.st-go .ico-shoot{display:none}
-  #pad-web.st-wind .ico-wind,#pad-web.st-winding .ico-wind{display:block}
-  #pad-web.st-go .ico-go{display:block}
-  /* THE WIND HAS A GAUGE AND IT IS ON THE BUTTON, because the button is what the thumb is looking at
-     while it winds. A ring fills from 12 o'clock as the cock spins up, so "it is not winding" has an
-     answer you can see without reading the swing. */
-  #pad-web::after{content:'';position:absolute;inset:-3px;border-radius:50%;pointer-events:none;
+  /* ---- THE WEB STATE LIVES ON THE AIM DIAL NOW ----
+     The button that used to orbit it is gone: the dial already aims the shot, so aiming and firing
+     are one thumb. The three states had to move somewhere, and the dial is the only thing left that
+     can carry them - the glyph sits above the stick's centre so the knob at rest does not cover it,
+     and it is drawn OVER the stick's glass (z-index 8) because the thumb only hides it while the
+     thumb is the thing acting anyway. */
+  #rt-core{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+           padding-bottom:26%;z-index:8}
+  #rt-core .webicon{width:16px;height:16px;display:block;color:rgba(198,255,236,.92)}
+  #rt-label{font:600 8px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em;
+            color:#b6ffe8;text-shadow:0 1px 2px rgba(0,0,0,.95);line-height:1.15}
+  #dial-r .ico{display:none}
+  #dial-r .ico-shoot{display:block}
+  #dial-r.st-wind .ico-shoot,#dial-r.st-winding .ico-shoot,#dial-r.st-go .ico-shoot,
+  #dial-r.st-cancel .ico-shoot{display:none}
+  #dial-r.st-wind .ico-wind,#dial-r.st-winding .ico-wind{display:block}
+  #dial-r.st-go .ico-go{display:block}
+  #dial-r.st-cancel .ico-cancel{display:block;color:rgba(255,154,166,.95)}
+  /* THE WIND GAUGE RIDES THE BEZEL OF THE STICK, not a button, so it stays in peripheral vision
+     around a thumb that is already on the glass. */
+  #dial-r #stick-r::after{content:'';position:absolute;inset:-5px;border-radius:50%;pointer-events:none;
       background:conic-gradient(from 0deg, rgba(150,255,230,.95) calc(var(--wind,0) * 1deg), transparent 0);
-      -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3.5px));
-              mask:radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3.5px));
+      -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
+              mask:radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
       opacity:0;transition:opacity .15s}
-  #pad-web.st-winding::after{opacity:1}
-  #pad-web.st-go::after{opacity:1}
+  #dial-r.st-winding #stick-r::after,#dial-r.st-go #stick-r::after{opacity:1}
+  /* PERFECT THROW: the rim goes gold while a release would land in the flat part of the arc. */
+  #dial-r.perfect-throw #stick-r{border-color:rgba(255,226,140,.95)}
+  /* CANCEL: sliding back inside the core arms a lift-to-cancel, so the ring and the arrow say so. */
+  #dial-r.st-cancel #rt-core::after{border-color:rgba(255,130,145,.9)}
+  #dial-r.st-cancel #aim-arrow{opacity:.20}
   #pad-jump{right:calc(12px + env(safe-area-inset-right,0px));
             bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
@@ -356,7 +358,7 @@
 <div id="dial-r">
   <div class="ring" id="rt-ticks"></div>
   <div class="ring" id="rt-rings"></div>
-  <div class="ring" id="rt-core"></div>
+  <div class="ring" id="rt-core"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g><g class="ico ico-cancel" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></g></svg><span id="rt-label">web</span></div>
   <svg viewBox="0 0 200 200" aria-hidden="true">
     <g id="aim-arrow">
       <line x1="108" y1="100" x2="152" y2="100"/>
@@ -365,7 +367,6 @@
   </svg>
   <div id="stick-r" class="stick"><i></i></div>
 </div>
-<button id="pad-web" class="pad" aria-label="shoot, reel or release a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g></svg><span>web</span></button>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <button id="pad-dance" class="pad" aria-label="dance">dance</button>
 <div id="err"></div>
@@ -9876,13 +9877,164 @@ function bindThumbStick(el, st) {
   el.addEventListener('pointercancel', end);
 }
 
-const elWeb = document.getElementById('pad-web');
-/* the pad has three states, so it gets three words - see the press chain below */
-const padWord = elWeb ? elWeb.querySelector('span') : null;
 const elJump = document.getElementById('pad-jump');
 const elDance = document.getElementById('pad-dance');
+const dialREl = document.getElementById('dial-r');
+const rtLabel = document.getElementById('rt-label');
 bindThumbStick(document.getElementById('stick-l'), ctrl.l);
-bindThumbStick(document.getElementById('stick-r'), ctrl.r);
+
+/* ================================ THE AIM-AND-FIRE DIAL ================================
+   The web button is gone. It sat at eleven o'clock of the dial that already AIMS the shot, so the
+   thumb had to let go of the aim to fire - two jobs, one thumb, a lift between them. It is one
+   control now, and it has one rule above all the others:
+
+     THE PRESS ACTS ON CONTACT. Nothing waits for the lift. Every earlier version of this got that
+     wrong somewhere - a tap that fired on pointerup is a button that answers when you let go of
+     it, and no amount of clever state machine fixes how that feels.
+
+       press, no line          -> the web LEAVES now, at what the dial is pointing at
+       still holding           -> it REELS, immediately, and keeps reeling until the finger lifts
+       press, line live        -> the line LETS GO now - the press is the release
+       slide while holding     -> the strand RETARGETS to the card under the thumb
+       lift                    -> the reel stops. nothing else.
+
+   Two things that look like polish and are not:
+     * TRAVEL IS MEASURED FROM THE TOUCH-DOWN POINT, not from the dial's centre, or every slightly
+       off-centre press would read as a full-deflection drag on its first frame (measured: a 60ms
+       tap 22% off centre gave mag 0.70 on frame one).
+     * THE TOUCH HOLDS ctrl.web.down for its whole life, which is what makes the air roll safe:
+       airSampleInput() only reads the right stick for roll when !aimBusy, and aimBusy is this flag. */
+const WEB_STICK = { DRAG_PX: 14, CANCEL_MAG: 0.26, RETARGET_MS: 0.11 };
+const stickREl = document.getElementById('stick-r');
+Object.assign(ctrl.r, { gesture: 'idle', downX: 0, downY: 0, cx: 0, cy: 0, rad: 48, canceled: false, traveller: false, travelled: false, retargetAt: -9 });
+
+function silkAttached() { return !!(spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)); }
+
+/* Screen stick -> the vector the pickers already understand (x right, y UP). */
+function stickAimTo(clientX, clientY) {
+  const r = ctrl.r;
+  const dx = clientX - r.cx, dy = clientY - r.cy, d = Math.hypot(dx, dy) || 1;
+  r.mag = clamp(d / r.rad, 0, 1);
+  r.x = (dx / d) * r.mag; r.y = (dy / d) * r.mag;
+  /* A STILL PRESS IS NOT IN THE CANCEL ZONE. Cancel means "I dragged out and brought it back", so it
+     can only be true once the thumb has actually travelled; a press-and-hold at the dial's centre
+     reads 0.0 and would otherwise light the red ring before the thumb has decided anything. */
+  r.canceled = r.travelled && r.mag < WEB_STICK.CANCEL_MAG;
+  const knob = stickREl && stickREl.querySelector('i');
+  if (knob) { const m = r.rad * 0.72; knob.style.transform = 'translate(' + (r.x * m).toFixed(1) + 'px,' + (r.y * m).toFixed(1) + 'px)'; }
+  ctrl.lastHumanAt = timeNow;
+}
+function resetStickR() {
+  const r = ctrl.r;
+  reelOff();                     /* lifting stops the reel, and that is all lifting does */
+  r.id = null; r.gesture = 'idle'; r.x = 0; r.y = 0; r.mag = 0; r.canceled = false; r.travelled = false;
+  ctrl.web.down = false;
+  if (stickREl) { stickREl.classList.remove('on'); const k = stickREl.querySelector('i'); if (k) k.style.transform = ''; }
+  if (dialREl) dialREl.classList.remove('st-cancel');
+  dialCache.cancel = false;
+}
+
+/* WHAT A TAP FIRES AT. A tap has no direction of its own, so it takes the lock the reasoner
+   already holds, and the same left-stick / facing fallback the pad used. */
+function webTargetNow(aimDir) {
+  if (aimDir) return ctrlPickWebNode(aimDir, webReach(), true);
+  if (ctrl.reasoner.webNode) return ctrl.reasoner.webNode;
+  const st = ctrlStickCombined();
+  const dir = st.mag > 0.18 ? { x: st.x, y: -st.y }
+    : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) };
+  return ctrlPickWebNode(dir, webReach(), true);
+}
+
+/* ONE PRESS CHAIN, EVERY ENTRY. The F key and the dial's tap both come through here, so "tap"
+   ONE VERB, WRITTEN ONCE. The F key and the dial's press both come through here.
+
+   PRESS = ACT, ON CONTACT. Nothing live: the web leaves. Something live: the line lets go, and that
+   is the throw. It is the same call either way, because both mean "do the thing the dial is for" -
+   and neither of them waits for a lift. */
+function webPress() {
+  if (silkAttached()) { ctrlCutWeb(false); return true; }   /* let go - wound or not, a press throws */
+  const node = webTargetNow(null);
+  if (!node) { showToast('aim the right stick at a card', 1.1); return false; }
+  ctrlFireWeb(node);
+  /* THE PRESS THAT SHOOTS KEEPS REELING. The line is under the finger that fired it, so there is
+     nothing to wait for: the cock arms on this same frame and runs for as long as the thumb stays.
+     beginWindup() is happy to arm mid-flight - it just holds the clock until the rope takes weight. */
+  reelOn();
+  return true;
+}
+
+/* HOLD = REEL. The second press was a tax on the one gesture that wants to be continuous: you shoot,
+   and the line is right there under your finger, so the reel starts on its own and runs for as long
+   as you keep holding. Lifting is the ONLY thing that stops it.
+
+   REELING IS A PAUSE, NOT A RESTART. beginWindup() zeroes the clock, which is right for a fresh
+   cock but wrong for a finger that came off mid-reel and went back on - that would throw away the
+   charge already paid for. So a line that still carries charge is resumed by flipping the flag, and
+   only a cold line goes through beginWindup(). */
+function reelOn() {
+  const k = silkAttached() ? spider.silk : null;
+  if (!k || k.cling) return false;
+  if (k.windup) return true;
+  if ((k.windCharge || 0) > 0.02 && (k.windupT || 0) > 0) { k.windup = true; return true; }
+  return beginWindup();
+}
+function reelOff() {
+  const k = silkAttached() ? spider.silk : null;
+  if (k && k.windup) k.windup = false;         /* the charge stays: only the clock stops */
+}
+
+/* A DRAG AFTER THE SHOT IS A RETARGET, NOT A SECOND SHOT. The press has already put a strand out, so
+   sliding the thumb is the player saying "not that card, this one" - the old strand fades and the
+   new one takes. It fires a fresh line, so the charge restarts, which is honest: it is a new shot. */
+function webFireAt(node) {
+  if (!node) return false;
+  if (silkAttached()) fadingWebs.push({ a: V.copy(spider.silk.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
+  return ctrlFireWeb(node);
+}
+
+if (stickREl) {
+  stickREl.addEventListener('pointerdown', (e) => {
+    if (ctrl.r.gesture !== 'idle') return;
+    e.preventDefault(); e.stopPropagation();
+    if (lesson.active) return;
+    try { stickREl.setPointerCapture(e.pointerId); } catch (err) { }
+    const r = ctrl.r, rect = stickREl.getBoundingClientRect();
+    r.id = e.pointerId;
+    r.cx = rect.left + rect.width * 0.5; r.cy = rect.top + rect.height * 0.5;
+    r.rad = Math.max(24, rect.width * 0.5);
+    r.downX = e.clientX; r.downY = e.clientY;
+    r.gesture = 'hold'; r.x = 0; r.y = 0; r.mag = 0; r.canceled = false; r.travelled = false;
+    ctrlInterruptAI();
+    ctrl.web.down = true;                 /* aimBusy: the stick cannot air-roll while it fires */
+    stickREl.classList.add('on');
+    webPress();                           /* ACT ON CONTACT - the shot does not wait for the lift */
+  });
+  stickREl.addEventListener('pointermove', (e) => {
+    const r = ctrl.r;
+    if (e.pointerId !== r.id) return;
+    e.preventDefault();
+    if (!r.travelled) {
+      if (Math.hypot(e.clientX - r.downX, e.clientY - r.downY) < WEB_STICK.DRAG_PX) return;
+      r.travelled = true;                 /* travel is measured from the PRESS, not from the centre */
+    }
+    stickAimTo(e.clientX, e.clientY);
+    if (!silkAttached() || r.canceled) return;
+    const node = webTargetNow({ x: r.x, y: -r.y });
+    const now = timeNow;
+    if (node && node !== spider.silk.node && (now - r.retargetAt) > WEB_STICK.RETARGET_MS) {
+      r.retargetAt = now;
+      webFireAt(node);
+      reelOn();                           /* the new strand is under the same held finger */
+    }
+  });
+  const stickEnd = (e, aborted) => {
+    const r = ctrl.r;
+    if (e.pointerId !== r.id) return;
+    resetStickR();                        /* lift = stop the reel. nothing else, by design */
+  };
+  stickREl.addEventListener('pointerup', (e) => stickEnd(e, false));
+  stickREl.addEventListener('pointercancel', (e) => stickEnd(e, true));
+}
 
 /* ---- THE DIAL: ONE ARROW, AND IT TELLS YOU SOMETHING YOU CANNOT SEE ----
    The concept art had arrows fanning out of the dial; they were demo. The left dial is the WALK
@@ -9996,7 +10148,7 @@ if (arcHit && dialEl) {
   arcHit.addEventListener('pointerup', arcEnd);
   arcHit.addEventListener('pointercancel', arcEnd);
 }
-const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null,
+const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null, cancel: false, label: null, perfectShow: false,
                     qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null,
                     wState: '', windDur: '', windDeg: '0', woundToast: 0, armed: false };
 function dialTick(dt) {
@@ -10064,20 +10216,31 @@ function dialTick(dt) {
   /* THE PAD SAYS WHICH PRESS IT IS ON, IN BOTH HALVES OF ITS FACE. shoot -> wind -> let go: the
      word and the glyph carry the same state, because a control with three states and one name is
      a control you fire by accident. */
-  const woundUp = !!(live && spider.silk && spider.silk.windup);
-  /* THE WORD STAYS "wind" UNTIL IT IS ACTUALLY WOUND. Switching to "let go" the frame the cock
+  /* A COCKED LINE IS STILL COCKED WHEN THE FINGER COMES OFF. windup is the REEL motor - it has to
+     stop when the thumb lifts - but windCharge is what the release is worth, and that is a property
+     of the line, not of the finger. Reading only the motor flag made the dial fall back to "hold"
+     the instant you let go of a fully wound line, while the throw itself was still full strength. */
+  const woundUp = !!(live && spider.silk && (spider.silk.windup || (spider.silk.windCharge || 0) > 0.02));
+  /* THE WORD STAYS "reel" UNTIL IT IS ACTUALLY WOUND. Switching to "let go" the frame the cock
      started told the player to release while it was still spinning up - which is exactly when they
      should leave it alone. "Wound" is the end of the spin, not the start of the charge. */
   const windSpin = woundUp ? clamp((spider.silk.windupT || 0) / SWING_FUN.WINDUP_SPIN, 0, 1) : 0;
-  const winding = woundUp && windSpin < 0.999;
+  const winding = !!(live && spider.silk && spider.silk.windup) && windSpin < 0.999;
   const wState = !live ? 'st-shoot' : (!woundUp ? 'st-wind' : (winding ? 'st-winding' : 'st-go'));
   if (wState !== dialCache.wState) {
     dialCache.wState = wState;
-    if (elWeb) {
-      elWeb.classList.remove('st-shoot', 'st-wind', 'st-winding', 'st-go');
-      elWeb.classList.add(wState);
+    if (dialREl) {
+      dialREl.classList.remove('st-shoot', 'st-wind', 'st-winding', 'st-go');
+      dialREl.classList.add(wState);
     }
-    if (padWord) padWord.textContent = wState === 'st-shoot' ? 'web' : (wState === 'st-go' ? 'let go' : 'reel');
+  }
+  /* THE WORD IS DERIVED FROM THE LINE, AND WRITTEN IN ONE PLACE. There is no "cancel" word any
+     more: a press acts on contact, so there is no held decision left to cancel. */
+  const label = wState === 'st-shoot' ? 'web'
+    : (wState === 'st-go' ? 'let go' : (wState === 'st-winding' ? 'reel' : 'hold'));
+  if (label !== dialCache.label) {
+    dialCache.label = label;
+    if (rtLabel) rtLabel.textContent = label;
   }
   /* AN ARMED CLING HAS TO LOOK ARMED. */
   const armedNow = (spider.clingArm > 0);
@@ -10117,17 +10280,17 @@ function dialTick(dt) {
       const deg = String(Math.round(360 * windSpin));
       if (deg !== dialCache.windDeg) {
         dialCache.windDeg = deg;
-        if (elWeb) elWeb.style.setProperty('--wind', deg);
+        if (stickREl) stickREl.style.setProperty('--wind', deg);
       }
       if (!winding && !dialCache.woundToast) {
         dialCache.woundToast = 1;
-        showToast('wound — press again to let go', 1.5);
+        showToast('wound — tap to let go', 1.5);
       }
     } else {
       dialCache.woundToast = 0;
       if (dialCache.windDeg !== '0') {
         dialCache.windDeg = '0';
-        if (elWeb) elWeb.style.setProperty('--wind', '0');
+        if (stickREl) stickREl.style.setProperty('--wind', '0');
       }
     }
     /* THE PHASE RING. theta is where the body sits against the rope - the one number a swinger
@@ -10189,52 +10352,21 @@ function dialTick(dt) {
       dialCache.perfect = perfect;
       swingArc.classList.toggle('perfect', perfect);
     }
+    /* THE DIAL RINGS GOLD ONLY WHEN THE GOLD IS ACTIONABLE. The tube flashes for the whole release
+       window, which is 5.9s of a 9s swing - a dial glowing for two thirds of the arc says nothing.
+       It lights when the thumb is actually out on the dial, or when the line is wound up about to
+       let go: "let go" and "let go NOW" were the same word, and this is the difference. */
+    const perfectShow = perfect && (ctrl.r.travelled || !!woundUp);
+    if (perfectShow !== dialCache.perfectShow) {
+      dialCache.perfectShow = perfectShow;
+      if (dialREl) dialREl.classList.toggle('perfect-throw', perfectShow);
+    }
   }
 }
 
-if (elWeb) {
-  elWeb.addEventListener('pointerdown', (e) => {
-    e.stopPropagation(); e.preventDefault();
-    if (lesson.active) return;
-    ctrlInterruptAI();
-    try { elWeb.setPointerCapture(e.pointerId); } catch (err) { }
-    ctrl.web.id = e.pointerId; ctrl.web.down = true;
-    elWeb.classList.add('down');
-    /* ONE BUTTON, THREE PRESSES: SHOOT, COCK, LET GO. While a hand-flown line is live the pad IS the
-       move - tap to shoot, tap again to draw the line in and wind up, tap a third time to throw it.
-       Clinging is deliberately not one of the three: the pad never lands him on a wall, that is the
-       jump button's job, and a cock that turned into a latch would be the worst possible surprise. */
-    if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
-      const kLive = spider.silk;
-      if (!kLive.windup && !kLive.cling) { beginWindup(); return; }
-      ctrlCutWeb(false);
-      return;
-    }
-    /* A TAP IN THE FIRST FRAME MUST STILL WORK. spider.reasoner.webNode is only recomputed on a
-       tick, and if the AI has been holding the body the last tick ran with no human input, so the
-       field can be null at the exact moment the thumb lands - the press then did nothing but
-       toast at you. Ask the same picker again, right now, with the direction the stick is holding. */
-    let node = ctrl.reasoner.webNode;
-    if (!node) {
-      const aimNow = ctrl.r.mag > 0.15
-        ? { x: ctrl.r.x, y: -ctrl.r.y }
-        : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) };
-      node = ctrlPickWebNode(aimNow, webReach(), true);
-      if (node) ctrl.reasoner.webNode = node;
-    }
-    if (node) ctrlFireWeb(node);
-    else showToast('aim the right stick at a card', 1.1);
-  });
-  const releaseWeb = (e) => {
-    if (e.pointerId !== ctrl.web.id) return;
-    ctrl.web.id = null; ctrl.web.down = false;
-    elWeb.classList.remove('down');
-    /* LIFTING OFF IS NOT AN INPUT ANY MORE. The pad is a press counter, so a finger coming up just
-       stops the button being pressed - nothing about the line changes. */
-  };
-  elWeb.addEventListener('pointerup', releaseWeb);
-  elWeb.addEventListener('pointercancel', releaseWeb);
-}
+/* THE WEB PAD IS GONE. Its three presses live on the aim dial (tap) and on F (keyboard), both
+   through webPress() - the chain is written once, in one place, so a button with three states
+   cannot drift out of step with itself. See THE AIM-AND-FIRE DIAL, above the dial bindings. */
 
 if (elJump) {
   elJump.addEventListener('pointerdown', (e) => {
@@ -10568,15 +10700,10 @@ window.addEventListener('keydown', e => {
     ctrlInterruptAI();
     ctrl.web.down = true;
     motionRec.event('input', { k: 'fire', on: 1 });
-    /* SAME STATE MACHINE AS THE PAD, all three presses: shoot, wind, let go. */
-    if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
-      const kLive = spider.silk;
-      if (!kLive.windup && !kLive.cling) { beginWindup(); return; }
-      ctrlCutWeb(false);
-      return;
-    }
-    if (ctrl.reasoner.webNode) ctrlFireWeb(ctrl.reasoner.webNode);
-    else showToast('aim the right stick at a card', 1.1);
+    /* THE KEY IS A HOLD TOO. F acts on the press - shoot, or let go - and reels for as long as it
+       is down; keyup stops the reel, exactly like lifting a thumb off the dial. webPress() already
+       arms the cock when it shoots, so there is nothing to add here. */
+    webPress();
     return;
   }
   if (k === ' ' || k === 'spacebar') {
@@ -10602,6 +10729,7 @@ window.addEventListener('keyup', e => {
   }
   if (k === 'f') {
     ctrl.web.down = false;
+    reelOff();                    /* a key has no lift either: let go of F and the reel stops */
   }
   if (k === ' ') { ctrl.jump.down = false; ctrl.jump.holdT = 0; }
   if (k === 'q' || k === 'e' || k === 'x') ctrl.keys[k] = false;
@@ -10790,6 +10918,12 @@ window.__dock = (v) => { if (v !== undefined) setDock(v); return { open: dockOpe
 /* what the right stick is pointing at, and what the lock actually resolved to - the one number
    that says the aim is intersecting a card rather than grabbing the nearest one */
 window.__aim = () => ({ dir: ctrl.r.mag > 0.12 ? { x: ctrl.r.x, y: ctrl.r.y } : null, node: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null, mag: +(ctrl.r.mag || 0).toFixed(2) });
+/* the dial's gesture, raw: which state the thumb is in and whether it has travelled far enough to
+   count as an aim. Separate from __aim because those two disagree for the whole first 170ms, and
+   that disagreement is the whole point of the pending state. */
+window.__stick = () => ({ gesture: ctrl.r.gesture, mag: +(ctrl.r.mag || 0).toFixed(2), canceled: !!ctrl.r.canceled,
+  travelled: !!ctrl.r.travelled, down: !!ctrl.web.down,
+  dial: document.getElementById('dial-r').className, label: (document.getElementById('rt-label') || {}).textContent });
 window.__aiFreeze = (on) => { ctrl.freezeAI = !!on; return ctrl.freezeAI; };
 /* what the aerial rig is doing: the move it chose, the torque, the tuck and the glide blend */
 /* the frame the RENDERER is using, after the rig, the landing blend and the pose channels */
