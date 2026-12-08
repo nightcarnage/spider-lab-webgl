@@ -7138,12 +7138,19 @@ function setDock(open) {
   const st = document.getElementById('status'), dock = document.getElementById('dock');
   if (st) st.classList.toggle('closed', !dockOpen);
   if (dock) dock.classList.toggle('open', dockOpen);
+  /* the bar is a toggle, so its only label - the one in the accessibility tree, never a visible
+     tooltip - has to say which way the next tap goes */
+  const tab = document.getElementById('docktab');
+  if (tab) tab.setAttribute('aria-label', dockOpen ? 'hide the oracle status' : 'show the oracle status');
 }
 setDock(false);
 const dockTabEl = document.getElementById('docktab');
-if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); setDock(true); });
-/* the line is its own close button: it is the only thing that can be tapped to hide it, which is
-   what keeps the handle down to a bar and stops the dock growing a second row of controls */
+/* THE BAR TOGGLES, it does not just reveal: it is one tap target that both opens and closes the
+   line, so the line itself and the bar under it are two ways to do the same thing rather than
+   one way each. Both are always available while the line is up. */
+if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); setDock(!dockOpen); });
+/* the line is also its own close button, which is what keeps the dock down to a bar and stops it
+   growing a second row of controls */
 {
   const stEl = document.getElementById('status');
   if (stEl) stEl.addEventListener('click', () => { if (dockOpen) setDock(false); });
