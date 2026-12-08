@@ -1084,6 +1084,12 @@ function baseBasis() {
 }
 
 function bodyBasis() {
+  /* THE RIG OWNS THE AIRBORNE FRAME. When a hand-flown arc is live the orientation is whatever the
+     integrator says it is, and nothing downstream re-derives it - IK, eyes, camera and the leg rig
+     all read this one frame. That is the whole reason the Euler channels cannot lock up any more:
+     there is only one source, and it is an orthonormal basis rather than three angles sharing two
+     vectors. */
+  if (airRig.active && airRig.basis && spider.mode === 'jump') return airRig.basis;
   const b = baseBasis();
   const pitch = spider.emotePitch + spider.jumpFlipAngle;
   const roll = spider.emoteRoll + (spider.mode === 'jump' && spider.jump ? spider.jumpRoll : 0);
@@ -1807,9 +1813,308 @@ function huntTick() {
   if (!hunt.on && !lesson.active && !spider.tour && timeNow - hunt.lastTouch > hunt.IDLE_RESUME) huntSet(true, 'idle');
 }
 
+/* ================================ THE AERIAL RIG ================================
+   ONE integrator for every hand-flown arc. Euler angles are what lock up: a directional flip plus a
+   clockwise air-roll plus a camera-facing spin is three rotations competing for one pair of vectors,
+   and the third one wins by scrambling the other two. Rocket League does not have that problem
+   because the car carries an ORTHONORMAL FRAME and a LOCAL ANGULAR VELOCITY, and every trick is
+   torque applied to the frame rather than a curve applied to an angle.
+
+   So the twelve named moves are not twelve canned poses any more. They are twelve sets of INITIAL
+   CONDITIONS - a burst of angular velocity chosen from the launch angle - fed into the same
+   integrator. Which means the moves compose: you can somersault into a sideflip, cancel a dodge
+   into a roll, or spin the whole thing in front of a card without any of them fighting.
+
+   Sign convention, taken from baseBasis() where r = cross(f, u):
+     +pitch (about r) = nose UP  (backflip)   | -pitch = nose DOWN (frontflip)
+     +yaw   (about u) = turn LEFT             | -yaw   = turn right
+     +roll  (about f) = roll RIGHT (CW)       | -roll  = roll left (CCW)
+     +star  (about cam.fwd) = clockwise on screen
+*/
+const AIR_CFG = {
+  PITCH_ACCEL: 26, YAW_ACCEL: 20, ROLL_ACCEL: 30,
+  MAX_PITCH: 11.5, MAX_YAW: 10.5, MAX_ROLL: 14.5,
+  ANG_DAMP: 3.4,          /* per-axis damping when that axis has no input */
+  STAR_SPIN_MAX: 15,      /* rad/s of the starburst */
+  DODGE_DUR: 0.44, DODGE_HANG: 0.22,
+  TUCK_TIGHT: 0.42, TUCK_OPEN: 1.04,
+  GLIDE_AFTER: 0.55       /* seconds of stunt before he settles into an air glide */
+};
+
+const airRig = {
+  active: false, basis: null,
+  w: { p: 0, y: 0, r: 0 },
+  tuck: 0.78, tuckTarget: 0.78,
+  move: null, dodge: null,
+  star: { mix: 0, dir: 1, omega: 0 },
+  starArmed: false,
+  glide: 0, t: 0
+};
+
+function airOrtho(b) {
+  const u = V.norm(b.u);
+  let f = V.sub(b.f, V.mul(u, V.dot(b.f, u)));
+  if (V.len(f) < 1e-4) f = Math.abs(u.y) < 0.9 ? V.cross(u, { x: 0, y: 1, z: 0 }) : { x: 1, y: 0, z: 0 };
+  f = V.norm(f);
+  return { f, u, r: V.norm(V.cross(f, u)) };
+}
+
+/* EVERY WAY AN AIRBORNE SPELL ENDS COMES THROUGH HERE. A landing, a web, or a new launch - the rig
+   must not survive any of them, or the next frame inherits a half-finished somersault. */
+function airRigReset() {
+  airRig.active = false; airRig.basis = null;
+  airRig.w.p = 0; airRig.w.y = 0; airRig.w.r = 0;
+  airRig.dodge = null; airRig.move = null;
+  airRig.star.mix = 0; airRig.star.dir = 1; airRig.star.omega = 0;
+  airRig.glide = 0; airRig.t = 0;
+  airRig.tuck = 0.78; airRig.tuckTarget = 0.78;
+}
+
+/* WHICH MOVE IS THIS? Classified once, from the surface he left and the direction he left it in.
+   Pure geometry: 0 rad is straight ahead, +-pi is straight back, so the whole compass is covered. */
+function airLaunchMove(uIn, fwdIn, vel, opts) {
+  opts = opts || {};
+  const u = V.norm(uIn || { x: 0, y: 1, z: 0 });
+  let f = V.sub(fwdIn || { x: 0, y: 0, z: 1 }, V.mul(u, V.dot(fwdIn || { x: 0, y: 0, z: 1 }, u)));
+  if (V.len(f) < 1e-3) f = Math.abs(u.y) < 0.9 ? V.cross(u, { x: 0, y: 1, z: 0 }) : { x: 1, y: 0, z: 0 };
+  f = V.norm(f);
+  const r = V.norm(V.cross(f, u));
+  const out = (id, p, y, rr, tuck, star) => ({ id, p, y, r: rr, tuck, starMix: (star && star.mix) || 0, starDir: (star && star.dir) || 1 });
+
+  if (opts.isStomp) return out('falcon_dive', -9.5, 0, 0, AIR_CFG.TUCK_TIGHT);
+  if (opts.isDodge) return out('dodge', 0, 0, 0, 0.5);
+  if (u.y < -0.55) return out('ceiling_drop', Math.PI * 0.9, 0, 0, 0.62);
+  if (Math.abs(u.x) > 0.55) {
+    return out(vel.x >= 0 ? 'wallkick_R' : 'wallkick_L', 0.9, 0, (vel.x >= 0 ? 1 : -1) * 10.5, 0.66);
+  }
+  if (u.z > 0.65 && vel.z > 220) return out('front_kickoff', 0.7, 8.5, 0, 0.7);
+  if (opts.lane === 'freefall') {
+    return out('swan_dive', -3.0, 0, 0, 0.92, { mix: 0.30, dir: vel.x >= 0 ? 1 : -1 });
+  }
+  const vp = V.sub(vel, V.mul(u, V.dot(vel, u)));
+  if (V.len(vp) < 260) return out('rising_dragon', 0, 9.5, 0, 0.62);
+  const ang = Math.atan2(V.dot(vp, r), V.dot(vp, f));
+  const absA = Math.abs(ang);
+  if (absA <= 0.49) return out('somersault', -10.5, 0, 0, 0.55);
+  if (absA <= 1.18) return out(ang > 0 ? 'cork_R' : 'cork_L', -9, 0, (ang > 0 ? 1 : -1) * 8, 0.52);
+  if (absA <= 2.13) return out(ang > 0 ? 'sideflip_R' : 'sideflip_L', 0.9, 0, (ang > 0 ? 1 : -1) * 11, 0.58);
+  return out('backflip', 10.5, 0, 0, 0.6);
+}
+
+/* TAKE OFF. Captures the frame he leaves in, chooses the move, and hands the burst to the integrator. */
+function airRigEnter(launchUp, launchFwd, vel, opts) {
+  const b = baseBasis();
+  airRig.active = true;
+  airRig.basis = airOrtho({ f: V.copy(b.f), u: V.copy(b.u), r: V.copy(b.r) });
+  airRig.dodge = null;
+  airRig.glide = 0; airRig.t = 0;
+  const mv = airLaunchMove(launchUp, launchFwd, vel, opts || {});
+  airRig.move = mv.id;
+  airRig.w.p = clamp(mv.p, -AIR_CFG.MAX_PITCH * 1.3, AIR_CFG.MAX_PITCH * 1.3);
+  airRig.w.y = clamp(mv.y, -AIR_CFG.MAX_YAW * 1.3, AIR_CFG.MAX_YAW * 1.3);
+  airRig.w.r = clamp(mv.r, -AIR_CFG.MAX_ROLL * 1.3, AIR_CFG.MAX_ROLL * 1.3);
+  airRig.tuck = mv.tuck; airRig.tuckTarget = mv.tuck;
+  airRig.star.mix = mv.starMix; airRig.star.dir = mv.starDir; airRig.star.omega = mv.starMix > 0 ? mv.starDir * 9 : 0;
+  /* the legacy Euler offsets must be zero or baseBasis() double-counts the rotation */
+  spider.jumpFlipAngle = 0; spider.jumpRoll = 0; spider.spinAngle = 0; spider.spinAxis = null;
+  return mv.id;
+}
+
+/* WHAT THE HANDS ARE ASKING FOR, in the air. Pitch and yaw are the LEFT stick. Roll is Q/E, or the
+   right stick when it is not being used to aim - one thumb, two jobs, disambiguated by whether
+   there is a card in the cone. Starburst is X, or holding jump once the dodge is spent. */
+function airSampleInput() {
+  const st = ctrlStickCombined();
+  const k = ctrl.keys;
+  const aimBusy = !!ctrl.reasoner.webNode || ctrl.web.down;
+  let roll = (k['e'] ? 1 : 0) - (k['q'] ? 1 : 0);
+  if (Math.abs(roll) < 0.05 && !aimBusy) roll = ctrl.r.mag > 0.18 ? ctrl.r.x : 0;
+  const starActive = !!k['x'] || (airRig.starArmed && ctrl.jump.down);
+  /* ARMING. Holding the jump button through a dodge must not immediately become a starburst - the
+     thumb is still on the button from the dodge it just asked for. The star only arms once the
+     button has been RELEASED since the dodge, so it is a second, deliberate press. */
+  if (!ctrl.jump.down) airRig.starArmed = true;
+  return {
+    pitch: st.y,          /* stick up = nose down (front flip), stick down = nose up (backflip) */
+    yaw: -st.x,           /* stick right = turn right */
+    roll: clamp(roll, -1, 1),
+    starActive: !!starActive,
+    moveMag: st.mag
+  };
+}
+
+/* ONE STEP OF REAL AERIAL PHYSICS. Torque in, orthonormal frame out. */
+function airIntegrate(dt, cmd) {
+  if (!airRig.active || !airRig.basis) return;
+  /* THE RIG BELONGS TO THE AIR. A silk catch, a dragline rescue, an emote or a lesson handover can
+     all take the body out of 'jump' without going through a landing, and a rig that survived one
+     of those would keep writing spider.fwd from a frame nobody owns any more. */
+  if (spider.mode !== 'jump') { airRigReset(); return; }
+  airRig.t += dt;
+  const b = airRig.basis, w = airRig.w;
+
+  /* 1. MOMENT OF INERTIA. Tucking pulls the mass in, so the spin he already has accelerates; opening
+        out into a star slows it. This is why a tight tuck reads fast and a flare reads calm. */
+  const oldI = 0.18 + 0.82 * airRig.tuck * airRig.tuck;
+  airRig.tuck += (airRig.tuckTarget - airRig.tuck) * Math.min(1, dt * 10);
+  const newI = 0.18 + 0.82 * airRig.tuck * airRig.tuck;
+  const iRatio = clamp(oldI / newI, 0.72, 1.38);
+  w.p *= iRatio; w.y *= iRatio; w.r *= iRatio;
+
+  /* 2. THE DODGE WINDOW. A directional dodge buys a short gravity holiday, which is what makes a
+        flip feel like a leap rather than a stumble, and it can be CANCELLED by pulling the stick
+        back against its pitch - the half-flip cancel. */
+  if (airRig.dodge) {
+    const dg = airRig.dodge;
+    dg.t += dt;
+    if (dg.t < AIR_CFG.DODGE_HANG) spider.vel.y += GRAVITY * 0.72 * dt;
+    if (!dg.canceled && dg.t > 0.08 && dg.pitchVel * cmd.pitch < -0.45) {
+      dg.canceled = true;
+      w.p *= 0.14;
+      airRig.tuckTarget = 0.88;
+      spawnAirRing(spider.pos, b.f);
+    }
+    if (dg.t >= AIR_CFG.DODGE_DUR) airRig.dodge = null;
+  }
+
+  /* 3. TORQUE. Only when a dodge is not already driving that axis, so a dodge is authoritative. */
+  if (!airRig.dodge || airRig.dodge.canceled) {
+    w.p = clamp(w.p + cmd.pitch * AIR_CFG.PITCH_ACCEL * dt, -AIR_CFG.MAX_PITCH, AIR_CFG.MAX_PITCH);
+    w.y = clamp(w.y + cmd.yaw * AIR_CFG.YAW_ACCEL * dt, -AIR_CFG.MAX_YAW, AIR_CFG.MAX_YAW);
+    w.r = clamp(w.r + cmd.roll * AIR_CFG.ROLL_ACCEL * dt, -AIR_CFG.MAX_ROLL, AIR_CFG.MAX_ROLL);
+    const d = Math.exp(-AIR_CFG.ANG_DAMP * dt);
+    if (Math.abs(cmd.pitch) < 0.08) w.p *= d;
+    if (Math.abs(cmd.yaw) < 0.08) w.y *= d;
+    if (Math.abs(cmd.roll) < 0.08) w.r *= d;
+  }
+
+  /* 4. THE STARBURST. Flat to the camera, spinning the way the stick asked, legs wide. While it is
+        on, the 3D frame is deliberately surrendered for a screen-plane rotation - that is the one
+        move that has to look the same from the player's seat whatever the camera is doing. */
+  const wantStar = cmd.starActive ? 1 : 0;
+  airRig.star.mix += (wantStar - airRig.star.mix) * Math.min(1, dt * (wantStar ? 11 : 7));
+  if (wantStar) {
+    if (Math.abs(cmd.roll) > 0.10) airRig.star.dir = cmd.roll > 0 ? 1 : -1;
+    const target = airRig.star.dir * AIR_CFG.STAR_SPIN_MAX;
+    airRig.star.omega += (target - airRig.star.omega) * Math.min(1, dt * 9);
+    airRig.tuckTarget = AIR_CFG.TUCK_OPEN;
+  } else {
+    airRig.star.omega *= Math.exp(-5 * dt);
+  }
+  if (airRig.star.mix > 0.02) {
+    const screenN = V.norm(V.mul(cam.fwd, -1));
+    const u2 = V.norm(V.lerp(b.u, screenN, Math.min(1, dt * 12 * airRig.star.mix)));
+    let f2 = V.sub(b.f, V.mul(u2, V.dot(b.f, u2)));
+    if (V.len(f2) < 1e-3) f2 = V.copy(cam.right);
+    f2 = rotAxis(V.norm(f2), cam.fwd, airRig.star.omega * dt * airRig.star.mix);
+    airRig.basis = airOrtho({ f: f2, u: u2, r: V.cross(f2, u2) });
+    /* the local spin is meaningless while the frame is being driven flat */
+    w.p *= Math.exp(-8 * dt); w.r *= Math.exp(-8 * dt);
+  } else {
+    /* 5. INTEGRATE the local angular velocity onto the world frame. */
+    const wWorld = V.add(V.mul(b.r, w.p), V.add(V.mul(b.u, w.y), V.mul(b.f, w.r)));
+    const wMag = V.len(wWorld);
+    if (wMag > 1e-4) {
+      const axis = V.mul(wWorld, 1 / wMag);
+      const ang = wMag * dt;
+      airRig.basis = airOrtho({
+        f: rotAxis(b.f, axis, ang),
+        u: rotAxis(b.u, axis, ang),
+        r: V.cross(rotAxis(b.f, axis, ang), rotAxis(b.u, axis, ang))
+      });
+    }
+  }
+
+  /* 6. SETTLE. After the stunt's own window he blends into an air glide instead of holding a
+        finished somersault forever - the thing that used to leave him curled up all the way down. */
+  const stuntU = clamp((airRig.t - AIR_CFG.GLIDE_AFTER * 0.55) / 0.30, 0, 1);
+  airRig.glide = smooth(stuntU);
+  if (airRig.glide > 0.5) w.p *= Math.exp(-2.2 * dt);
+
+  spider.fwd = V.copy(airRig.basis.f);
+  spider.up = V.copy(airRig.basis.u);
+}
+
+/* A DODGE: Rocket League's directional flip. Velocity burst, signed torque, brief hang. */
+function airTriggerDodge(stickX, stickY, spinDir) {
+  if (!airRig.active) airRigEnter(spider.up, spider.fwd, spider.vel, { isDodge: true });
+  const mag = Math.hypot(stickX, stickY);
+  const dx = mag > 0.15 ? stickX / mag : 0;
+  const dy = mag > 0.15 ? stickY / mag : -1;      /* neutral dodge = front flip */
+  const rollSign = spinDir || (Math.abs(dx) > 0.2 ? (dx > 0 ? 1 : -1) : 1);
+  spider.vel.x = clamp(spider.vel.x * 0.72 + dx * 1250, -2600, 2600);
+  spider.vel.y = Math.max(spider.vel.y * 0.20 + 680, 560) + (-dy) * 420;
+  airRig.w.p = clamp(dy * 13.5, -AIR_CFG.MAX_PITCH * 1.25, AIR_CFG.MAX_PITCH * 1.25);
+  airRig.w.r = clamp(dx * 15 + rollSign * 2.5, -AIR_CFG.MAX_ROLL * 1.25, AIR_CFG.MAX_ROLL * 1.25);
+  airRig.w.y = -dx * 4.5;
+  airRig.tuckTarget = AIR_CFG.TUCK_TIGHT;
+  airRig.dodge = { t: 0, pitchVel: airRig.w.p, rollVel: airRig.w.r, canceled: false };
+  airRig.starArmed = false;      /* the star is a second press, not the same held button */
+  spawnAirRing(spider.pos, airRig.basis.u);
+}
+
+/* WHICH CARD IS HE FALLING NEXT TO. Used by the limb clearance while there is no card underfoot.
+   Bounding-box rejected first so the SDF is only asked about cards that are actually near. */
+function nearestCardTo(p, maxD) {
+  let best = null, bd = maxD;
+  for (const n of graph.nodes) {
+    if (Math.abs(p.x - n.x) > n.w * 0.5 + maxD) continue;
+    if (Math.abs(p.y - n.y) > n.h * 0.5 + maxD) continue;
+    const hit = closestPointOnNode(n, p);
+    if (hit.dist < bd) { bd = hit.dist; best = n; }
+  }
+  return best;
+}
+
+/* THE BALLISTIC LEG RIG. Roll banking, dodge scissors, the eight-spoke starburst, and a glide. */
+function airLegPose(leg, bb, bc, legScale, airTrail) {
+  const w = airRig.w;
+  const rollRate = clamp(w.r / AIR_CFG.MAX_ROLL, -1, 1);
+  const pitchRate = clamp(w.p / AIR_CFG.MAX_PITCH, -1, 1);
+  const rollSide = leg.side * rollRate;
+  /* legs on the outside of the roll sweep wide and the inside tuck, so CW and CCW read instantly */
+  let spread = REST_R * clamp(airRig.tuck + 0.14 * rollSide, 0.32, 1.10);
+  let dPhi = -rollRate * 0.26 - leg.side * pitchRate * 0.16 * (leg.k < 2 ? 1 : -1);
+  let upOff = (-16 - 18 * (1 - airRig.tuck) + 22 * rollSide) * legScale;
+  let poleUp = 1.15 + 0.25 * (1 - airRig.tuck);
+
+  if (airRig.dodge && !airRig.dodge.canceled) {
+    const du = clamp(airRig.dodge.t / AIR_CFG.DODGE_DUR, 0, 1);
+    const wave = Math.sin(du * Math.PI * 4 + leg.k * 1.2 + (leg.side > 0 ? 0 : Math.PI));
+    spread *= (0.82 + 0.18 * Math.abs(wave));
+    upOff += wave * 18 * legScale;
+  }
+  if (airRig.star.mix > 0.02) {
+    const spinNorm = clamp(airRig.star.omega / AIR_CFG.STAR_SPIN_MAX, -1, 1);
+    const starSpread = REST_R * (0.98 + 0.14 * Math.abs(spinNorm));
+    const spokePhi = leg.side * (0.39 + leg.k * 0.785) - spinNorm * 0.32;
+    const starUp = (8 + Math.sin(timeNow * 14 + leg.i) * 6) * legScale;
+    spread = lerp(spread, starSpread, airRig.star.mix);
+    dPhi = lerp(dPhi, spokePhi - leg.phi, airRig.star.mix);
+    upOff = lerp(upOff, starUp, airRig.star.mix);
+    poleUp = lerp(poleUp, 0.85, airRig.star.mix);
+  }
+  if (airRig.glide > 0.02) {
+    const flutter = Math.sin(timeNow * 19 + leg.i * 1.7) * 9 * legScale;
+    const gSpread = REST_R * (leg.k === 0 ? 0.96 : (leg.k < 3 ? 1.04 : 0.92));
+    const gPhi = leg.side * (leg.k === 0 ? -0.18 : (leg.k === 3 ? 0.16 : 0.02));
+    const gUp = (leg.k === 0 ? -24 : (leg.k < 3 ? 12 : 28)) * legScale + flutter;
+    spread = lerp(spread, gSpread, airRig.glide);
+    dPhi = lerp(dPhi, gPhi, airRig.glide);
+    upOff = lerp(upOff, gUp, airRig.glide);
+    poleUp = lerp(poleUp, 1.08, airRig.glide);
+  }
+
+  const phi = leg.phi + dPhi;
+  const dir = V.norm(V.add(V.mul(bb.f, Math.cos(phi)), V.mul(bb.r, Math.sin(phi))));
+  const foot = V.sub(V.add(bc, V.add(V.mul(dir, spread), V.mul(bb.u, upOff))), V.mul(airTrail, 0.010));
+  return { foot, up: bb.u, poleUp };
+}
+
 /* ---- ACT: the launches ---- */
 function ctrlTakeBody() {
   spider.mode = 'jump';
+  airRigReset();
   spider.silk = null; spider.hang = null; spider.emote = null;
   spider.perchNode = null; spider.target = null; spider.safety = null;
   spider.jumpFlipAngle = 0; spider.jumpRoll = 0; spider.spinAngle = 0; spider.spinAxis = null;
@@ -1832,6 +2137,7 @@ function ctrlLaunchFreeAir(vel, style, fromNode, lane, airDur) {
        below holds the depth instead, and holding it is what lets a card catch him. */
     frontExit: false
   };
+  airRigEnter(spider.up, spider.fwd, spider.vel, { style, lane, airDur: T });
   spawnAirRing(from, spider.up);
 }
 
@@ -1852,6 +2158,7 @@ function ctrlLaunchToNode(targetNode, plan, style) {
     node: targetNode, fromNode: fromNode || null, freeAir: true, lane: 'wall',
     didDouble: false, wallStick: 0, wallNormal: null, frontExit: false
   };
+  airRigEnter(spider.up, spider.fwd, spider.vel, { style, lane: 'wall', airDur: T });
   spawnAirRing(from, spider.up);
 }
 
@@ -1859,6 +2166,7 @@ function ctrlLaunchToNode(targetNode, plan, style) {
    ahead; a player wants ONE line, and wants it to end when they let go. */
 function ctrlFireWeb(node) {
   if (!node) return false;
+  airRigReset();
   const anchor = anchorForNode(node, spider.pos);
   const len0 = Math.max(280, V.dist(anchor, spinneretWorld()));
   const launchUp = V.copy(spider.up);
@@ -1998,19 +2306,21 @@ function ctrlExecuteJump() {
       spider.vel.x *= 0.25;
       spider.vel.y = Math.min(spider.vel.y, -2450);
       spider.jump.style = 'starfish';
+      /* A DIVE IS A MOVE, so it re-seeds the rig instead of leaving the old spin running. */
+      airRigEnter(spider.up, spider.fwd, spider.vel, { isStomp: true });
       spawnAirRing(spider.pos, { x: 0, y: 1, z: 0 });
-      ctrlLog('FAST_STOMP', 'down + jump dive');
+      ctrlLog('FAST_STOMP', 'falcon dive');
       return true;
     }
     if (!spider.jump.didDouble) {
       spider.jump.didDouble = true;
-      /* A DOUBLE IS A BOOST, NOT A BALL. It used to re-set the style to 'flip' and restart the
-         timer, so the second jump took the one pose that reads as a dead spider. */
       spider.jump.style = 'pounce'; spider.jump.t = 0; spider.jump.airDur = 0.50;
-      spider.vel.x = lerp(spider.vel.x, stick.x * 1350, 0.55);
-      spider.vel.y = Math.max(spider.vel.y * 0.25 + 1280, 1280);
-      spawnAirRing(spider.pos, { x: 0, y: 1, z: 0 });
-      ctrlLog('DOUBLE_JUMP', 'air boost');
+      /* A DODGE, NOT A BOOST. The second jump was a flat shove with no direction at all. It is now
+         Rocket League's directional flip, which keeps the verb - you still get exactly one extra
+         jump - and makes it expressive, because the stick chooses the axis. A neutral stick is a
+         front flip, pulling back is a backflip, and left/right is a barrel-rolled side flip. */
+      airTriggerDodge(stick.x, stick.y, airRig.star.dir);
+      ctrlLog('DODGE', 'dodge (' + stick.x.toFixed(1) + ', ' + stick.y.toFixed(1) + ') ' + (airRig.move || ''));
       return true;
     }
   }
@@ -3010,6 +3320,7 @@ function landingFaceOk(node, p, n) {
 }
 
 function latchOntoNode(node, hitPoint, hitNormal) {
+  airRigReset();          /* a landing ends the aerial spell - the rig must not survive it */
   const fac = closestPointOnNode(node, hitPoint);
   hitPoint = fac.point; hitNormal = fac.normal;
   /* how far he had to be moved to make the landing work. A big number is a teleport,
@@ -3071,6 +3382,7 @@ function latchOntoNode(node, hitPoint, hitNormal) {
 }
 
 function landOnGround(x, z) {
+  airRigReset();          /* the floor ends the aerial spell too */
   motionRec.event('ground', { from: spider.mode, y: Math.round(spider.pos.y) });
   spider.mode = 'walk'; spider.perchNode = null; spider.jump = null; spider.silk = null; spider.hang = null;
   /* A QUEUED GOAL MUST SURVIVE THE FLOOR TOO. stepGoal() is called from
@@ -4591,7 +4903,14 @@ function step(dt, time) {
         if (j.style === 'flip' || j.style === 'walljump') { spider.jumpFlipAngle = 0; spider.jumpRoll = 0; }
         j.style = (j.lane !== 'freefall') ? 'pounce' : (spider.vel.y < -350 ? 'starfish' : 'pounce');
       }
-      if (j.style === 'walljump') { spider.jumpRoll = smooth(airFrac) * Math.PI * 2; spider.jumpFlipAngle = 0; }
+      /* THE TWO CHANNELS NEVER BOTH EXIST. While the rig is live it owns the frame through
+         bodyBasis() and the Euler channels are held at zero, or baseBasis() would apply the same
+         rotation a second time on top of the integrator. The old style curves are still here for
+         every jump the AI launches, which have no rig. */
+      if (airRig.active) {
+        spider.jumpFlipAngle = 0; spider.jumpRoll = 0;
+        airIntegrate(dt, airSampleInput());
+      } else if (j.style === 'walljump') { spider.jumpRoll = smooth(airFrac) * Math.PI * 2; spider.jumpFlipAngle = 0; }
       else if (j.style === 'flip') { spider.jumpFlipAngle = smooth(airFrac) * Math.PI * 2; spider.jumpRoll = 0; }
       else { spider.jumpFlipAngle = 0; spider.jumpRoll = 0; }
 
@@ -4643,7 +4962,10 @@ function step(dt, time) {
         }
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt; spider.pos.z += spider.vel.z * sdt;
 
-        if (V.len(spider.vel) > 50) {
+        /* THE AUTO-ORIENTATION STANDS DOWN WHILE THE RIG IS FLYING. This block points the body at
+           its own velocity, which is exactly what a somersault must be allowed to override - two
+           systems rotating the same frame is the fight that produced the nose-dive. */
+        if (V.len(spider.vel) > 50 && !airRig.active) {
           if (j.freeAir) {
             /* NEVER NOSE-DOWN. spider.fwd used to be rotated straight onto the velocity while
                spider.up was pulled to near-vertical, so a fall put both vectors on the same
@@ -6600,8 +6922,16 @@ function buildSpider3() {
     const hip = hipWorld(leg, bb, bc);
     const sectorDir = V.norm(V.add(V.mul(bb.f, Math.cos(leg.phi)), V.mul(bb.r, Math.sin(leg.phi))));
     let foot, footUp;
+    let rigPoleUp = 1.15;      /* the aerial rig asks for a tighter or looser knee pole */
+    let airCard = null;        /* the nearest card to fall against while there is no card underfoot */
     const emPose = emoteFootOverride(leg, bb, bc, legScale);
     if (emPose) { foot = emPose.foot; footUp = emPose.up; }
+    else if (airborne && spider.jump && airRig.active) {
+      /* THE BALLISTIC LEG RIG. Banking with the roll, scissoring through a dodge, fanning into
+         the eight-spoke starburst, and settling into a glide once the stunt is over. */
+      const pose = airLegPose(leg, bb, bc, legScale, airTrail);
+      foot = pose.foot; footUp = pose.up; rigPoleUp = pose.poleUp;
+    }
     else if (airborne && spider.jump) {
       const j = spider.jump; let spread = REST_R * 0.85, tuck = -34 * legScale;
       if (j.phase === 'coil' || j.wallStick > 0) { spread = REST_R * 0.66; tuck = -STAND; }
@@ -6702,7 +7032,7 @@ function buildSpider3() {
        sector-weighted pole goes nearly collinear with it; the projection below then
        flips 180 degrees in a single frame and a back knee snaps inward or under the
        body. Keeping the pole mostly along bb.u leaves it close to perpendicular. */
-    if (swinging || hanging || airborne || neoSpin) pole = V.add(V.mul(bb.u, 1.15), V.mul(sectorDir, 0.45));
+    if (swinging || hanging || airborne || neoSpin) pole = V.add(V.mul(bb.u, rigPoleUp), V.mul(sectorDir, 0.45));
     else {
       const worldUp = { x: 0, y: 1, z: 0 }, upP = V.sub(worldUp, V.mul(bb.u, V.dot(worldUp, bb.u)));
       const upN = V.len(upP) > 0.28 ? V.norm(upP) : { x: 0, y: 0, z: 0 };
@@ -6739,8 +7069,13 @@ function buildSpider3() {
        NOTE what this does NOT do: it never touches spider.pos. The munch works by dipping the
        BODY so the mouth reaches the card, and the mouth is not a leg, so the depth he chews at
        is exactly what it was. */
-    if (spider.perchNode) {
-      const cardN = spider.perchNode, CLR = 2.0;
+    /* THE AIR HAS CARDS IN IT TOO. This floor only ever guarded the card he was STANDING on, so a
+       starburst or a barrel roll flown past a card swept the legs straight through it - measured at
+       119 units inside on one flight. In the air the guard uses the nearest card instead; on a
+       card it is still the one under his feet. */
+    if (!spider.perchNode && airborne) airCard = nearestCardTo(spider.pos, 1100);
+    if (spider.perchNode || airCard) {
+      const cardN = spider.perchNode || airCard, CLR = 2.0;
       const clearOf = (p, A2, B2) => {
         let pen = 0, nn = null;
         for (const q of [p, V.lerp(A2, B2, 0.3), V.lerp(A2, B2, 0.5), V.lerp(A2, B2, 0.7)]) {
@@ -8575,6 +8910,12 @@ window.addEventListener('keydown', e => {
     motionRec.event('input', { k: 'jump', on: 1 });
     if (ctrlExecuteJump()) ctrl.jump.bufT = 0;
   }
+  /* AIR CONTROLS. Q and E roll counter-clockwise and clockwise, X is the starburst. They go into
+     ctrl.keys like any other held input so the aerial sampler can read them - the handler used to
+     only know about movement, jump and web, which is why no desktop air control existed at all. */
+  if (k === 'q' || k === 'e' || k === 'x') {
+    if (!lesson.active) { e.preventDefault(); ctrlInterruptAI(); ctrl.keys[k] = true; }
+  }
 });
 window.addEventListener('keyup', e => {
   const k = (e.key || '').toLowerCase();
@@ -8587,6 +8928,7 @@ window.addEventListener('keyup', e => {
     if (spider.mode === 'silk' && spider.silk) { spider.silk.manualReel = false; spider.silk.shotHold = false; }
   }
   if (k === ' ') { ctrl.jump.down = false; ctrl.jump.holdT = 0; }
+  if (k === 'q' || k === 'e' || k === 'x') ctrl.keys[k] = false;
 });
 window.addEventListener('blur', () => {
   for (const k in ctrl.keys) ctrl.keys[k] = false;
@@ -8773,6 +9115,27 @@ window.__dock = (v) => { if (v !== undefined) setDock(v); return { open: dockOpe
    that says the aim is intersecting a card rather than grabbing the nearest one */
 window.__aim = () => ({ dir: ctrl.r.mag > 0.12 ? { x: ctrl.r.x, y: ctrl.r.y } : null, node: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null, mag: +(ctrl.r.mag || 0).toFixed(2) });
 window.__aiFreeze = (on) => { ctrl.freezeAI = !!on; return ctrl.freezeAI; };
+/* what the aerial rig is doing: the move it chose, the torque, the tuck and the glide blend */
+window.__air = () => airRig.active ? ({
+  active: true, move: airRig.move, t: +airRig.t.toFixed(2),
+  w: { p: +airRig.w.p.toFixed(2), y: +airRig.w.y.toFixed(2), r: +airRig.w.r.toFixed(2) },
+  tuck: +airRig.tuck.toFixed(2), glide: +airRig.glide.toFixed(2),
+  star: { mix: +airRig.star.mix.toFixed(2), dir: airRig.star.dir, omega: +airRig.star.omega.toFixed(2) },
+  dodge: airRig.dodge ? { t: +airRig.dodge.t.toFixed(2), canceled: !!airRig.dodge.canceled } : null,
+  basis: airRig.basis ? { f: [+airRig.basis.f.x.toFixed(2), +airRig.basis.f.y.toFixed(2), +airRig.basis.f.z.toFixed(2)], u: [+airRig.basis.u.x.toFixed(2), +airRig.basis.u.y.toFixed(2), +airRig.basis.u.z.toFixed(2)] } : null
+}) : { active: false };
+window.__airMove = (move) => airLaunchMove(spider.up, spider.fwd, spider.vel, {}).id;
+/* __airStart('stomp'|'dodge'|'free', vel?) - launch him with a chosen velocity so a move can be
+   watched on its own. The velocity chooses the move: it is classified from the direction, so
+   this is also how the whole compass gets exercised. */
+window.__airStart = (mode, vel) => {
+  const v = vel || (mode === 'stomp' ? { x: 0, y: -2000, z: 0 }
+    : mode === 'dodge' ? { x: 900, y: 1200, z: 0 }
+    : { x: 1400, y: 1300, z: 0 });
+  if (spider.mode !== 'jump') ctrlLaunchFreeAir(v, 'pounce', null, 'wall', 0.9);
+  else { spider.vel = v; airRigEnter(spider.up, spider.fwd, v, { isStomp: mode === 'stomp', style: 'pounce', lane: 'wall' }); }
+  return window.__air();
+};
 /* __hunt() reads the switch, __hunt(true|false) sets it, and the optional second argument winds
    the idle clock backwards so the one-minute resume can be tested without waiting a minute. */
 window.__hunt = (v, idleSecs) => {
