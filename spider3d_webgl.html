@@ -1687,6 +1687,7 @@ const CTRL_CFG = {
   FREEFALL_Z: 180,              /* how far in front of the wall the air lane holds him */
   WALL_HOLD_Z: 25,              /* and how close to the wall the wall lane holds him */
   WALL_GRAB_EXTRA: 38,          /* a hand-flown leap may grab a card slightly further out */
+  CLING_REACH: 600,             /* on a line, this close to the card is a CLING, not a reel */
   SWING_REEL_HOLD: 3200,        /* the slowest the zip is allowed to be, u/s */
   SWING_REEL_HOLD_MAX: 12000,   /* and the fastest, for a long line from the floor */
   /* THE WEB HAS TO REACH FROM THE FLOOR. Every card is 8,000 to 15,000 units up the wall from
@@ -2752,17 +2753,26 @@ function ctrlExecuteJump() {
   const stick = ctrlStickCombined();
   const R = ctrl.reasoner;
 
-  /* 1. on a line: cut it with a boost, which is the jump-cancel */
+  /* 1. on a line: cling, reel, or let go - in that order of nearness */
   if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
     const k = spider.silk;
-    /* THE REEL IS THE BUTTON, WHILE THE LINE IS LONG. The first tap used to be the reel and the
-       second the way off, so an 11,000 unit shot from the floor could only be climbed in one
-       lurch - and a player who tapped again out of impatience got the release-fling (and then the
-       air press, on the same button, tried to CLING). Now every tap further than 3,000 out is
-       another kick on the reel: the same pull that rockets him off the floor in half a second,
-       repeatable, and consumed by the reel so the press never falls through to the air-cling path.
-       The tap only becomes the way off once he is close enough for the fling to be worth anything.
-       Reeling is also the only thing that hands him back to the swing with his speed intact. */
+    const dn = k.landNode || k.node;
+    const surfaceDist = dn ? closestPointOnNode(dn, spider.pos).dist : 1e9;
+    /* CLOSE ENOUGH TO GRAB IS A GRAB. Reeling a line all the way in parks him at the anchor, which
+       sits ON the card ~380 units out, so the swing's own latch test (a body's width from the
+       surface) never fires and he hangs there with the card in his face and the button in his
+       thumb doing nothing. Inside CLING_REACH the press arms the same gate the swing already reads
+       - manualReel - and kicks the reel, so the pull that was already happening ends on the card
+       instead of next to it. */
+    if (k.manual && surfaceDist < CTRL_CFG.CLING_REACH) {
+      k.latchArmed = true;
+      k.manualReel = true;
+      k.kick = Math.max(k.kick || 0, 0.55);
+      spawnAirRing(spider.pos, V.norm(V.sub(dn, spider.pos)));
+      ctrlLog('CLING_LINE', 'grabbing [' + dn.id + '] at ' + Math.round(surfaceDist));
+      return true;
+    }
+    /* THE REEL IS THE BUTTON, WHILE THE LINE IS LONG. */
     if (k.manual && k.len > 3000) {
       k.kicked = true;
       k.kick = Math.max(k.kick || 0, 0.55);
@@ -2907,7 +2917,7 @@ function ctrlReasonerTick(dt) {
      change anything, or the button has a hidden state again. The reel off a hand-flown line lives
      on the left stick's up/down, and a cling still owns its own reel. */
   if (spider.mode === 'silk' && spider.silk && spider.silk.manual) {
-    spider.silk.manualReel = !!spider.silk.cling;
+    spider.silk.manualReel = !!(spider.silk.cling || spider.silk.latchArmed);
   }
 
   /* PERCEIVE */
