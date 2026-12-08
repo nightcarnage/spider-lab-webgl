@@ -1878,6 +1878,9 @@ const airRig = {
   star: { mix: 0, dir: 1, omega: 0 },
   starArmed: false,
   landHint: null,
+  /* THE FRAME A CLING IS TURNING TOWARD, or null. Set by ctrlCling and consumed by airIntegrate
+     every step, so the body arrives feet-first on the card instead of sliding at it sideways. */
+  clingTo: null,
   glide: 0, t: 0
 };
 /* THE LANDING BLEND. A landing tears the rig down, which snapped the body from whatever attitude
@@ -1906,6 +1909,7 @@ function airRigReset() {
      super jump would come with a free star spin nobody asked for. */
   airRig.starArmed = false;
   airRig.landHint = null;
+  airRig.clingTo = null;
   airRig.glide = 0; airRig.t = 0;
   airRig.tuck = 0.78; airRig.tuckTarget = 0.78;
 }
@@ -2048,8 +2052,7 @@ function airIntegrate(dt, cmd) {
 
   /* 4. THE STARBURST. Flat to the camera, spinning the way the stick asked, legs wide. While it is
         on, the 3D frame is deliberately surrendered for a screen-plane rotation - that is the one
-        move that has to look the same from the player's seat whatever the camera is doing. */
-  const wantStar = cmd.starActive ? 1 : 0;
+        move that has to look the same from the player's seat whatever the camera is doing. */  const wantStar = cmd.starActive ? 1 : 0;
   airRig.star.mix += (wantStar - airRig.star.mix) * Math.min(1, dt * (wantStar ? 11 : 7));
   if (wantStar) {
     if (Math.abs(cmd.roll) > 0.10) airRig.star.dir = cmd.roll > 0 ? 1 : -1;
@@ -2089,6 +2092,26 @@ function airIntegrate(dt, cmd) {
   airRig.glide = smooth(stuntU);
   if (airRig.glide > 0.5) w.p *= Math.exp(-2.2 * dt);
   airRig.landHint = airSenseLanding();
+
+  /* 7. THE CLING TURNS THE BODY. A grab is not a magnet: a body that arrives sideways because the
+        flip happened to leave it that way reads as being sucked onto the card. The target surface
+        was handed over by ctrlCling, so the frame rotates its UP onto that surface and its FORWARD
+        onto the line to the contact point - feet first, belly to the wall - and the angular
+        velocity is killed so the turn lands instead of overshooting. By the time the latch fires
+        he is already in the attitude the latch will keep, which is why the two read as one move. */
+  if (airRig.clingTo) {
+    const c = airRig.clingTo;
+    c.t += dt;
+    const bb2 = airRig.basis;
+    const u2 = V.norm(V.lerp(bb2.u, c.u, Math.min(1, dt * 9)));
+    const toP = V.sub(c.p, spider.pos);
+    const toPFlat = V.sub(toP, V.mul(u2, V.dot(toP, u2)));
+    const curF = V.sub(bb2.f, V.mul(u2, V.dot(bb2.f, u2)));
+    let f2 = V.len(curF) > 1e-3 ? V.norm(curF) : V.copy(bb2.f);
+    if (V.len(toPFlat) > 8) f2 = V.lerp(f2, V.norm(toPFlat), Math.min(1, dt * 7));
+    if (V.len(f2) > 1e-3) airRig.basis = airOrtho({ f: V.norm(f2), u: u2, r: V.cross(V.norm(f2), u2) });
+    w.p *= Math.exp(-9 * dt); w.y *= Math.exp(-9 * dt); w.r *= Math.exp(-9 * dt);
+  }
 
   spider.fwd = V.copy(airRig.basis.f);
   spider.up = V.copy(airRig.basis.u);
@@ -2438,6 +2461,11 @@ function ctrlCling() {
   j.cling = true;
   j.clingVel = preVel;      /* the speed that ASKED for the cling - the wall run is keyed on it */
   j.style = 'pounce';       /* the front pair reaches; this is a catch, not a fall */
+  /* AND THE BODY TURNS TO FACE IT. A grab is not a magnet: arriving in whatever attitude the
+     flip happened to leave behind reads as being sucked sideways. The rig is told what the card's
+     surface is and turns itself feet-first onto it over the next quarter second (airIntegrate),
+     so the last thing the eye sees before the latch is the same attitude the latch will keep. */
+  airRig.clingTo = { u: V.copy(st.normal), p: V.copy(st.point), t: 0 };
   /* A SNATCH, NOT A TELEPORT: 42% of the velocity is redirected onto the intercept point and the
      rest of the arc is kept, so the correction reads as legs reaching out rather than a lurch. */
   const toPt = V.norm(V.sub(st.point, spider.pos));
@@ -5845,6 +5873,13 @@ function step(dt, time) {
         }
       }
     }
+    /* EVERY WAY A ROPE MOVES HIM HAS TO RESPECT THE CARDS - NOT JUST THE SWING.
+       Only the swing phase resolved scene collisions. sunburst, neo and overshoot each move
+       spider.pos themselves (a damped drift, a spin, a stomp) and none of them checked anything,
+       so a descent on a web went STRAIGHT THROUGH a card and out the back of it instead of along
+       the front the way a grab should. One call after the phase chain covers all of them, and it
+       costs nothing on the phases that are already clear (the SDF rejects at the broad phase). */
+    if (!lesson.active && spider.mode === 'silk') resolveSceneCollision(BODY_RAD * 0.80, destNodeSafe(k));
   }
   /* ---- MODE: PERCH ---- */
   else if (spider.mode === 'perch' && spider.perchNode) {
