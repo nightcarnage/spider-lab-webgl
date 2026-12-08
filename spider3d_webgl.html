@@ -71,12 +71,15 @@
        text-shadow:0 1px 2px rgba(0,0,0,.95)}
   #bar button:hover{background:rgba(20,44,38,.40);border-color:rgba(150,255,220,.8)}
   #bar button.on{background:rgba(34,84,68,.42);border-color:rgba(160,255,225,.9);color:#e6fff6}
-  /* TOUCH CONTROLS. Two pads bottom-right, shown only once a finger has actually been used - see
-     body.touch - so on a desktop they are not two circles parked over the shot. Real buttons with
-     real hit areas rather than drawn shapes, because a 6px miss on a phone is a missed jump, not a
-     slightly worse one. They carry the two verbs the build already has on the keyboard: fire or cut
-     the web (F and space), and jump or let go (space). The legs are still the AI's - that is the
-     contract the guard enforces - so there is deliberately no movement stick. */
+  /* TOUCH CONTROLS. Two pads bottom-right, a stick that materialises wherever the thumb lands in
+     the lower-left of the canvas, and nothing at all until a finger has actually been used - see
+     body.touch - so on a desktop there are no circles parked over the shot. The pads are real
+     buttons with real hit areas rather than drawn shapes, because a 6px miss on a phone is a
+     missed jump, not a slightly worse one.
+     THE STICK STEERS; IT DOES NOT SCRIPT. It writes the same wall-or-floor point a hovering mouse
+     writes, so the route, the gait and the feet are still chosen by the AI. A held direction can
+     disagree with the brain; it cannot bypass it. (This reverses the old "the keys drive the silk,
+     not the legs" rule - see the guard.) */
   #pads{position:fixed;right:calc(12px + env(safe-area-inset-right, 0px));
         bottom:calc(16px + env(safe-area-inset-bottom, 0px));z-index:7;
         display:none;gap:12px;align-items:flex-end;pointer-events:none}
@@ -876,7 +879,7 @@ const pointer = { x: 0, y: 0, lastMove: -1e9, hover: null, ground: null, wallHit
    wall point to walk toward, a floor point to walk toward. Everything downstream
    (turn rates, gait, footfalls, prepJump) then behaves identically, which is the
    point: a hand-flown spider and an AI-flown one share one body. */
-const input = { keys: Object.create(null), lastAt: -9 };
+const input = { keys: Object.create(null), lastAt: -9, stick: null };
 
 function inputDirCamera() {
   const k = input.keys;
@@ -885,6 +888,10 @@ function inputDirCamera() {
   if (k['s'] || k['arrowdown']) fz -= 1;
   if (k['a'] || k['arrowleft']) fx -= 1;
   if (k['d'] || k['arrowright']) fx += 1;
+  /* THE THUMB STICK IS THE SAME INTENT AS THE KEYS. It is normalised to a unit screen vector, so
+     a thumb held at the edge of the ring reads exactly like a key held down, and everything
+     downstream - the surface-plane basis, the turn rate, the gait - cannot tell them apart. */
+  if (!fx && !fz && input.stick) { fx = input.stick.x; fz = input.stick.y; }
   if (!fx && !fz) return null;
   /* THE KEYS HAVE TO MEAN SOMETHING ON A VERTICAL WALL. Taking the camera's own
      forward points straight INTO the wall, so "walk 460 units that way" clamps onto
@@ -3150,6 +3157,12 @@ function step(dt, time) {
   let wantEmotePitch = 0, wantEmoteRoll = 0, emoteLift = 0;
 
   spider.landSquash *= Math.exp(-12 * dt);
+  /* THE HAND, IF THERE IS ONE. A held key or a thumb on the stick writes the same pointer intent
+     that a hovering mouse writes - a wall point to walk at, or a floor point to walk at - so the
+     perch and walk machines need no second control scheme, and a held direction can only ever
+     AGREE or DISAGREE with the brain, never replace it. Returns instantly when nothing is held,
+     which is why it can be unconditional. */
+  updateKeyboardIntent();
   fireUpdate(dt); brainTick(dt); lessonTick(dt);
 
   const talkWant = (lesson.active && lesson.phase === 'talk') ? 1 : 0;
@@ -6992,6 +7005,7 @@ function render(time) {
   ctx.clearRect(0, 0, W, H);
   drawDebugOverlayHUD();
   drawLessonBubbleHUD();
+  drawTouchHUD();
 
   /* Everything that hit-tests a screen position captures the camera HERE, after the
      picture has been drawn with it. */
@@ -7289,13 +7303,54 @@ function zoomBy(f) {
 const touches = new Map();
 let pinch = null, tapTimer = 0, tapMoved = 0;
 
+/* ---------------- THE THUMB STICK ----------------
+   A left thumb anywhere in the lower-left of the canvas becomes a stick, and the ring is drawn
+   where the thumb landed rather than at a fixed home: a fixed home is only ever under the finger
+   of someone who is already holding it. The LOWER-left on purpose - the upper half of the canvas
+   is still card picking, so a thumb never costs you the ability to tap a card.
+
+   It writes input.stick, which inputDirCamera() folds in with the keys, so this is not a parallel
+   movement system: it is the same intent a hovering mouse sends. */
+const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0, mag: 0 };
+const STICK_R = 54;
+function stickBegin(e) {
+  stick.id = e.pointerId;
+  stick.ox = stick.x = e.clientX; stick.oy = stick.y = e.clientY; stick.mag = 0;
+  input.stick = { x: 0, y: 0 };
+  pointer.lastMove = timeNow; pointer.attention = Math.min(1, pointer.attention + 0.5);
+}
+function stickMove(e) {
+  stick.x = e.clientX; stick.y = e.clientY;
+  let dx = stick.x - stick.ox, dy = stick.y - stick.oy;
+  const d = Math.hypot(dx, dy) || 1;
+  stick.mag = clamp(d / STICK_R, 0, 1);
+  dx = (dx / d) * stick.mag; dy = (dy / d) * stick.mag;
+  /* screen y is DOWN and forward is UP, so the y term is negated once, here */
+  input.stick = { x: dx, y: -dy };
+  pointer.lastMove = timeNow; pointer.attention = Math.min(1, pointer.attention + 0.3);
+}
+function stickEnd() { stick.id = null; stick.mag = 0; input.stick = null; }
+
+function drawTouchHUD() {
+  if (stick.id === null) return;
+  const dx = stick.x - stick.ox, dy = stick.y - stick.oy;
+  const d = Math.hypot(dx, dy) || 1, m = Math.min(d, STICK_R);
+  const kx = stick.ox + (dx / d) * m, ky = stick.oy + (dy / d) * m;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(130,255,215,0.42)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(stick.ox, stick.oy, STICK_R, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(150,255,220,0.55)';
+  ctx.beginPath(); ctx.arc(kx, ky, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
 /* COARSE POINTER, OR THE FIRST FINGER, WHICHEVER COMES FIRST. A touchscreen laptop reports a
    fine pointer and then gets touched, so the media query alone would hide the pads on exactly the
    machines that can use them. */
 if (window.matchMedia && matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
 
 function pinchDist() { const t = [...touches.values()]; return Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y); }
-function endTouch(e) { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; } }
+function endTouch(e) { if (e.pointerId === stick.id) stickEnd(); touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; } }
 
 /* ---------------- BEING TOUCHED ----------------
    He was modelled to be interacted with: the abdomen is for petting and the toes are for
@@ -7399,6 +7454,12 @@ window.addEventListener('pointerdown', e => {
   if (e.target !== canvas) return;
   if (e.pointerType === 'touch') {
     document.body.classList.add('touch');
+    /* lower-left is the stick; everywhere else still taps a card, which is why the split is at
+       45% of the width and half the height and not the whole left half */
+    if (stick.id === null && !lesson.active && e.clientX < W * 0.45 && e.clientY > H * 0.50) {
+      stickBegin(e);
+      return;
+    }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size === 2) { if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; } pinch = { d: Math.max(1, pinchDist()) }; return; }
     if (tapTimer) clearTimeout(tapTimer);
@@ -7410,6 +7471,7 @@ window.addEventListener('pointerdown', e => {
 });
 
 window.addEventListener('pointermove', e => {
+  if (e.pointerId === stick.id) { stickMove(e); return; }
   const t = touches.get(e.pointerId);
   if (!t) return;
   tapMoved = Math.max(tapMoved, Math.hypot(e.clientX - t.x, e.clientY - t.y));
@@ -7489,6 +7551,16 @@ function keyboardHop() {
 window.addEventListener('keydown', e => {
   if (e.repeat) return;
   const k = (e.key || '').toLowerCase();
+  /* HELD KEYS ARE ALSO MOVEMENT. KEYMAP was only ever read on keyup, so every one of these keys
+     cleared a flag that nothing had set - WASD did nothing at all. updateKeyboardIntent() turns
+     them into the same wall-or-floor point the mouse produces. */
+  const held = KEYMAP[k];
+  if (held) {
+    input.keys[held] = true; input.lastAt = timeNow;
+    pointer.lastMove = timeNow; pointer.attention = 1;
+    e.preventDefault();
+    return;
+  }
   if (k === 'f') {
     motionRec.event('input', { k: 'fire', on: 1 });
     manualFire();

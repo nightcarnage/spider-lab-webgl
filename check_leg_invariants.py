@@ -197,17 +197,29 @@ WEBGL_RULES = [
         'body.touch #pads{display:flex}',
         None,
         'the pads carry the two verbs the keyboard already has - shoot or cut the web, and jump '
-        'or let go - and nothing else: the legs stay the AI\'s to drive, which is the point of '
-        'the rule above. They are buttons rather than drawn shapes because a 6px miss on a phone '
-        'is a missed jump, and the body.touch class is never set on a desktop, so no circles sit '
-        'over the shot there.',
+        'or let go - and nothing else. They are buttons rather than drawn shapes because a 6px '
+        'miss on a phone is a missed jump, and the body.touch class is never set on a desktop, '
+        'so no circles sit over the shot there.',
     ),
     (
-        'the keys drive the silk, not the legs',
-        'if (!manualRelease()) keyboardHop();',
+        'the hand may steer, and a held direction is still only an intent',
+        'if (!fx && !fz && input.stick) { fx = input.stick.x; fz = input.stick.y; }',
+        None,
+        'THIS REVERSES a rule that used to read "the keys drive the silk, not the legs: the route '
+        'and the moves are the AI\'s to choose; re-binding the keys to locomotion puts two '
+        'drivers on one body." The stick and WASD steer him now, on purpose. What keeps that from '
+        'becoming two drivers is the SHAPE of what a held direction writes: it is a wall point or '
+        'a floor point, exactly what a hovering mouse writes, and the perch and walk machines '
+        'still choose the route, the turn, the gait and every footfall from it. A held direction '
+        'can disagree with the brain; it cannot bypass it.',
+    ),
+    (
+        'the held direction is actually fed to the body each frame',
         'updateKeyboardIntent();',
-        'the route and the moves are the AI\'s to choose; the human\'s input is the web '
-        'timing. Re-binding the keys to locomotion puts two drivers on one body.',
+        None,
+        'the function was written, never called, and KEYMAP was only ever read on keyup - so a '
+        'keydown set nothing and WASD did nothing at all. updateKeyboardIntent() is what turns a '
+        'held key or thumb into the pointer intent the machines already understand.',
     ),
     (
         'a clicked goal is planned as a whole path, not one hop',
