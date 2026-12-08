@@ -189,7 +189,7 @@
   /* THE COCK BREATHES. Three presses on one button means the button has to say which press it is on,
      so the rim blinks while the line is wound and the pad's own word changes with it. */
   @keyframes arcWind{0%,100%{stroke:rgba(120,246,220,.95)}50%{stroke:rgba(240,255,250,1)}}
-  #swing-arc.wind #arc-rim{animation:arcWind .3s linear infinite}
+  #swing-arc.wind #arc-rim{animation:arcWind var(--windDur,.34s) linear infinite}
   /* THE JOYSTICK IS A REAL CIRCLE WITH A REAL EDGE. It used to be an invisible surface filling the
      box, so the touch area had no relationship to anything drawn. 66% of the box matches the drawn
      bezel exactly, and the web pill sits ABOVE its top edge - not on the ring. */
@@ -1716,8 +1716,11 @@ const SWING_FUN = {
   HOLD_FLOOR: 0.60,                       /* a thumb held on the tube is a steady push */
   THETA_MAX: 1.75,                        /* the swing arc the phase dot is scaled to (~100deg) */
   WINDOW_RAD: 0.845,                      /* |theta| inside this is where the push kernel > 0.6 */
-  WINDUP_T: 1.05,                         /* seconds of pad-held cock to a full charge */
-  WINDUP_PUMP: 3400,                      /* what the cock feeds, in the tube's own units */
+  WINDUP_T: 0.45,                         /* seconds of cock to a full release charge */
+  WINDUP_SPIN: 2.6,                       /* ... and seconds to wind all the way up */
+  WINDUP_PUMP: 3400,                      /* what the cock feeds at the start, in tube units */
+  WINDUP_PUMP_MAX: 7000,                  /* and what it feeds once it is spinning */
+  WINDUP_E: 1.35,                         /* the energy ceiling the cock may reach, x E_ANGLE */
   WINDUP_REEL: 0.42,                      /* share of the line drawn in over a full charge */
   WINDUP_MIN: 0.62,                       /* ... but never shorter than this share of the shot */
   WINDUP_BOOST: 1.40,                     /* the release multiplier at a full charge */
@@ -5955,24 +5958,24 @@ function step(dt, time) {
            is just a reel; part-way through an arc it is a slingshot. */
         let cockPump = 0;
         if (k.windup) {
-          /* THE COCK IS A PRESS, NOT A HOLD. It runs its own clock from the second press and then it
-             is DONE: the drive and the reel stop at full charge, so holding the button longer cannot
-             wind it any harder. Second press winds, third press throws, and what the pad does in
-             between is nothing - that is the whole point of a press-driven trigger. */
-          if ((k.windupT || 0) < SWING_FUN.WINDUP_T) {
-            k.windupT = (k.windupT || 0) + sdt;
-            k.windCharge = clamp(k.windupT / SWING_FUN.WINDUP_T, 0, 1);
-            if (!k.manualReel && !k.cling) {
-              const wMin = Math.max(140 * SP_S, (k.len0 || k.len) * SWING_FUN.WINDUP_MIN);
-              const pull = k.len * SWING_FUN.WINDUP_REEL * (0.5 + 0.5 * k.windCharge) * sdt;
-              k.len = Math.max(wMin, k.len - pull);
-            }
-            cockPump = SWING_FUN.WINDUP_PUMP * (0.45 + 0.55 * k.windCharge);
-            /* the cock is always in phase - it is the swing pumping itself, not a thumb guessing */
-            if (Math.abs(omega) > 0.05) arcDrag.dirX = Math.sign(omega);
-          } else {
-            k.windCharge = 1;                 /* charged, and waiting for the third press */
+          /* THE COCK SPINS UP AND IT KEEPS SPINNING. It used to run a fixed 1.05s then stop, so
+             waiting longer bought nothing - the charge was a switch, not a wind-up. Now the clock
+             never stops: the drive starts at the base rate and ramps to the full one over
+             WINDUP_SPIN seconds, so the longer the cock runs the faster he actually goes. The
+             release charge still saturates at WINDUP_T (that number is the throw bonus, not the
+             speed) - the speed is the swing's own, and it keeps climbing until the governor
+             catches it. */
+          k.windupT = (k.windupT || 0) + sdt;
+          k.windCharge = clamp(k.windupT / SWING_FUN.WINDUP_T, 0, 1);
+          if (!k.manualReel && !k.cling) {
+            const wMin = Math.max(140 * SP_S, (k.len0 || k.len) * SWING_FUN.WINDUP_MIN);
+            const pull = k.len * SWING_FUN.WINDUP_REEL * (0.5 + 0.5 * k.windCharge) * sdt;
+            k.len = Math.max(wMin, k.len - pull);
           }
+          const spin = clamp(k.windupT / SWING_FUN.WINDUP_SPIN, 0, 1);
+          cockPump = SWING_FUN.WINDUP_PUMP + (SWING_FUN.WINDUP_PUMP_MAX - SWING_FUN.WINDUP_PUMP) * spin;
+          /* the cock is always in phase - it is the swing pumping itself, not a thumb guessing */
+          if (Math.abs(omega) > 0.05) arcDrag.dirX = Math.sign(omega);
         }
         const rawSwipe = (Math.max(k.arcPump || 0, cockPump) > 1 ? (Math.max(k.arcPump || 0, cockPump) / 2200) * (arcDrag.dirX || 1) : 0)
                        + (Math.abs(st2.x) > 0.10 ? st2.x * 0.85 : 0);
@@ -5994,8 +5997,12 @@ function step(dt, time) {
         const aTanGrav = -rLen * omega0 * omega0 * (Mg / Mi) * sinT;
         /* 7. DRIVE + CORIOLIS, GATED BY SPEED AND ENERGY. */
         const E = 0.5 * Math.pow(omega / omega0, 2) + (1 - cosT);
+        /* A WOUND LINE IS ALLOWED A BIGGER ARC. The governor's energy ceiling is what stops a
+           swing growing, and while winding he is meant to keep growing - so the ceiling opens with
+           the cock instead of cutting it off at the same place a thumbs-only swing does. */
+        const eCap = SWING_FUN.E_ANGLE * (k.windup ? SWING_FUN.WINDUP_E : 1);
         const pumpGate = clamp(1 - Math.pow(Math.abs(vt) / SWING_FUN.V_CAP, 2), 0, 1)
-                       * clamp(1 - E / SWING_FUN.E_ANGLE, 0, 1);
+                       * clamp(1 - E / eCap, 0, 1);
         let aTanPump = 0;
         k.coil = (k.coil || 0) * Math.exp(-2.8 * sdt);
         if (uAbs > 0.05) {
@@ -6017,7 +6024,7 @@ function step(dt, time) {
         /* 8. THE GOVERNOR. Nearly free below 70% of the cap, quartic and firm near it, plus a
                penalty for swinging further than the arc is allowed to go. */
         const speedRatio = Math.abs(vt) / SWING_FUN.V_CAP;
-        const excessE = Math.max(0, E / SWING_FUN.E_ANGLE - 1);
+        const excessE = Math.max(0, E / eCap - 1);
         const zeta = SWING_FUN.ZETA_0 / M
                    + SWING_FUN.ZETA_V * Math.pow(speedRatio, 4)
                    + SWING_FUN.ZETA_E * excessE * excessE;
@@ -9436,7 +9443,8 @@ if (arcHit && dialEl) {
   arcHit.addEventListener('pointercancel', arcEnd);
 }
 const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null,
-                    qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null, wState: '' };
+                    qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0, windOn: null,
+                    wState: '', windDur: '' };
 function dialTick(dt) {
   const frameDt = Math.max(0.001, Math.min(0.05, dt || 0.016));
   if (!dialEl) return;
@@ -9523,6 +9531,16 @@ function dialTick(dt) {
     if (woundUp !== dialCache.windOn) {
       dialCache.windOn = woundUp;
       swingArc.classList.toggle('wind', woundUp);
+    }
+    /* THE BLINK IS THE TACHOMETER. The cock does not top out - it spins up - so its cue has to
+       change with the clock, or a wound line and a barely-wound one look identical. */
+    if (woundUp) {
+      const spin = clamp((spider.silk.windupT || 0) / SWING_FUN.WINDUP_SPIN, 0, 1);
+      const dur = (0.34 - 0.21 * spin).toFixed(2);
+      if (dur !== dialCache.windDur) {
+        dialCache.windDur = dur;
+        swingArc.style.setProperty('--windDur', dur + 's');
+      }
     }
     /* THE PHASE RING. theta is where the body sits against the rope - the one number a swinger
        cannot read off the spider, because at the bottom he is fastest and a push is worth the
