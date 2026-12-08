@@ -107,13 +107,20 @@
           width:clamp(164px, 42vmin, 236px);height:clamp(164px, 42vmin, 236px);
           touch-action:none;-webkit-user-select:none;user-select:none}
   #dial-l .ring{position:absolute;inset:0;border-radius:50%;pointer-events:none}
-  #dial-ticks{background:repeating-conic-gradient(from -90deg,
-      rgba(132,246,214,.55) 0deg 1.15deg, transparent 1.15deg 7.5deg);
-      -webkit-mask:radial-gradient(closest-side, transparent 0 49%, #000 49.5% 60%, transparent 60.5%);
-              mask:radial-gradient(closest-side, transparent 0 49%, #000 49.5% 60%, transparent 60.5%)}
+  /* THE WATCH FACE BELONGS TO THE AIM, NOT THE WALK. A graduation ring is a bearing reference, and
+     the left thumb is driving a body that can crawl any face of a card - there is nothing for a
+     compass to say there. On the aim dial it says which way the right stick is pointing. */
+  #rt-ticks{background:
+      repeating-conic-gradient(from -90deg, rgba(160,252,230,.80) 0deg 1.7deg, transparent 1.7deg 30deg),
+      repeating-conic-gradient(from -90deg, rgba(120,240,210,.40) 0deg 1.05deg, transparent 1.05deg 5deg);
+      -webkit-mask:radial-gradient(closest-side, transparent 0 48%, #000 48.5% 60%, transparent 60.5%);
+              mask:radial-gradient(closest-side, transparent 0 48%, #000 48.5% 60%, transparent 60.5%)}
   /* THE DIAL IS THE SMALLER CIRCLE. The swing capsule has to live OUTSIDE it - that is the shape
      of the design - so the bezel sits at 64-66% of the box and everything else moves in. */
   #dial-rings{background:
+      radial-gradient(closest-side, transparent 0 42%, rgba(120,246,210,.30) 42.5% 44%, transparent 44.5%),
+      radial-gradient(closest-side, transparent 0 63.4%, rgba(120,246,210,.62) 64% 65.6%, transparent 66.2%)}
+  #rt-rings{background:
       radial-gradient(closest-side, transparent 0 42%, rgba(120,246,210,.30) 42.5% 44%, transparent 44.5%),
       radial-gradient(closest-side, transparent 0 63.4%, rgba(120,246,210,.62) 64% 65.6%, transparent 66.2%)}
   /* NO FOG. The blurred glass disc and the soft glow washed the whole cluster out; this is hard
@@ -122,17 +129,14 @@
       rgba(170,255,232,.72) 0 11%, rgba(52,206,158,.30) 12% 26%, transparent 27%)}
   #dial-core::after{content:'';position:absolute;left:50%;top:50%;width:34%;height:34%;
       margin:-17% 0 0 -17%;border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
+  #rt-core{background:radial-gradient(closest-side,
+      rgba(170,255,232,.72) 0 11%, rgba(52,206,158,.30) 12% 26%, transparent 27%)}
+  #rt-core::after{content:'';position:absolute;left:50%;top:50%;width:34%;height:34%;
+      margin:-17% 0 0 -17%;border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
   #dial-chev{position:absolute;left:50%;bottom:27%;transform:translateX(-50%);
       font:700 clamp(11px,2.7vmin,15px) ui-monospace,SFMono-Regular,Consolas,monospace;line-height:1;
       color:rgba(130,255,215,.50);pointer-events:none}
   #dial-l svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-  /* THE ONLY ARROW, AND IT IS ABOUT MOVEMENT. The left dial is the WALK control, so the arrow it
-     draws is where the body is actually travelling - a momentum readout the thumb cannot give you -
-     and never where the web is pointed: that belongs to the right stick, which is the aim. */
-  #move-arrow{opacity:0;transition:opacity .14s}
-  #move-arrow.on{opacity:1}
-  #move-arrow line{stroke:rgba(150,255,225,.55);stroke-width:2.2;stroke-linecap:round}
-  #move-arrow path{fill:rgba(160,255,230,.92);stroke:rgba(210,255,240,.85);stroke-width:.7}
   /* THE SWING IS A CAPSULE FROM 10:00 TO 3:00 - about two thirds of a circle, open at the top-right.
      Three hard strokes on one path make the tube: a bright rim, a dark core over it so only the two
      edges stay lit, and the fill inside that core. No blur, no glow. The hit path is the same curve
@@ -157,11 +161,30 @@
      box, so the touch area had no relationship to anything drawn. 66% of the box matches the drawn
      bezel exactly, and the web pill sits ABOVE its top edge - not on the ring. */
   #dial-l #stick-l{position:absolute;z-index:7;left:17%;top:17%;width:66%;height:66%;
+      box-sizing:border-box;
       margin:0;border:1.6px solid rgba(128,246,214,.62);border-radius:50%;
       background:rgba(4,20,18,.34);backdrop-filter:none;-webkit-backdrop-filter:none}
   #dial-l #stick-l.on{border-color:rgba(190,255,235,.95);background:rgba(10,44,36,.45)}
   #dial-l #stick-l i{width:17%;height:17%;margin:-8.5% 0 0 -8.5%;
       background:rgba(206,255,240,.95);box-shadow:none}
+  /* THE RIGHT DIAL IS THE SAME INSTRUMENT, POINTED AT THE OTHER JOB. */
+  #dial-r{position:fixed;z-index:7;pointer-events:none;
+          right:calc(6px + env(safe-area-inset-right,0px));
+          bottom:calc(6px + env(safe-area-inset-bottom,0px));
+          width:clamp(164px, 42vmin, 236px);height:clamp(164px, 42vmin, 236px);
+          touch-action:none;-webkit-user-select:none;user-select:none}
+  #dial-r .ring{position:absolute;inset:0;border-radius:50%;pointer-events:none}
+  #dial-r #stick-r{position:absolute;z-index:7;left:17%;top:17%;width:66%;height:66%;
+      box-sizing:border-box;
+      margin:0;border:1.6px solid rgba(128,246,214,.62);border-radius:50%;
+      background:rgba(4,20,18,.34);backdrop-filter:none;-webkit-backdrop-filter:none}
+  #dial-r #stick-r.on{border-color:rgba(190,255,235,.95);background:rgba(10,44,36,.45)}
+  #dial-r #stick-r i{width:17%;height:17%;margin:-8.5% 0 0 -8.5%;
+      background:rgba(206,255,240,.95);box-shadow:none}
+  #aim-arrow{opacity:0;transition:opacity .14s}
+  #aim-arrow.on{opacity:1}
+  #aim-arrow line{stroke:rgba(150,255,225,.60);stroke-width:2.4;stroke-linecap:round}
+  #aim-arrow path{fill:rgba(170,255,232,.95);stroke:rgba(214,255,244,.9);stroke-width:.7}
   /* THE WEB PILL SITS ABOVE THE JOYSTICK'S EDGE, SHORT AND HARD-EDGED. It used to be a long blurred
      capsule lying across the ring, which read as fog over the control. 40% x 13.5% of the dial, its
      bottom at 15.5% so it clears the joystick bezel (17%) entirely. */
@@ -178,7 +201,7 @@
   #pad-web.down{background:rgba(30,104,86,.95);border-color:rgba(198,255,238,1)}
   #pad-web .webicon{width:1.15em;height:1.15em;flex:0 0 auto;display:block;color:rgba(186,255,236,.95)}
   #pad-jump{right:calc(22px + env(safe-area-inset-right,0px));
-            bottom:calc(134px + env(safe-area-inset-bottom,0px));
+            bottom:calc(clamp(164px, 42vmin, 236px) + 14px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
 
   /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
@@ -217,7 +240,6 @@
 </div>
 <div id="dial-l">
   <div class="ring" id="dial-rings"></div>
-  <div class="ring" id="dial-ticks"></div>
   <div class="ring" id="dial-core"></div>
   <div id="dial-chev">⌄</div>
   <svg id="swing-arc" viewBox="0 0 200 200" aria-hidden="true">
@@ -228,12 +250,6 @@
     <circle id="arc-perfect" r="3" cx="100" cy="182"/>
     <text id="arc-label" font-size="10" letter-spacing="2.6"><textPath href="#arc-rim" startOffset="26%">swing</textPath></text>
     <circle id="arc-puck" r="6" cx="100" cy="182"/>
-  </svg>
-  <svg viewBox="0 0 200 200" aria-hidden="true">
-    <g id="move-arrow">
-      <line x1="108" y1="100" x2="152" y2="100"/>
-      <path d="M 152 95.4 L 164 100 L 152 104.6 Z"/>
-    </g>
   </svg>
   <div id="stick-l" class="stick"><i></i></div>
   <button id="pad-web" aria-label="shoot, cut or reel a web">
@@ -246,8 +262,19 @@
     </svg>web
   </button>
 </div>
+<div id="dial-r">
+  <div class="ring" id="rt-ticks"></div>
+  <div class="ring" id="rt-rings"></div>
+  <div class="ring" id="rt-core"></div>
+  <svg viewBox="0 0 200 200" aria-hidden="true">
+    <g id="aim-arrow">
+      <line x1="108" y1="100" x2="152" y2="100"/>
+      <path d="M 152 95.4 L 164 100 L 152 104.6 Z"/>
+    </g>
+  </svg>
+  <div id="stick-r" class="stick"><i></i></div>
+</div>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
-<div id="stick-r" class="stick"><i></i></div>
 <div id="err"></div>
 
 <!-- Baked world JSON (re-generated & injected by build_world.py) -->
@@ -9104,9 +9131,8 @@ bindThumbStick(document.getElementById('stick-r'), ctrl.r);
    The arc is the other half of the instrument: it fills with how FLAT the swing is, because a
    flat swing at the bottom of the arc is the release that throws (AIR_CFG.PERFECT_HORIZ) and it
    turns gold when the fling is at its best. That is the one number a swinger needs and cannot see
-   from the body. At rest it stays as a faint silhouette so the gauge exists before it fills. */
-const dialEl = document.getElementById('dial-l');
-const moveArrow = document.getElementById('move-arrow');
+   from the body. At rest it stays as a faint silhouette so the gauge exists before it fills. */const dialEl = document.getElementById('dial-l');
+const moveArrow = document.getElementById('aim-arrow');
 const swingArc = document.getElementById('swing-arc');
 const arcFill = document.getElementById('arc-fill');
 const arcPuck = document.getElementById('arc-puck');
@@ -9192,31 +9218,25 @@ const dialCache = { ang: null, q: -1, live: null, glow: -1 };
 function dialTick() {
   if (!dialEl) return;
   const live = spider.mode === 'silk' && spider.silk && !webReleased(spider.silk);
-  /* 1. THE MOVEMENT ARROW. The left dial is the WALK control and the right stick is the aim, so
-     this arrow reports where the BODY is going - projected through the same camera as the render,
-     so it matches the screen rather than a world axis - and its brightness carries speed. It says
-     the one thing the thumb cannot: how much momentum you actually have. */
+  /* 1. THE AIM ARROW, ON THE DIAL THAT AIMS. It points at ctrl.reasoner.webNode - the exact node
+     the web pad would fire at - so an arrow on screen is a target the button can deliver. Projected
+     through the render's own camera, so it matches the screen rather than a world axis, and it is
+     hidden while a line is already out because there is nothing left to lock. */
   if (moveArrow) {
-    let ang = null, glow = 0;
-    const v = spider.vel;
-    const spd = Math.hypot(v.x, v.y, v.z);
-    if (spd > 45) {
+    let ang = null;
+    const node = live ? null : ctrl.reasoner.webNode;
+    if (node) {
       const cam2 = pickCamera();
-      const a = cam2.proj(spider.pos);
-      const b = cam2.proj({ x: spider.pos.x + v.x * 0.12, y: spider.pos.y + v.y * 0.12, z: spider.pos.z + v.z * 0.12 });
-      if (a && b && Math.hypot(b.x - a.x, b.y - a.y) > 3) {
-        ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
-        glow = Math.round(clamp(spd / 900, 0, 1) * 20) / 20;
+      const me = cam2.proj(spider.pos);
+      const tgt = cam2.proj({ x: node.x + (node.ox || 0), y: node.y + (node.oy || 0), z: WALL_Z });
+      if (me && tgt && Math.hypot(tgt.x - me.x, tgt.y - me.y) > 6) {
+        ang = Math.atan2(tgt.y - me.y, tgt.x - me.x) * 180 / Math.PI;
       }
     }
     if (ang !== dialCache.ang) {
       dialCache.ang = ang;
       moveArrow.classList.toggle('on', ang !== null);
-      if (ang !== null) moveArrow.setAttribute('transform', 'rotate(' + ang.toFixed(1) + ' 88 88)');
-    }
-    if (glow !== dialCache.glow) {
-      dialCache.glow = glow;
-      moveArrow.style.opacity = ang === null ? '' : String(0.35 + 0.65 * glow);
+      if (ang !== null) moveArrow.setAttribute('transform', 'rotate(' + ang.toFixed(1) + ' 100 100)');
     }
   }
   /* 2. THE SWING ARC. Rope out and it appears; let go and it fades - no other state. */
