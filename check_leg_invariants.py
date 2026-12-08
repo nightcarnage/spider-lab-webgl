@@ -362,8 +362,8 @@ WEBGL_RULES = [
     ),
     (
         'the web pad is opposite the stick that aims',
-        '#pad-web{left:calc(22px + env(safe-area-inset-left,0px));',
-        '#pad-web{right:calc(22px + env(safe-area-inset-right,0px));',
+        '#pad-web{left:calc(12px + env(safe-area-inset-left,0px));',
+        '#pad-web{right:calc(12px + env(safe-area-inset-right,0px));',
         'web used to sit above the RIGHT stick, so aiming and firing were the same thumb. It now sits '
         'in the mirrored corner from jump/cling, above the LEFT dial, which is the corner the movement '
         'thumb owns - if it ever moves to the right half, one thumb is doing both jobs again.',

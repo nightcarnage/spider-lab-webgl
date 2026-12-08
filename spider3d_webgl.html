@@ -92,9 +92,11 @@
        display:flex;align-items:center;justify-content:center;
        width:62px;height:62px;border-radius:50%;padding:0;margin:0;
        font:600 10px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.10em;color:#b6ffe8;
-       background:rgba(12,30,26,.36);border:1.5px solid rgba(110,240,196,.48);
-       backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
-       text-shadow:0 1px 2px rgba(0,0,0,.95);box-shadow:0 0 14px rgba(60,220,170,.16)}
+       /* SEE-THROUGH ENOUGH TO READ THE SCENE THROUGH IT. They are glass buttons on top of the
+          playfield, not panels. */
+       background:rgba(10,26,23,.20);border:1.4px solid rgba(110,240,196,.42);
+       backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+       text-shadow:0 1px 2px rgba(0,0,0,.95);box-shadow:none}
   .pad.down{background:rgba(34,84,68,.68);border-color:rgba(170,255,230,.98);transform:scale(.92)}
   /* THE PADS ARE OPPOSITE THE STICK THEY BELONG TO, NOT SHARING IT. Web used to sit above the
      RIGHT stick, so aiming the web and pressing web were the same thumb - you could point at a
@@ -189,15 +191,15 @@
   #aim-arrow.on{opacity:1}
   #aim-arrow line{stroke:rgba(150,255,225,.60);stroke-width:2.4;stroke-linecap:round}
   #aim-arrow path{fill:rgba(170,255,232,.95);stroke:rgba(214,255,244,.9);stroke-width:.7}
-  /* THE WEB BUTTON IS THE SAME INSTRUMENT AS JUMP/CLING, MIRRORED. It used to be a wide pill
-     floating inside the left dial; a control that is a different shape in each corner makes the
-     hands learn two things. Same 62px circle, same border and type, and the same offset from its
-     own dial - so the two corners are a matched pair and either thumb knows where its button is
-     without looking. */
-  #pad-web{left:calc(22px + env(safe-area-inset-left,0px));
-           bottom:calc(clamp(164px, 42vmin, 236px) + 14px + env(safe-area-inset-bottom,0px))}
-  #pad-jump{right:calc(22px + env(safe-area-inset-right,0px));
-            bottom:calc(clamp(164px, 42vmin, 236px) + 14px + env(safe-area-inset-bottom,0px));
+  /* TUCKED INTO THE CORNERS. They used to float a button-height above their own dial; now they
+     sit down against the top of it, so each corner reads as one cluster instead of a control with
+     a button hovering over it, and both are right on the screen edge where a thumb rests. */
+  #pad-web{left:calc(12px + env(safe-area-inset-left,0px));
+           bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
+           flex-direction:column;gap:1px}
+  #pad-web .webicon{width:17px;height:17px;display:block;flex:0 0 auto;color:rgba(198,255,236,.95)}
+  #pad-jump{right:calc(12px + env(safe-area-inset-right,0px));
+            bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
 
   /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
@@ -261,7 +263,7 @@
   </svg>
   <div id="stick-r" class="stick"><i></i></div>
 </div>
-<button id="pad-web" class="pad" aria-label="shoot, cut or reel a web">web</button>
+<button id="pad-web" class="pad" aria-label="shoot, cut or reel a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/></g><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg><span>web</span></button>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <div id="err"></div>
 
