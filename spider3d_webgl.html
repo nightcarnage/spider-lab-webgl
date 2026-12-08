@@ -1091,6 +1091,17 @@ function bodyBasis() {
      vectors. */
   if (airRig.active && airRig.basis && spider.mode === 'jump') return airRig.basis;
   const b = baseBasis();
+  /* AND IT HANDS OVER, IT DOES NOT SNAP. For the first fifth of a second after a landing the body
+     is blended from the attitude it arrived in to the one the surface allows. */
+  if (landBlend.t < landBlend.dur && landBlend.f && landBlend.u) {
+    const k = smooth(clamp(landBlend.t / landBlend.dur, 0, 1));
+    if (k >= 0.999) { landBlend.f = null; landBlend.u = null; }
+    else {
+      const u2 = V.norm(V.lerp(landBlend.u, b.u, k));
+      let f2 = V.sub(V.lerp(landBlend.f, b.f, k), V.mul(u2, V.dot(V.lerp(landBlend.f, b.f, k), u2)));
+      if (V.len(f2) > 1e-3) return { f: V.norm(f2), u: u2, r: V.norm(V.cross(V.norm(f2), u2)) };
+    }
+  }
   const pitch = spider.emotePitch + spider.jumpFlipAngle;
   const roll = spider.emoteRoll + (spider.mode === 'jump' && spider.jump ? spider.jumpRoll : 0);
   const spin = spider.spinAngle;
@@ -1859,6 +1870,11 @@ const airRig = {
   landHint: null,
   glide: 0, t: 0
 };
+/* THE LANDING BLEND. A landing tears the rig down, which snapped the body from whatever attitude
+   the stunt was in to dead upright on one frame - the one moment the whole aerial system is
+   guaranteed to be looked at. The last airborne frame is kept and blended into the standing frame
+   over a fifth of a second. */
+const landBlend = { t: 99, dur: 0.20, f: null, u: null };
 
 function airOrtho(b) {
   const u = V.norm(b.u);
@@ -1906,7 +1922,13 @@ function airLaunchMove(uIn, fwdIn, vel, opts) {
     return out('swan_dive', -3.0, 0, 0, 0.92, { mix: 0.30, dir: vel.x >= 0 ? 1 : -1 });
   }
   const vp = V.sub(vel, V.mul(u, V.dot(vel, u)));
-  if (V.len(vp) < 260) return out('rising_dragon', 0, 9.5, 0, 0.62);
+  if (V.len(vp) < 260) {
+    /* A LAUNCH WITH NO TANGENT IS EITHER STRAIGHT UP OR STRAIGHT DOWN, and those are opposite
+       moves. Falling out of the frame at 2,000 u/s used to classify as the rising dragon because
+       the planar speed was zero - a helicopter spin on the way to the floor. */
+    if (vel.y < -900) return out('falcon_dive', -9.5, 0, 0, AIR_CFG.TUCK_TIGHT);
+    return out('rising_dragon', 0, 9.5, 0, 0.62);
+  }
   const ang = Math.atan2(V.dot(vp, r), V.dot(vp, f));
   const absA = Math.abs(ang);
   if (absA <= 0.49) return out('somersault', -10.5, 0, 0, 0.55);
@@ -2291,6 +2313,7 @@ function landingRollWant() {
 }
 function landingRollTick(dt) {
   spider.impactT = Math.max(0, (spider.impactT || 0) - dt * 4.5);
+  if (landBlend.t < landBlend.dur + 1) landBlend.t += dt;
   const r = spider.roll;
   if (!r) return;
   if (spider.emote || spider.mode !== 'perch' || !spider.perchNode) { spider.roll = null; return; }
@@ -3483,6 +3506,8 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   const wasCling = !!((spider.jump && spider.jump.cling) || (spider.silk && spider.silk.cling));
   const clingVel = (spider.jump && spider.jump.clingVel) || (spider.silk && spider.silk.clingVel) || inVel;
   const rigMove = airRig.active ? airRig.move : null;
+  /* keep the attitude he arrived in, so the landing can blend out of it rather than snap */
+  if (airRig.active && airRig.basis) { landBlend.f = V.copy(airRig.basis.f); landBlend.u = V.copy(airRig.basis.u); landBlend.t = 0; }
   airRigReset();          /* a landing ends the aerial spell - the rig must not survive it */
   const fac = closestPointOnNode(node, hitPoint);
   hitPoint = fac.point; hitNormal = fac.normal;
@@ -5512,7 +5537,13 @@ function step(dt, time) {
           const st = ctrlStickCombined();
           if (st.mag > 0.10) {
             spider.vel.x += st.x * CTRL_CFG.SWING_PUMP * sdt;
-            k.len = clamp(k.len + st.y * CTRL_CFG.SWING_REEL_RATE * sdt, 140 * SP_S, Math.max(SINGLE_WEB_MAX, k.len0 || 0));
+            /* A ZIP OWNS THE ROPE. Pushing the stick while the pad is held used to PAY OUT, which
+               fought the reel the same thumb was asking for — so a zip with any stick input went
+               nowhere, and the harder you pushed the slower it got. While reeling, or while a cling
+               is driving the line, the stick steers and pumps but does not lengthen anything. */
+            if (!k.manualReel && !k.cling) {
+              k.len = clamp(k.len + st.y * CTRL_CFG.SWING_REEL_RATE * sdt, 140 * SP_S, Math.max(SINGLE_WEB_MAX, k.len0 || 0));
+            }
           }
         }
         k.len = Math.max(95 * SP_S, k.len - reel);
@@ -9346,8 +9377,15 @@ window.__dock = (v) => { if (v !== undefined) setDock(v); return { open: dockOpe
 window.__aim = () => ({ dir: ctrl.r.mag > 0.12 ? { x: ctrl.r.x, y: ctrl.r.y } : null, node: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null, mag: +(ctrl.r.mag || 0).toFixed(2) });
 window.__aiFreeze = (on) => { ctrl.freezeAI = !!on; return ctrl.freezeAI; };
 /* what the aerial rig is doing: the move it chose, the torque, the tuck and the glide blend */
-window.__air = () => airRig.active ? ({
-  active: true, move: airRig.move, t: +airRig.t.toFixed(2),
+/* the frame the RENDERER is using, after the rig, the landing blend and the pose channels */
+window.__basis = () => {
+  const b = bodyBasis();
+  const f = [+b.f.x.toFixed(2), +b.f.y.toFixed(2), +b.f.z.toFixed(2)];
+  const u = [+b.u.x.toFixed(2), +b.u.y.toFixed(2), +b.u.z.toFixed(2)];
+  const r = [+b.r.x.toFixed(2), +b.r.y.toFixed(2), +b.r.z.toFixed(2)];
+  return { f, u, r };
+};
+window.__air = () => airRig.active ? ({  active: true, move: airRig.move, t: +airRig.t.toFixed(2),
   w: { p: +airRig.w.p.toFixed(2), y: +airRig.w.y.toFixed(2), r: +airRig.w.r.toFixed(2) },
   tuck: +airRig.tuck.toFixed(2), glide: +airRig.glide.toFixed(2),
   star: { mix: +airRig.star.mix.toFixed(2), dir: airRig.star.dir, omega: +airRig.star.omega.toFixed(2) },
