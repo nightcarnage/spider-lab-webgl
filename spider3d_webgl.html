@@ -83,31 +83,40 @@
      inboard than the screen corner, and the two buttons orbit the RIGHT stick on a 104px radius -
      web at 2 o'clock, jump at 5 - so the whole right hand is one cluster a thumb can cover without
      moving, and the left stick is mirrored to match on the other side. */
-  .pad{position:fixed;z-index:7;pointer-events:auto;touch-action:none;
+  .pad{position:fixed;z-index:8;pointer-events:auto;touch-action:none;
        -webkit-user-select:none;user-select:none;
        display:flex;align-items:center;justify-content:center;
-       width:64px;height:64px;border-radius:50%;padding:0;margin:0;
-       font:10px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.10em;color:#b6ffe8;
-       background:rgba(12,30,26,.34);border:1px solid rgba(110,240,196,.42);
+       width:62px;height:62px;border-radius:50%;padding:0;margin:0;
+       font:600 10px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.10em;color:#b6ffe8;
+       background:rgba(12,30,26,.36);border:1.5px solid rgba(110,240,196,.48);
        backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
        text-shadow:0 1px 2px rgba(0,0,0,.95);box-shadow:0 0 14px rgba(60,220,170,.16)}
-  .pad.down{background:rgba(34,84,68,.58);border-color:rgba(170,255,230,.95);transform:scale(.94)}
-  #pad-web{right:66px;bottom:208px}
-  #pad-jump{right:104px;bottom:66px}
-  /* THE TWO STICKS ARE REAL ELEMENTS. Drawn on the HUD canvas they were one ring in the wrong
-     place and one that never appeared, because a canvas coordinate is only right if every scale
-     and every resize agrees; a fixed div is right by construction. They are the only thing that
-     tells you the controls exist, so they have to be findable before anything is touched. */
-  .stick{position:fixed;width:108px;height:108px;border-radius:50%;z-index:6;
-         pointer-events:none;transition:transform .12s ease-out;
-         border:1.5px solid rgba(130,255,215,.30);background:rgba(8,20,18,.18);
+  .pad.down{background:rgba(34,84,68,.68);border-color:rgba(170,255,230,.98);transform:scale(.92)}
+  /* the two pads orbit the RIGHT thumb: web up-and-out at 2 o'clock, jump in-and-down at 5, both
+     inside the arc of the stick so one hand covers the cluster without reaching toward the middle
+     of the screen */
+  #pad-web{right:calc(16px + env(safe-area-inset-right,0px));
+           bottom:calc(132px + env(safe-area-inset-bottom,0px))}
+  #pad-jump{right:calc(126px + env(safe-area-inset-right,0px));
+            bottom:calc(22px + env(safe-area-inset-bottom,0px))}
+
+  /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
+     came out as one ring in the wrong place and one that never appeared: a canvas coordinate is
+     only right if every scale and every resize agrees, and a fixed div is right by construction.
+     They are also the only thing that says the controls exist, so they are visible before they are
+     touched - a control that only appears once you are already using it is a control nobody finds. */
+  .stick{position:fixed;width:96px;height:96px;border-radius:50%;z-index:7;
+         pointer-events:auto;touch-action:none;
+         border:1.5px solid rgba(130,255,215,.34);background:rgba(8,20,18,.22);
          backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
-  .stick.on{border-color:rgba(130,255,215,.55);transition:none}
+  .stick.on{border-color:rgba(130,255,215,.75)}
   .stick i{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px 0 0 -16px;
-           border-radius:50%;background:rgba(150,255,220,.55);
+           border-radius:50%;background:rgba(150,255,220,.62);pointer-events:none;
            box-shadow:0 0 12px rgba(60,220,170,.35)}
-  #stick-l{left:134px;bottom:134px}
-  #stick-r{right:134px;bottom:134px}
+  #stick-l{left:calc(18px + env(safe-area-inset-left,0px));
+           bottom:calc(22px + env(safe-area-inset-bottom,0px))}
+  #stick-r{right:calc(18px + env(safe-area-inset-right,0px));
+           bottom:calc(22px + env(safe-area-inset-bottom,0px))}
   @media (max-width: 700px), (orientation: portrait) {
     #status{max-width:94vw;font-size:10px}
     #bar{padding:6px 8px;gap:7px}
@@ -903,9 +912,8 @@ function inputDirCamera() {
   if (k['s'] || k['arrowdown']) fz -= 1;
   if (k['a'] || k['arrowleft']) fx -= 1;
   if (k['d'] || k['arrowright']) fx += 1;
-  /* THE THUMB STICK IS THE SAME INTENT AS THE KEYS. It is normalised to a unit screen vector, so
-     a thumb held at the edge of the ring reads exactly like a key held down, and everything
-     downstream - the surface-plane basis, the turn rate, the gait - cannot tell them apart. */
+  /* THE THUMB STICK IS THE SAME INTENT AS THE KEYS (desktop fallback only - the touch sticks go
+     through ctrlSurfaceWishDir() so they are world vectors rather than screen points). */
   if (!fx && !fz && input.stick) { fx = input.stick.x; fz = input.stick.y; }
   if (!fx && !fz) return null;
   /* THE KEYS HAVE TO MEAN SOMETHING ON A VERTICAL WALL. Taking the camera's own
@@ -1463,8 +1471,492 @@ function brainChoosePerchAction(node) {
   travelToNode(t);
 }
 
+/* ================= NATIVE CONTROL + EDGE REASONER =================
+   THE SPIDER IS DRIVEN, NOT POINTED AT.
+
+   The old input path faked a mouse hover 460 units ahead and let the perch and walk machines
+   chase it. That is three problems in one: on a card it goes through the faceStep logic, so the
+   moment the fake point lands on another face he walks to a shared edge and snaps over it; it
+   caps his turn at PERCH_TURN (1.9 rad/s) and his speed at 195; and on the floor the follow code
+   multiplies speed by align*align, which kills the speed every time you steer.
+
+   So there are two DRIVERS and one BODY. The AI drives when nobody is touching anything. The
+   human drives the instant a thumb or a key goes down, and gets 1.6 seconds of grace afterwards
+   before the AI picks the body back up - which is why he does not stop dead the moment you let go
+   of the stick. Both write the same fields (spider.fwd, spider.speed, spider.vel, spider.pos) and
+   the same surface solve (closestPointOnNode), so nothing downstream - gait, feet, IK, camera -
+   knows or cares which one is in charge.
+
+   A held direction is a WORLD VECTOR in the surface tangent plane, not a screen point, and it is
+   parallel-transported across bevels: without that, holding one direction over a 90-degree
+   shoulder re-projects through a camera axis that has just become parallel to the surface, and the
+   heading inverts. That is the "it fights you at edges" feeling. */
+const CTRL_CFG = {
+  AI_RESUME_DELAY: 1.6, COYOTE_TIME: 0.13, JUMP_BUFFER: 0.16,
+  WALK_SPEED: 240, SPRINT_SPEED: 520,
+  PERCH_TURN_RATE: 10.5, FLOOR_TURN_RATE: 11.5,
+  AIR_DRIFT_ACCEL: 1900, AIR_MAX_X: 1650,
+  SWING_PUMP: 1750, SWING_REEL_RATE: 1550,
+  EDGE_ANTICIPATE_DIST: 180, EDGE_CREST_DIST: 65,
+  EDGE_HOP_HOLD: 0.11, EDGE_HOP_MAX_RANGE: 2800,
+  WRAP_COOLDOWN: 0.22, WALL_KICK_DIST: 135
+};
+
+const ctrl = {
+  l: { id: null, ox: 0, oy: 0, x: 0, y: 0, mag: 0 },
+  r: { id: null, ox: 0, oy: 0, x: 0, y: 0, mag: 0 },
+  keys: Object.create(null),
+  web: { id: null, down: false },
+  jump: { id: null, down: false, holdT: 0, bufT: 0 },
+  lastHumanAt: -99,
+  coyoteT: 0, coyoteUp: { x: 0, y: 1, z: 0 }, coyoteNode: null,
+  transport: { active: false, dir: null, prevUp: null, stickAng: 0 },
+  reasoner: {
+    edgeDist: 999, nearBend: 0, farBend: 0, atCrest: false, anticipating: false,
+    edgeHoldT: 0, wrapLockT: 0, hopNode: null, webNode: null, wallCard: null,
+    decision: 'IDLE', reason: '', log: []
+  }
+};
+
+/* ONE AXIS, WHICHEVER HAND IS ON IT. The left stick and WASD are the same control; the stick wins
+   when both are down, because a thumb is a deliberate act and a held key is often the last thing
+   someone forgot to let go of. */
+function ctrlStickCombined() {
+  let x = ctrl.l.x, y = ctrl.l.y;
+  if (Math.hypot(x, y) < 0.08) {
+    const k = ctrl.keys;
+    let kx = 0, ky = 0;
+    if (k['a'] || k['arrowleft']) kx -= 1;
+    if (k['d'] || k['arrowright']) kx += 1;
+    if (k['w'] || k['arrowup']) ky -= 1;
+    if (k['s'] || k['arrowdown']) ky += 1;
+    const kl = Math.hypot(kx, ky);
+    if (kl > 0) { x = kx / kl; y = ky / kl; }
+  }
+  return { x, y, mag: clamp(Math.hypot(x, y), 0, 1) };
+}
+
+function ctrlIsInputDown() {
+  const s = ctrlStickCombined();
+  return s.mag > 0.10 || ctrl.r.mag > 0.12 || ctrl.web.down || ctrl.jump.down;
+}
+
+function ctrlHumanActive() {
+  if (lesson.active) return false;
+  return ctrlIsInputDown() || (timeNow - ctrl.lastHumanAt < CTRL_CFG.AI_RESUME_DELAY);
+}
+
+/* TAKING THE WHEEL MEANS TAKING IT. Everything the brain had queued - the route, the goal, the
+   beats, a queued emote, a pending jump, a clicked floor goal, a faceStep in progress - is
+   dropped, and the ambient timers are pushed out of the way so they cannot fire the instant the
+   thumb comes off. */
+function ctrlInterruptAI() {
+  if (lesson.active) return;
+  ctrl.lastHumanAt = timeNow;
+  brain.goal = null; brain.route = null; brain.beats.length = 0;
+  spider.emote = null; spider.faceCam = null; spider.pendingJump = null;
+  spider.walkGoal = null; spider.inspect = null; spider.faceStep = null;
+  spider.perchTimer = 0;
+  spider.actionTimer = Math.max(spider.actionTimer, 2.2);
+  nextWanderTime = Math.max(nextWanderTime, timeNow + 2.2);
+}
+
+/* rotate v by the minimal rotation that takes a to b */
+function ctrlTransport(v, a, b) {
+  const d = clamp(V.dot(a, b), -1, 1);
+  if (d > 0.9999) return V.copy(v);
+  const axis = V.cross(a, b), al = V.len(axis);
+  if (al < 1e-5) return V.copy(v);
+  return rotAxis(v, V.mul(axis, 1 / al), Math.acos(d));
+}
+
+/* SCREEN STICK -> WORLD HEADING, IN THE SURFACE PLANE.
+   Camera right and up are projected into the tangent plane of the surface normal. On a face where
+   one of them has gone parallel to the surface (the top ledge, a side wall) that axis is blended
+   into the camera forward instead, so "up" always means away from the lip and "toward the middle
+   of the screen" always means back onto the face you can see. */
+function ctrlSurfaceWishDir(sx, sy, uNorm) {
+  const mag = Math.hypot(sx, sy);
+  if (mag < 0.10) { ctrl.transport.active = false; return null; }
+  const u = V.norm(uNorm);
+  const stickAng = Math.atan2(sy, sx);
+  const T = ctrl.transport;
+
+  /* PARALLEL TRANSPORT. While the stick is held at nearly the same screen angle across a shoulder
+     whose normal is turning, carry the world heading along instead of re-deriving it. */
+  if (T.active && T.dir && T.prevUp) {
+    const angDiff = Math.abs(wrap(stickAng - T.stickAng));
+    const normDelta = 1 - clamp(V.dot(T.prevUp, u), -1, 1);
+    if (angDiff < 0.48 && normDelta > 0.0005) {
+      let moved = ctrlTransport(T.dir, T.prevUp, u);
+      moved = V.sub(moved, V.mul(u, V.dot(moved, u)));
+      if (V.len(moved) > 1e-4) {
+        T.dir = V.norm(moved); T.prevUp = V.copy(u);
+        return T.dir;
+      }
+    }
+  }
+
+  const proj = (v) => V.sub(v, V.mul(u, V.dot(v, u)));
+  const rDot = V.dot(u, cam.right), uDot = V.dot(u, cam.up);
+
+  const rBlend = smooth(clamp((Math.abs(rDot) - 0.55) / 0.35, 0, 1));
+  const rawRight = V.lerp(cam.right, V.mul(cam.fwd, rDot >= 0 ? 1 : -1), rBlend);
+  let surfRight = proj(rawRight);
+  if (V.len(surfRight) < 1e-3) surfRight = proj(cam.fwd);
+  surfRight = V.norm(surfRight);
+
+  const uBlend = smooth(clamp((Math.abs(uDot) - 0.55) / 0.35, 0, 1));
+  const rawUp = V.lerp(cam.up, V.mul(cam.fwd, uDot >= 0 ? 1 : -1), uBlend);
+  let surfUp = proj(rawUp);
+  if (V.len(surfUp) < 1e-3) surfUp = V.cross(u, surfRight);
+  surfUp = V.norm(surfUp);
+
+  const wish = V.add(V.mul(surfRight, sx / mag), V.mul(surfUp, -sy / mag));
+  const out = V.len(wish) > 1e-4 ? V.norm(wish) : surfRight;
+
+  T.active = true; T.dir = V.copy(out); T.prevUp = V.copy(u); T.stickAng = stickAng;
+  return out;
+}
+
+/* PERCEIVE: how far is the edge, and how much has the surface already turned?
+   The pill has no edge to fall off - it is one continuous surface - so "the edge" is read off the
+   surface itself: two probes ahead measure how far the normal has bent, and the flat-face
+   half-extents give the exact clearance to where the bevel starts. */
+function senseNodeEdge(node, pos, uNorm, moveDir) {
+  const res = { dist: 999, nearBend: 0, farBend: 0 };
+  if (!node || !moveDir) return res;
+  const hNear = closestPointOnNode(node, V.add(pos, V.mul(moveDir, STAND * 1.6)));
+  const hFar = closestPointOnNode(node, V.add(pos, V.mul(moveDir, STAND * 3.1)));
+  res.nearBend = 1 - clamp(V.dot(uNorm, hNear.normal), -1, 1);
+  res.farBend = 1 - clamp(V.dot(uNorm, hFar.normal), -1, 1);
+
+  const d = nodeSurfDims(node);
+  const surfPt = V.sub(pos, V.mul(uNorm, STAND));
+  const lx = surfPt.x - d.cx, ly = surfPt.y - d.cy, lz = surfPt.z - WALL_Z;
+  const fx = Math.max(10, d.a - d.rho), fy = Math.max(10, d.b - d.rho), fz = Math.max(10, d.dd - d.rho);
+  let minT = 999;
+  const checkSlab = (coord, dirComp, halfExt) => {
+    if (Math.abs(dirComp) < 0.08) return;
+    const edge = dirComp > 0 ? halfExt : -halfExt;
+    const t = (edge - coord) / dirComp;
+    if (t < minT) minT = t;
+  };
+  if (Math.abs(uNorm.x) < 0.7) checkSlab(lx, moveDir.x, fx);
+  if (Math.abs(uNorm.y) < 0.7) checkSlab(ly, moveDir.y, fy);
+  if (Math.abs(uNorm.z) < 0.7) checkSlab(lz, moveDir.z, fz);
+  res.dist = Math.max(0, minT);
+  return res;
+}
+
+function ctrlFindWallKick() {
+  let best = null, bestD = CTRL_CFG.WALL_KICK_DIST;
+  for (const n of graph.nodes) {
+    if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + bestD) continue;
+    if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + bestD) continue;
+    const hit = closestPointOnNode(n, spider.pos);
+    if (hit.dist < bestD && hit.normal.z > -0.35) {
+      bestD = hit.dist;
+      best = { node: n, point: hit.point, normal: hit.normal, dist: hit.dist };
+    }
+  }
+  return best;
+}
+
+/* A CARD IN THE CONE, NOT A CARD THAT HAPPENS TO BE CLOSE. Same idea as the web aim: the thing
+   you are pointing at is the thing in the direction you are pointing. */
+function ctrlPickDirectionalNode(dir2D, maxDist) {
+  const al = Math.hypot(dir2D.x, dir2D.y);
+  if (al < 0.1) return null;
+  const ax = dir2D.x / al, ay = dir2D.y / al;
+  let best = null, bestScore = -1e9;
+  for (const n of graph.nodes) {
+    if (n === spider.perchNode) continue;
+    const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 420 || d > maxDist) continue;
+    const align = (dx * ax + dy * ay) / d;
+    if (align < 0.35) continue;
+    const score = align * 2.6 - Math.abs(d - maxDist * 0.48) / (maxDist * 0.65) + (dy > 150 ? 0.3 : -0.3);
+    if (score > bestScore) { bestScore = score; best = n; }
+  }
+  return best;
+}
+
+/* VERIFY BEFORE LAUNCH. A hop that needs 4600 u/s is not a hop, it is a teleport with an arc; a
+   card between here and there is not a target, it is a wall. */
+function ctrlVerifyHop(from, targetNode) {
+  if (!targetNode) return null;
+  const dy = targetNode.y - from.y;
+  const aim = dy > 350
+    ? { x: targetNode.x, y: targetNode.y, z: frontLaneZ(STAND) }
+    : { x: targetNode.x, y: targetNode.y + targetNode.h * 0.5 + STAND, z: frontLaneZ(12) };
+  const dist = V.dist(from, aim);
+  const airDur = clamp(0.28 + dist / 2000, 0.28, 1.15);
+  const vx = (aim.x - from.x) / airDur;
+  const vy = (aim.y - from.y + 0.5 * GRAVITY * airDur * airDur) / airDur;
+  const vz = (aim.z - from.z) / airDur;
+  const speed = Math.hypot(vx, vy, vz);
+  if (speed > 4600) return null;
+  const blocked = pathTunnels(from, aim, targetNode, BODY_RAD * 0.85);
+  if (blocked) aim.z = frontLaneZ(STAND + 40);
+  return { aim, airDur, speed, blocked: !!blocked };
+}
+
+function ctrlLog(decision, reason) {
+  const R = ctrl.reasoner;
+  if (R.decision !== decision) {
+    R.decision = decision; R.reason = reason;
+    R.log.push({ t: +timeNow.toFixed(2), mode: spider.mode, decision, reason });
+    if (R.log.length > 40) R.log.shift();
+  }
+}
+
+/* ---- ACT: the launches ---- */
+function ctrlTakeBody() {
+  spider.mode = 'jump';
+  spider.silk = null; spider.hang = null; spider.emote = null;
+  spider.perchNode = null; spider.target = null; spider.safety = null;
+  spider.jumpFlipAngle = 0; spider.spinAngle = 0; spider.spinAxis = null;
+  spider.pendingJump = null; spider.faceStep = null;
+}
+
+function ctrlLaunchFreeAir(vel, style, fromNode) {
+  const from = V.copy(spider.pos);
+  ctrlTakeBody();
+  spider.vel = V.copy(vel);
+  spider.jump = {
+    phase: 'air', style: style || 'flip', t: 0, coilDur: 0, airDur: 0.78,
+    from, to: V.add(from, V.mul(vel, 0.78)),
+    node: null, fromNode: fromNode || null, freeAir: true,
+    didDouble: false, wallStick: 0, wallNormal: null, frontExit: true
+  };
+  spawnAirRing(from, spider.up);
+}
+
+function ctrlLaunchToNode(targetNode, plan, style) {
+  const from = V.copy(spider.pos);
+  const fromNode = spider.perchNode;
+  const T = plan.airDur;
+  const vel = {
+    x: (plan.aim.x - from.x) / T,
+    y: (plan.aim.y - from.y + 0.5 * GRAVITY * T * T) / T,
+    z: (plan.aim.z - from.z) / T
+  };
+  ctrlTakeBody();
+  spider.vel = vel;
+  spider.jump = {
+    phase: 'air', style: style || 'flip', t: 0, coilDur: 0, airDur: T,
+    from, to: V.copy(plan.aim),
+    node: targetNode, fromNode: fromNode || null, freeAir: true,
+    didDouble: false, wallStick: 0, wallNormal: null, frontExit: true
+  };
+  spawnAirRing(from, spider.up);
+}
+
+/* A WEB AND A CUT THAT BELONG TO THE HAND, NOT TO A ROUTE. The AI's chain plans several hops
+   ahead; a player wants ONE line, and wants it to end when they let go. */
+function ctrlFireWeb(node) {
+  if (!node) return false;
+  const anchor = anchorForNode(node, spider.pos);
+  const len0 = Math.max(280, V.dist(anchor, spinneretWorld()));
+  const launchUp = V.copy(spider.up);
+  const originNode = spider.perchNode;
+  spider.mode = 'silk'; spider.jump = null; spider.hang = null; spider.emote = null;
+  spider.perchNode = null; spider.target = null;
+  spider.jumpFlipAngle = 0; spider.spinAngle = 0; spider.spinAxis = null;
+  spider.lastWebShot = timeNow;
+  spider.silk = {
+    phase: 'shoot', t: 0, shootDur: 0.055, flyDur: 0.20, lineT: 0,
+    node, landNode: node, originNode, chain: [],
+    anchor, aimPt: anchor, anchorId: node.id, len0, len: len0, launchUp,
+    neo: false, ovy: false,
+    reelBase: clamp(len0 * 0.72, 900, 2100),
+    manual: true, manualReel: false
+  };
+  ctrlLog('WEB_SHOOT', 'locked [' + node.id + ']');
+  return true;
+}
+
+function ctrlCutWeb(withBoost) {
+  const k = spider.silk;
+  if (!k) return;
+  fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
+  const vx = spider.vel.x, vy = spider.vel.y;
+  if (withBoost) {
+    if (ctrl.reasoner.webNode && k.phase === 'swing') {
+      k.landNode = ctrl.reasoner.webNode;
+      ctrlLaunchFreeAir({ x: vx * 1.12, y: Math.max(vy + 820, 1120), z: 0 }, 'flip', null);
+      ctrlLog('SWING_CANCEL', 'upward kick');
+      return;
+    }
+    ctrlLaunchFreeAir({ x: vx * 1.12, y: Math.max(vy + 820, 1120), z: 0 }, 'flip', null);
+    ctrlLog('SWING_CANCEL', 'upward kick');
+  } else {
+    ctrlLaunchFreeAir({ x: vx * 1.06, y: Math.max(vy, -600), z: 0 }, 'double', null);
+    ctrlLog('WEB_RELEASE', 'clean tangential cut');
+  }
+}
+
+/* ---- the jump, in every state it can be asked from ---- */
+function ctrlExecuteJump() {
+  const stick = ctrlStickCombined();
+  const R = ctrl.reasoner;
+
+  /* 1. on a line: cut it with a boost, which is the jump-cancel */
+  if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) { ctrlCutWeb(true); return true; }
+
+  /* 2. on a surface (or inside the coyote window): a verified hop, else a face jump */
+  const grounded = spider.mode === 'perch' || spider.mode === 'walk';
+  if (grounded || ctrl.coyoteT > 0) {
+    const u = grounded ? spider.up : ctrl.coyoteUp;
+    const fromNode = spider.perchNode || ctrl.coyoteNode;
+    ctrl.coyoteT = 0;
+
+    if (R.hopNode && stick.mag > 0.25) {
+      const plan = ctrlVerifyHop(spider.pos, R.hopNode);
+      if (plan) {
+        const style = Math.abs(u.y) < 0.6 ? 'walljump' : (ctrl.jump.holdT > 0.16 ? 'spring' : 'flip');
+        ctrlLaunchToNode(R.hopNode, plan, style);
+        ctrlLog('MANUAL_JUMP', 'verified hop -> [' + R.hopNode.id + ']');
+        return true;
+      }
+    }
+
+    const isWall = Math.abs(u.y) < 0.6;
+    const high = ctrl.jump.holdT > 0.16 ? 1.28 : 1.0;
+    const vx = spider.vel.x * 0.65 + stick.x * 1350 + u.x * (isWall ? 1150 : 0);
+    const vy = Math.max(920, (isWall ? 1280 : 1580) * high + (-stick.y) * 520 + u.y * 280);
+    const vz = clamp((frontLaneZ(STAND) - spider.pos.z) * 4.5, -400, 900);
+    ctrlLaunchFreeAir({ x: vx, y: vy, z: vz }, isWall ? 'walljump' : 'flip', fromNode);
+    ctrlLog('MANUAL_JUMP', isWall ? 'wall launch' : 'surface jump');
+    return true;
+  }
+
+  /* 3. in the air: wall kick, fast stomp, then the double */
+  if (spider.mode === 'jump' && spider.jump) {
+    if (R.wallCard) {
+      const n = R.wallCard.normal;
+      ctrlLaunchFreeAir({
+        x: n.x * 1250 + stick.x * 780,
+        y: Math.max(1380, n.y * 850 + 1380),
+        z: clamp((frontLaneZ(STAND) - spider.pos.z) * 4, -300, 600)
+      }, 'walljump', R.wallCard.node);
+      shakeNode(R.wallCard.node, 9);
+      spawnPixelDust(R.wallCard.point, n, 14);
+      ctrlLog('WALL_KICK', 'kicked off [' + R.wallCard.node.id + ']');
+      return true;
+    }
+    if (stick.y > 0.70 && stick.mag > 0.72) {
+      spider.vel.x *= 0.25;
+      spider.vel.y = Math.min(spider.vel.y, -2450);
+      spider.jump.style = 'starfish';
+      spawnAirRing(spider.pos, { x: 0, y: 1, z: 0 });
+      ctrlLog('FAST_STOMP', 'down + jump dive');
+      return true;
+    }
+    if (!spider.jump.didDouble) {
+      spider.jump.didDouble = true;
+      spider.jump.style = 'flip'; spider.jump.t = 0; spider.jump.airDur = 0.62;
+      spider.vel.x = lerp(spider.vel.x, stick.x * 1350, 0.55);
+      spider.vel.y = Math.max(spider.vel.y * 0.25 + 1280, 1280);
+      spawnAirRing(spider.pos, { x: 0, y: 1, z: 0 });
+      ctrlLog('DOUBLE_JUMP', 'air flip');
+      return true;
+    }
+  }
+  return false;
+}
+
+/* ---- THE PER-TICK REASONING LOOP: perceive, hypothesise, verify, act, audit ---- */
+function ctrlReasonerTick(dt) {
+  if (lesson.active) return;
+  const R = ctrl.reasoner;
+  const stick = ctrlStickCombined();
+
+  if (ctrlIsInputDown()) ctrl.lastHumanAt = timeNow;
+  if (ctrl.jump.down) ctrl.jump.holdT += dt;
+  if (ctrl.jump.bufT > 0) ctrl.jump.bufT = Math.max(0, ctrl.jump.bufT - dt);
+  if (R.wrapLockT > 0) R.wrapLockT = Math.max(0, R.wrapLockT - dt);
+
+  if (spider.mode === 'perch' || spider.mode === 'walk') {
+    ctrl.coyoteT = CTRL_CFG.COYOTE_TIME;
+    ctrl.coyoteUp = V.copy(spider.up);
+    ctrl.coyoteNode = spider.perchNode;
+  } else {
+    ctrl.coyoteT = Math.max(0, ctrl.coyoteT - dt);
+  }
+
+  if (ctrl.r.mag > 0.22 && (spider.mode === 'jump' || spider.mode === 'silk')) spider.timeScale = 0.48;
+
+  /* PERCEIVE */
+  const webAim = ctrl.r.mag > 0.15
+    ? { x: ctrl.r.x, y: -ctrl.r.y }
+    : (stick.mag > 0.18 ? { x: stick.x, y: -stick.y }
+      : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) });
+  R.webNode = ctrlHumanActive() ? ctrlPickDirectionalNode(webAim, SINGLE_WEB_MAX) : null;
+  R.hopNode = (ctrlHumanActive() && stick.mag > 0.20)
+    ? ctrlPickDirectionalNode({ x: stick.x, y: -stick.y }, CTRL_CFG.EDGE_HOP_MAX_RANGE)
+    : null;
+  R.wallCard = spider.mode === 'jump' ? ctrlFindWallKick() : null;
+
+  R.anticipating = false;
+  R.atCrest = false;
+  if (spider.mode === 'perch' && spider.perchNode && stick.mag > 0.12) {
+    const wish = ctrlSurfaceWishDir(stick.x, stick.y, V.norm(spider.up));
+    const edge = senseNodeEdge(spider.perchNode, spider.pos, V.norm(spider.up), wish);
+    R.edgeDist = edge.dist; R.nearBend = edge.nearBend; R.farBend = edge.farBend;
+    const approaching = edge.dist <= CTRL_CFG.EDGE_ANTICIPATE_DIST || edge.farBend >= 0.14;
+    const atCrest = edge.dist <= CTRL_CFG.EDGE_CREST_DIST || edge.nearBend >= 0.28;
+    R.atCrest = atCrest;
+    if (approaching && R.hopNode && stick.mag >= 0.78) {
+      R.anticipating = true;
+      spider.landSquash = Math.max(spider.landSquash, 7.5 * SP_S);
+    }
+    if (atCrest && stick.mag >= 0.88 && R.hopNode && R.wrapLockT <= 0) {
+      R.edgeHoldT += dt;
+      if (R.edgeHoldT >= CTRL_CFG.EDGE_HOP_HOLD) {
+        const plan = ctrlVerifyHop(spider.pos, R.hopNode);
+        if (plan) {
+          R.edgeHoldT = 0;
+          ctrlLaunchToNode(R.hopNode, plan, Math.abs(spider.up.y) < 0.6 ? 'walljump' : 'flip');
+          ctrlLog('AUTO_EDGE_HOP', 'crest hop -> [' + R.hopNode.id + ']');
+          return;
+        }
+      }
+    } else {
+      R.edgeHoldT = 0;
+      if (atCrest && R.wrapLockT <= 0) ctrlLog('WRAP_EDGE', 'rolling over the bevel');
+    }
+  } else {
+    R.edgeHoldT = 0; R.edgeDist = 999;
+  }
+
+  if (ctrl.jump.bufT > 0 && (spider.mode === 'perch' || spider.mode === 'walk')) {
+    ctrl.jump.bufT = 0;
+    ctrlExecuteJump();
+  }
+
+  if (spider.mode === 'jump' && spider.jump && spider.jump.phase === 'air' && stick.mag > 0.12) {
+    spider.vel.x = clamp(spider.vel.x + stick.x * CTRL_CFG.AIR_DRIFT_ACCEL * dt, -CTRL_CFG.AIR_MAX_X, CTRL_CFG.AIR_MAX_X);
+  }
+
+  /* AUDIT: a non-finite velocity is the one state nothing downstream can survive */
+  if (!isFinite(spider.vel.x) || !isFinite(spider.vel.y) || !isFinite(spider.vel.z)) {
+    spider.vel = { x: 0, y: 0, z: 0 };
+    ctrlLog('INVARIANT_RESET', 'clamped non-finite vel');
+  }
+}
+
 function brainTick(dt) {
   if (lesson.active) return;
+  /* DEBUG FREEZE. __aiFreeze(true) parks the brain without touching the hand, so the controller
+     can be measured without the AI firing a web into the middle of the measurement. */
+  if (ctrl.freezeAI) return;
+  /* THE HAND OUTRANKS THE BRAIN. Not "influences" - outranks. Every AI timer, every queued beat
+     and every ambient wander is paused while a thumb or a key is down, and for a grace window
+     after, so the two never push the same body in different directions. */
+  if (ctrlHumanActive()) return;
   /* A TOUR HOLDS THE FLOOR. __allEmotes() plays the whole repertoire on one node; the brain
      used to keep planning routes over the top of it and carrying him off mid-pose. */
   if (spider.tour) return;
@@ -2283,7 +2775,8 @@ function computeIdealFoothold(leg, bb, leadVec) {
        clipping through the node" for most of a lesson. Pull the probe back toward him until it
        lands on the perch face. Same shape as the reach fallback above, and still one SDF answer
        per try, which is arithmetic - cheaper than solving the IK twice. */
-    for (let k = 0; k < 4 && V.dot(hit.normal, spider.up) < 0.72; k++) {
+    const minFootDot = (lesson.active || spider.speed < 25) ? 0.72 : 0.42;
+    for (let k = 0; k < 4 && V.dot(hit.normal, spider.up) < minFootDot; k++) {
       hit = closestPointOnNode(node, V.lerp(spider.pos, rawWorld, 0.82 - 0.18 * k));
     }
     return { pos: hit.point, n: hit.normal };
@@ -3172,13 +3665,12 @@ function step(dt, time) {
   let wantEmotePitch = 0, wantEmoteRoll = 0, emoteLift = 0;
 
   spider.landSquash *= Math.exp(-12 * dt);
-  /* THE HAND, IF THERE IS ONE. A held key or a thumb on the stick writes the same pointer intent
-     that a hovering mouse writes - a wall point to walk at, or a floor point to walk at - so the
-     perch and walk machines need no second control scheme, and a held direction can only ever
-     AGREE or DISAGREE with the brain, never replace it. Returns instantly when nothing is held,
-     which is why it can be unconditional. */
-  updateKeyboardIntent();
-  stickEdgeJump();
+  /* THE HAND, IF THERE IS ONE. The reasoner samples the sticks and keys, senses the edge ahead,
+     verifies a hop if one is being asked for, and drives the body directly. It is not a pointer
+     intent any more: updateKeyboardIntent() faked a mouse hover and the follow machines chased
+     it, which is what made walking on a card stall at faceStep and on the floor stall at
+     align*align. */
+  ctrlReasonerTick(dt);
   fireUpdate(dt); brainTick(dt); lessonTick(dt);
 
   const talkWant = (lesson.active && lesson.phase === 'talk') ? 1 : 0;
@@ -3947,13 +4439,17 @@ function step(dt, time) {
         if (j.t > 0.09) {
           for (const n of graph.nodes) {
             if (lesson.awaitDrop && n === lesson.dropIgnore) continue;
+            /* A FREE JUMP MUST NOT RE-STICK TO THE CARD IT JUST LEFT. A shallow hop off a lip is
+               still inside the launch card's radius for the first fifth of a second, and latching
+               straight back onto it reads as a jump that never happened. */
+            if (j.fromNode && n === j.fromNode && j.t < 0.22) continue;
             if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + STAND + 40) continue;
             if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + STAND + 40) continue;
             const hit = closestPointOnNode(n, spider.pos);
             if (hit.dist < STAND) {
               if (!landingFaceOk(n, hit.point, hit.normal)) continue;
               if (j.style === 'spring' && n === j.node && spider.vel.y > 0) continue;
-              if (n === j.node || (j.t > j.airDur * 0.72 && hit.normal.z > -0.2 && hit.normal.y > -0.3)) {
+              if (n === j.node || j.freeAir || (j.t > j.airDur * 0.72 && hit.normal.z > -0.2 && hit.normal.y > -0.3)) {
                 latchOntoNode(n, hit.point, hit.normal); landed = true; break;
               } else {
                 spider.pos = V.add(hit.point, V.mul(hit.normal, STAND + 4));
@@ -3971,7 +4467,9 @@ function step(dt, time) {
         if (spider.pos.y < FLOOR_Y + BODY_RAD) { spider.pos.y = FLOOR_Y + BODY_RAD; if (spider.vel.y < 0) spider.vel.y *= -0.2; }
       }
       if (!landed && spider.safety && spider.safety.node && j.t >= j.airDur + 0.05) landed = beginDragline(spider.safety.node);
-      if (!landed && j.wallStick <= 0 && j.t >= j.airDur + 0.16) {
+      /* A FREE JUMP FALLS OR LANDS. It never gets dressed up as a landing on a card it is
+         nowhere near - that clamp is what teleported hand-flown jumps onto the floor. */
+      if (!landed && !j.freeAir && j.wallStick <= 0 && j.t >= j.airDur + 0.16) {
         if (j.node) {
           const hit = closestPointOnNode(j.node, spider.pos);
           if (landingFaceOk(j.node, hit.point, hit.normal) && hit.dist < STAND * 3.2) {
@@ -4217,6 +4715,15 @@ function step(dt, time) {
            the AI would choose; a held thumb only asks for more, so letting go can never leave the
            rope doing something the AI did not intend - it just drops back to the automatic rate. */
         if (k.manualReel) reel = Math.max(reel, 2600 * SP_S * sdt);
+        /* AND THE LEFT STICK STEERS THE SWING: across pumps the pendulum, up and down reels or
+           pays out. This is the only place a player touches the silk while it is live. */
+        if (k.manual) {
+          const st = ctrlStickCombined();
+          if (st.mag > 0.10) {
+            spider.vel.x += st.x * CTRL_CFG.SWING_PUMP * sdt;
+            k.len = clamp(k.len + st.y * CTRL_CFG.SWING_REEL_RATE * sdt, 140 * SP_S, SINGLE_WEB_MAX);
+          }
+        }
         k.len = Math.max(95 * SP_S, k.len - reel);
 
         const aimNode = k.aimPt || (hasMoreHops ? k.chain[0] : k.node);
@@ -4419,6 +4926,22 @@ function step(dt, time) {
         wantSpeed = 330 * SP_S;
       } else if (lesson.active) {
         wantSpeed = 0; lockedFeet = true;
+      } else if (ctrlHumanActive()) {
+        /* DIRECT SURFACE DRIVING. The heading is a world vector in the tangent plane, the turn is
+           fast, and there is no fake hover point for faceStep to chase - closestPointOnNode wraps
+           him over a bevel because he is moving, not because he was aimed at the far face. */
+        const stick = ctrlStickCombined();
+        if (stick.mag > 0.12) {
+          const dir = ctrlSurfaceWishDir(stick.x, stick.y, bb.u);
+          if (dir) {
+            spider.fwd = rotateInPlane(bb.f, dir, bb.u, CTRL_CFG.PERCH_TURN_RATE * dt);
+            wantSpeed = lerp(CTRL_CFG.WALK_SPEED, CTRL_CFG.SPRINT_SPEED, stick.mag) * SP_S;
+          }
+          spider.perchAction = 'roam'; spider.perchTimer = 0;
+        } else {
+          wantSpeed = 0; lockedFeet = true;
+          ctrl.transport.active = false;
+        }
       } else if (spider.perchAction === 'prepJump' && spider.pendingJump) {
         const pj = spider.pendingJump, toEdge = V.sub(pj.edgePt, spider.pos);
         const dirToTarget = V.norm(V.sub({ x: pj.tx, y: pj.ty, z: pj.tz }, spider.pos));
@@ -4563,6 +5086,25 @@ function step(dt, time) {
   else if (spider.mode === 'walk') {
     spider.up = { x: 0, y: 1, z: 0 }; spider.pos.y = FLOOR_Y + STAND;
     if (lesson.active) { spider.target = null; spider.speed *= Math.exp(-9 * dt); spider.vel = V.mul(spider.fwd, spider.speed); }
+    else if (ctrlHumanActive()) {
+      /* DIRECT FLOOR DRIVING. The mouse-follow path multiplies speed by align*align, which kills
+         it every time you steer; a player wants to hold a direction and keep the speed. */
+      const stick = ctrlStickCombined();
+      spider.target = null; spider.walkGoal = null; spider.inspect = null;
+      if (stick.mag > 0.12) {
+        const dir = ctrlSurfaceWishDir(stick.x, stick.y, { x: 0, y: 1, z: 0 });
+        if (dir) {
+          const curYaw = Math.atan2(spider.fwd.z, spider.fwd.x);
+          const wantYaw = Math.atan2(dir.z, dir.x);
+          const nextYaw = wrap(curYaw + clamp(wrap(wantYaw - curYaw), -CTRL_CFG.FLOOR_TURN_RATE * dt, CTRL_CFG.FLOOR_TURN_RATE * dt));
+          spider.fwd = { x: Math.cos(nextYaw), y: 0, z: Math.sin(nextYaw) };
+          spider.speed = lerp(CTRL_CFG.WALK_SPEED, CTRL_CFG.SPRINT_SPEED, stick.mag) * SP_S;
+        }
+      } else {
+        spider.speed *= Math.exp(-12 * dt);
+        ctrl.transport.active = false;
+      }
+    }
     else if (spider.walkGoal) {
       /* A CLICKED DESTINATION OUTRANKS EVERYTHING EXCEPT A LESSON, including an inspect beat
          that was already running - a new command cancels the old one. */
@@ -7216,61 +7758,11 @@ if (teachBtn) teachBtn.addEventListener('click', () => { setDock(false); if (les
 if (huntBtn) huntBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
 if (camBtn) camBtn.addEventListener('click', () => { setDock(false); wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
 
-/* ---- the web pad ----
-   TAP fires, TAP AGAIN cuts, HOLD reels. One control, three states, and each one is the only
-   thing that could happen at that moment:
-     on a line, a tap cuts it            off a line, a tap fires at the aim lock
-     on a line, a hold pulls him in      off a line, a hold does nothing until you tap
-   The hold is timed rather than immediate because the tap has to be able to win: at 240ms a tap
-   is still comfortably inside reaction time and a deliberate hold is anything longer than that. */
-const padWeb = document.getElementById('pad-web');
-let webHoldTimer = 0, webReeled = false;
-function webReel(on) {
-  if (spider.mode === 'silk' && spider.silk) spider.silk.manualReel = !!on;
-  return !!(spider.mode === 'silk' && spider.silk);
-}
-if (padWeb) {
-  padWeb.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    document.body.classList.add('touch');
-    padWeb.classList.add('down');
-    webReeled = false;
-    clearTimeout(webHoldTimer);
-    webHoldTimer = setTimeout(() => { webReeled = webReel(true); }, 240);
-  });
-  const webUp = (e) => {
-    if (e) e.preventDefault();
-    clearTimeout(webHoldTimer);
-    padWeb.classList.remove('down');
-    const wasReeling = webReeled;
-    webReeled = false;
-    webReel(false);
-    if (wasReeling) return;                       /* the hold did its job; not a tap */
-    if (lesson.active) return;
-    /* tap, in the two states there are: cut a live line, or fire at whatever the aim is on */
-    if (spider.mode === 'silk' && spider.silk) { manualRelease(); showToast('web cut', 1.1); return; }
-    const locked = aim.node;
-    if (!manualFire(locked)) showToast(locked ? 'no line to it' : 'aim at a card first', 1.3);
-    else if (locked) showToast('web → ' + locked.id, 1.0);
-  };
-  padWeb.addEventListener('pointerup', webUp);
-  padWeb.addEventListener('pointercancel', webUp);
-  padWeb.addEventListener('pointerleave', (e) => { if (webReeled) webUp(e); });
-}
+/* THE PADS ARE BOUND WHERE THE CONTROLLER LIVES - see bindThumbStick and the block after it. The
+   old tap/cut/hold-reel handlers that used to sit here are gone: WEB is press-to-fire and
+   release-to-fly now, and having two handlers on one element is how a pad ends up doing one thing
+   on press and a different thing on release. */
 
-/* ---- the jump pad ----
-   The stick still leaps him off a lip on its own, so this is the deliberate version: the space
-   bar, in the two states there are. On a line it lets go; off one it hops the way the walk stick
-   is pointing, which is the same thing pressing into an edge does. */
-const padJump = document.getElementById('pad-jump');
-if (padJump) padJump.addEventListener('pointerdown', (e) => {
-  e.preventDefault(); e.stopPropagation();
-  document.body.classList.add('touch');
-  padJump.classList.add('down');
-  setTimeout(() => padJump.classList.remove('down'), 130);
-  if (lesson.active) return;
-  if (!manualRelease()) keyboardHop();
-});
 /* NO POSE BUTTON. The repertoire is the character now: 37 poses, and which one he does is a
    property of his mood rather than of a button. Every trigger - the perch beat, the landing
    beat, the console hooks - goes through brainPickEmote(), so a pose on screen is always a
@@ -7354,133 +7846,132 @@ function zoomBy(f) {
 const touches = new Map();
 let pinch = null, tapTimer = 0, tapMoved = 0;
 
-/* ---------------- TWO THUMB STICKS ----------------
-   LEFT walks, RIGHT aims the web.
+/* ---------------- NATIVE TOUCH BINDINGS ----------------
+   The sticks and pads are ELEMENTS, and each one owns its own pointer with setPointerCapture, so a
+   thumb that slides a few pixels off a pad keeps it. That, not the geometry, is what made the
+   buttons unreliable. Every press calls ctrlInterruptAI() on the way in, so the brain can never
+   keep steering while a thumb is down.
 
-   Both are drawn at a home in their own bottom corner, so they are visible BEFORE they are
-   touched: a stick that only exists while it is being held is a stick nobody finds. A thumb that
-   lands in the bottom corner of either half grabs that stick; the upper half of the canvas is
-   still card picking, so a thumb never costs you the ability to tap a card.
-
-   The left stick writes input.stick, which inputDirCamera() folds in with the keys, so it is not
-   a parallel movement system - it is the same wall-or-floor intent a hovering mouse sends.
-   The right stick writes aim.dir, a unit SCREEN vector, so it reads as a clock face around him;
-   aim.node is whatever that line crosses FIRST. */
-const STICK_R = 54, STICK_DEAD = 0.20;
-const stickL = { id: null, ox: 0, oy: 0, x: 0, y: 0, mag: 0, el: null, knob: null, hx: 0, hy: 0 };
-const stickR = { id: null, ox: 0, oy: 0, x: 0, y: 0, mag: 0, el: null, knob: null, hx: 0, hy: 0 };
-const aim = { dir: null, node: null };
-function stickSetup(s, el) {
-  s.el = el; s.knob = el ? el.querySelector('i') : null;
-}
-stickSetup(stickL, document.getElementById('stick-l'));
-stickSetup(stickR, document.getElementById('stick-r'));
-
-/* THE FIRST CARD THE LINE CROSSES, NOT THE NEAREST CARD.
-   A ray from him along the aim, tested against each card's projected radius; among the cards the
-   line actually goes through, the winner is the smallest distance ALONG the ray. Nearest-in-space
-   picked whatever happened to be beside him, which is why the web went sideways when the aim was
-   straight down the wall - the thing you are pointing at is the thing in front of you, in the
-   direction you are pointing, and nothing else. */
-function pickAimNode() {
-  if (!aim.dir) return null;
-  const o = cam.proj(bodyCenter());
-  if (!o) return null;
-  let best = null, bestAlong = 1e9, bestPerp = 1e9;
-  for (const n of graph.nodes) {
-    const p = cam.proj({ x: n.x + (n.ox || 0), y: n.y + (n.oy || 0), z: WALL_Z });
-    if (!p) continue;
-    const dx = p.x - o.x, dy = p.y - o.y;
-    const along = dx * aim.dir.x + dy * aim.dir.y;
-    if (along < 80) continue;                       /* behind the aim */
-    const perp = Math.abs(-dx * aim.dir.y + dy * aim.dir.x);
-    const rad = Math.max(26, Math.hypot(n.w, n.h) * 0.5 * (cam.f / Math.max(6, p.z)));
-    if (perp > rad) continue;                       /* the line misses this card */
-    if (along < bestAlong) { bestAlong = along; bestPerp = perp; best = n; }
-  }
-  return best;
-}
-
-function stickBegin(s, e) {
-  s.id = e.pointerId;
-  s.ox = s.x = e.clientX; s.oy = s.y = e.clientY; s.mag = 0;
-  /* the ring jumps to the thumb so it is under the finger, and goes home when it lets go */
-  if (s.el) {
-    const r = s.el.getBoundingClientRect();
-    s.hx = r.left + r.width * 0.5; s.hy = r.top + r.height * 0.5;
-    s.el.style.transform = `translate(${e.clientX - s.hx}px, ${e.clientY - s.hy}px)`;
-    s.el.classList.add('on');
-    if (s.knob) s.knob.style.transform = '';
-  }
-  if (s === stickL) input.stick = { x: 0, y: 0 };
-  else { aim.dir = null; aim.node = null; }
-  pointer.lastMove = timeNow; pointer.attention = Math.min(1, pointer.attention + 0.5);
-}
-function stickMove(s, e) {
-  s.x = e.clientX; s.y = e.clientY;
-  let dx = s.x - s.ox, dy = s.y - s.oy;
-  const d = Math.hypot(dx, dy) || 1;
-  s.mag = clamp(d / STICK_R, 0, 1);
-  if (s.knob) {
-    const km = Math.min(d, STICK_R - 16);
-    s.knob.style.transform = `translate(${(dx / d) * km}px, ${(dy / d) * km}px)`;
-  }
-  if (s.mag < STICK_DEAD) {
-    if (s === stickL) input.stick = { x: 0, y: 0 };
-    else { aim.dir = null; aim.node = null; }
-    return;
-  }
-  dx /= d; dy /= d;
-  if (s === stickL) {
-    /* screen y is DOWN and forward is UP, so the y term is negated once, here */
-    input.stick = { x: dx * s.mag, y: -dy * s.mag };
-  } else {
-    aim.dir = { x: dx, y: dy };
-    aim.node = pickAimNode();
-  }
-  pointer.lastMove = timeNow; pointer.attention = Math.min(1, pointer.attention + 0.3);
-}
-function stickEnd(s) {
-  s.id = null; s.mag = 0;
-  if (s.el) { s.el.style.transform = ''; s.el.classList.remove('on'); }
-  if (s.knob) s.knob.style.transform = '';
-  if (s === stickL) input.stick = null;
-  /* the AIM survives the thumb coming off: you line it up, let go, then tap web */
+   WEB is press-to-fire and release-to-fly: the line lives exactly as long as the thumb is down,
+   and letting go is a deliberate act with all the pendulum momentum still in it. JUMP is the
+   state machine in ctrlExecuteJump() - surface hop, wall kick, stomp or double. */
+function bindThumbStick(el, st) {
+  if (!el) return;
+  const knob = el.querySelector('i');
+  const R = 36;
+  const move = (cx, cy) => {
+    const dx = cx - st.ox, dy = cy - st.oy, d = Math.hypot(dx, dy) || 1;
+    st.mag = clamp(d / R, 0, 1);
+    st.x = (dx / d) * st.mag;
+    st.y = (dy / d) * st.mag;
+    if (knob) knob.style.transform = 'translate(' + (st.x * R) + 'px, ' + (st.y * R) + 'px)';
+    ctrl.lastHumanAt = timeNow;
+  };
+  el.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    if (lesson.active) return;
+    ctrlInterruptAI();
+    /* capture is a courtesy, not a requirement: it keeps the thumb attached if it slides off the
+       pad, and a browser that refuses it must not take the handler down with it */
+    try { el.setPointerCapture(e.pointerId); } catch (err) { }
+    const r = el.getBoundingClientRect();
+    st.id = e.pointerId;
+    st.ox = r.left + r.width * 0.5;
+    st.oy = r.top + r.height * 0.5;
+    el.classList.add('on');
+    move(e.clientX, e.clientY);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== st.id) return;
+    e.stopPropagation();
+    move(e.clientX, e.clientY);
+  });
+  const end = (e) => {
+    if (e.pointerId !== st.id) return;
+    st.id = null; st.x = 0; st.y = 0; st.mag = 0;
+    if (knob) knob.style.transform = '';
+    el.classList.remove('on');
+    if (st === ctrl.l) ctrl.transport.active = false;
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
 }
 
-/* ---------------- TOMB RAIDER EDGES ----------------
-   There is no jump button. He jumps because the walk stick is still pressed when the surface runs
-   out - which is what a person does at a ledge - and he jumps the way the stick is pointing.
+const elWeb = document.getElementById('pad-web');
+const elJump = document.getElementById('pad-jump');
+bindThumbStick(document.getElementById('stick-l'), ctrl.l);
+bindThumbStick(document.getElementById('stick-r'), ctrl.r);
 
-   The pill has no edge to fall off: it is one continuous surface, so walking at a lip rolls him
-   onto the front face instead of dropping him. "The edge" therefore has to be read off the surface
-   itself - when the point one step ahead has turned more than about 60 degrees away from the face
-   under him, the shelf is ending. Checked only while the stick is held, and at most once a second,
-   so a thumb resting on a small card cannot make him pogo. */
-let edgeJumpAt = -9, edgeJumpCount = 0;
-function stickEdgeJump() {
-  if (!input.stick) return;
-  if (spider.mode !== 'perch' || !spider.perchNode || spider.emote || lesson.active) return;
-  if (timeNow - edgeJumpAt < 1.0) return;
-  const dir = inputDirCamera();
-  if (!dir) return;
-  const ahead = V.add(spider.pos, V.mul(dir, 190 * SP_S));
-  const hit = closestPointOnNode(spider.perchNode, ahead);
-  if (V.dot(hit.normal, spider.up) > 0.50) return;      /* the shelf is still under him */
-  edgeJumpAt = timeNow; edgeJumpCount++;
-  keyboardHop();
+if (elWeb) {
+  elWeb.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    if (lesson.active) return;
+    ctrlInterruptAI();
+    try { elWeb.setPointerCapture(e.pointerId); } catch (err) { }
+    ctrl.web.id = e.pointerId; ctrl.web.down = true;
+    elWeb.classList.add('down');
+    const node = ctrl.reasoner.webNode;
+    if (node) ctrlFireWeb(node);
+    else showToast('aim at a card first', 1.2);
+  });
+  const releaseWeb = (e) => {
+    if (e.pointerId !== ctrl.web.id) return;
+    ctrl.web.id = null; ctrl.web.down = false;
+    elWeb.classList.remove('down');
+    if (spider.mode === 'silk' && spider.silk) ctrlCutWeb(false);
+  };
+  elWeb.addEventListener('pointerup', releaseWeb);
+  elWeb.addEventListener('pointercancel', releaseWeb);
+}
+
+if (elJump) {
+  elJump.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    if (lesson.active) return;
+    ctrlInterruptAI();
+    try { elJump.setPointerCapture(e.pointerId); } catch (err) { }
+    ctrl.jump.id = e.pointerId; ctrl.jump.down = true;
+    ctrl.jump.holdT = 0; ctrl.jump.bufT = CTRL_CFG.JUMP_BUFFER;
+    elJump.classList.add('down');
+    if (ctrlExecuteJump()) ctrl.jump.bufT = 0;
+  });
+  const endJump = (e) => {
+    if (e.pointerId !== ctrl.jump.id) return;
+    ctrl.jump.id = null; ctrl.jump.down = false; ctrl.jump.holdT = 0;
+    elJump.classList.remove('down');
+  };
+  elJump.addEventListener('pointerup', endJump);
+  elJump.addEventListener('pointercancel', endJump);
 }
 
 function drawTouchHUD() {
-  /* only the aim lock is drawn now: the two stick rings are elements of their own */
-  if (!aim.node) return;
-  const p = cam.proj({ x: aim.node.x + (aim.node.ox || 0), y: aim.node.y + (aim.node.oy || 0), z: WALL_Z + BOX_HD });
-  if (!p) return;
-  ctx.save();
-  ctx.strokeStyle = 'rgba(190,255,235,0.90)'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(p.x, p.y, 22, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.arc(p.x, p.y, 27, 0, Math.PI * 2); ctx.stroke();
-  ctx.restore();
+  if (lesson.active) return;
+  const R = ctrl.reasoner;
+  const sp = cam.proj(spider.pos);
+  if (R.webNode) {
+    const p = cam.proj({ x: R.webNode.x + (R.webNode.ox || 0), y: R.webNode.y + (R.webNode.oy || 0), z: WALL_Z + BOX_HD });
+    if (p) {
+      ctx.save();
+      if (sp && ctrl.r.mag > 0.15) {
+        ctx.strokeStyle = 'rgba(140,255,220,0.42)'; ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath(); ctx.moveTo(sp.x, sp.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.strokeStyle = 'rgba(150,255,215,0.92)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 20, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  if (R.anticipating && R.hopNode) {
+    const hp = cam.proj({ x: R.hopNode.x, y: R.hopNode.y + R.hopNode.h * 0.5, z: WALL_Z + BOX_HD });
+    if (hp) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,214,110,0.92)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hp.x, hp.y, 16, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
 }
 
 /* COARSE POINTER, OR THE FIRST FINGER, WHICHEVER COMES FIRST. A touchscreen laptop reports a
@@ -7490,8 +7981,6 @@ if (window.matchMedia && matchMedia('(pointer: coarse)').matches) document.body.
 
 function pinchDist() { const t = [...touches.values()]; return Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y); }
 function endTouch(e) {
-  if (e.pointerId === stickL.id) stickEnd(stickL);
-  if (e.pointerId === stickR.id) stickEnd(stickR);
   touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; }
 }
 
@@ -7697,40 +8186,49 @@ function keyboardHop() {
 window.addEventListener('keydown', e => {
   if (e.repeat) return;
   const k = (e.key || '').toLowerCase();
-  /* HELD KEYS ARE ALSO MOVEMENT. KEYMAP was only ever read on keyup, so every one of these keys
-     cleared a flag that nothing had set - WASD did nothing at all. updateKeyboardIntent() turns
-     them into the same wall-or-floor point the mouse produces. */
+  /* THE KEYS ARE THE SAME CONTROLLER AS THE THUMBS, not a second one. WASD merges into the same
+     axis the left stick writes, space becomes the jump pad, F becomes the web pad. Nothing here
+     produces a pointer intent: ctrlSurfaceWishDir() turns the axis into a world heading. */
   const held = KEYMAP[k];
   if (held) {
-    input.keys[held] = true; input.lastAt = timeNow;
-    pointer.lastMove = timeNow; pointer.attention = 1;
     e.preventDefault();
+    if (lesson.active) return;
+    ctrlInterruptAI();
+    ctrl.keys[k === 'arrowup' ? 'w' : k === 'arrowleft' ? 'a' : k === 'arrowdown' ? 's' : k === 'arrowright' ? 'd' : k] = true;
     return;
   }
   if (k === 'f') {
+    e.preventDefault();
+    if (lesson.active) return;
+    ctrlInterruptAI();
+    ctrl.web.down = true;
     motionRec.event('input', { k: 'fire', on: 1 });
-    manualFire();
-    e.preventDefault();
-    return;
-  }
-  if (k === 'e') {
-    motionRec.event('input', { k: 'sunburst', on: 1 });
-    manualSunburst();
-    e.preventDefault();
+    if (ctrl.reasoner.webNode) ctrlFireWeb(ctrl.reasoner.webNode);
+    else showToast('aim at a card first', 1.2);
     return;
   }
   if (k === ' ' || k === 'spacebar') {
-    motionRec.event('input', { k: 'release', on: 1 });
-    if (!manualRelease()) keyboardHop();
     e.preventDefault();
+    if (lesson.active) return;
+    ctrlInterruptAI();
+    ctrl.jump.down = true; ctrl.jump.holdT = 0; ctrl.jump.bufT = CTRL_CFG.JUMP_BUFFER;
+    motionRec.event('input', { k: 'jump', on: 1 });
+    if (ctrlExecuteJump()) ctrl.jump.bufT = 0;
   }
 });
 window.addEventListener('keyup', e => {
   const k = (e.key || '').toLowerCase();
   const dir = KEYMAP[k];
-  if (dir) { input.keys[dir] = false; }
+  if (dir) {
+    ctrl.keys[k === 'arrowup' ? 'w' : k === 'arrowleft' ? 'a' : k === 'arrowdown' ? 's' : k === 'arrowright' ? 'd' : k] = false;
+  }
+  if (k === 'f') { ctrl.web.down = false; if (spider.mode === 'silk' && spider.silk) ctrlCutWeb(false); }
+  if (k === ' ') { ctrl.jump.down = false; ctrl.jump.holdT = 0; }
 });
-window.addEventListener('blur', () => { for (const k in input.keys) input.keys[k] = false; });
+window.addEventListener('blur', () => {
+  for (const k in ctrl.keys) ctrl.keys[k] = false;
+  ctrl.web.down = false; ctrl.jump.down = false;
+});
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { cancelAnimationFrame(raf); raf = 0; running = false; }
@@ -7910,16 +8408,21 @@ window.__sfx = (what) => {
 window.__dock = (v) => { if (v !== undefined) setDock(v); return { open: dockOpen, hidden: document.getElementById('status').classList.contains('closed') }; };
 /* what the right stick is pointing at, and what the lock actually resolved to - the one number
    that says the aim is intersecting a card rather than grabbing the nearest one */
-window.__aim = () => ({ dir: aim.dir, node: aim.node ? aim.node.id : null, mag: +(stickR.mag || 0).toFixed(2) });
-/* the touch controls as numbers: what the aim locked, how far the edge leap has been used, and
-   whether the pad is currently asking the rope to reel */
+window.__aim = () => ({ dir: ctrl.r.mag > 0.12 ? { x: ctrl.r.x, y: ctrl.r.y } : null, node: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null, mag: +(ctrl.r.mag || 0).toFixed(2) });
+window.__aiFreeze = (on) => { ctrl.freezeAI = !!on; return ctrl.freezeAI; };
+/* the whole controller as numbers: the edge sensor, the decision it logged, and the pads */
 window.__ctl = () => ({
-  edgeJumps: edgeJumpCount,
-  aimNode: aim.node ? aim.node.id : null, aimMag: +(stickR.mag || 0).toFixed(2),
-  stickMag: +(stickL.mag || 0).toFixed(2),
-  mode: spider.mode,
+  human: ctrlHumanActive(), stickMag: +ctrl.l.mag.toFixed(2), aimMag: +ctrl.r.mag.toFixed(2),
+  webNode: ctrl.reasoner.webNode ? ctrl.reasoner.webNode.id : null,
+  hopNode: ctrl.reasoner.hopNode ? ctrl.reasoner.hopNode.id : null,
+  edgeDist: +ctrl.reasoner.edgeDist.toFixed(0), nearBend: +ctrl.reasoner.nearBend.toFixed(2),
+  farBend: +ctrl.reasoner.farBend.toFixed(2), atCrest: ctrl.reasoner.atCrest,
+  anticipating: ctrl.reasoner.anticipating,
+  decision: ctrl.reasoner.decision, reason: ctrl.reasoner.reason,
+  mode: spider.mode, speed: Math.round(spider.speed || 0),
   reel: !!(spider.silk && spider.silk.manualReel),
-  silkLen: spider.silk ? Math.round(spider.silk.len) : null
+  silkLen: spider.silk ? Math.round(spider.silk.len) : null,
+  log: ctrl.reasoner.log.slice(-6)
 });
 /* the drawn surface, so the walk can be checked against the shape rather than the AABB */
 window.__nodeDims = (id) => { const n = nodeById[id]; return n ? nodeSurfDims(n) : null; };

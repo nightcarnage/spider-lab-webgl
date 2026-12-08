@@ -101,13 +101,14 @@ WEBGL_RULES = [
     ),
     (
         'a planted foot stays on the face he is standing on',
-        'V.dot(hit.normal, spider.up) < 0.72',
+        'const minFootDot = (lesson.active || spider.speed < 25) ? 0.72 : 0.42;',
         None,
-        'the SDF answers with the nearest point on the whole pill, so a front foot past the '
-        'lip came back on the FRONT wall while the body stood on the TOP wall. Measured in '
-        'the lesson: five of eight feet were 37 to 78 degrees off. The toe was legally on '
-        'the surface and the straight knee-to-toe bone cut the corner of the card, which '
-        'reads as the whole spider being inside the node.',
+        'the SDF answers with the nearest point on the whole pill, so a front foot past the lip '
+        'came back on the FRONT wall while the body stood on the TOP wall. Measured in the '
+        'lesson: five of eight feet were 37 to 78 degrees off, and the straight knee-to-toe bone '
+        'cut the corner of the card. It loosens to 0.42 WHILE WALKING so the feet still grip round '
+        'a bevel under momentum, and stays at 0.72 when he is standing still, where a foot on the '
+        'wrong face is just wrong.',
     ),
     (
         'every drawn leg SEGMENT is pushed out of the card, not just the toe',
@@ -193,33 +194,33 @@ WEBGL_RULES = [
         'extra steps.',
     ),
     (
-        'two sticks, two pads, and the aim picks what the line crosses',
-        'if (along < bestAlong) { bestAlong = along; bestPerp = perp; best = n; }',
+        'the sticks are world headings, and the aim picks what the line crosses',
+        'function ctrlSurfaceWishDir(sx, sy, uNorm) {',
         None,
-        'the right stick is a clock face around him and the web goes to the FIRST CARD THAT LINE '
-        'CROSSES - nearest-in-space picked whatever happened to be beside him, which is why the '
-        'web went sideways when the aim was straight down the wall. The sticks are elements at '
-        'their corners at all times, not only while held: a control that only appears once you '
-        'are already using it is a control nobody finds. The web pad is tap-fire, tap-again-cut, '
-        'hold-reel (240ms, because the tap has to be able to win), and jump sits beside it while '
-        'pressing into a lip still leaps him on its own.',
+        'the fake-cursor path is gone. A held direction is a WORLD VECTOR in the surface tangent '
+        'plane, parallel-transported across bevels - without the transport, holding one direction '
+        'over a 90-degree shoulder re-projects through a camera axis that has just gone parallel '
+        'to the surface and the heading inverts, which is the "it fights you at edges" feeling. '
+        'The right stick is a clock face, and the web takes the FIRST CARD THAT LINE CROSSES.',
     ),
     (
-        'the web reels while the pad is held',
-        'if (k.manualReel) reel = Math.max(reel, 2600 * SP_S * sdt);',
+        'the AI yields the body while a thumb or key is down',
+        'if (ctrlHumanActive()) return;',
         None,
-        'hold asks for MORE reel than the automatic rate, never less, so letting go can only drop '
-        'back to what the AI would have chosen - it can never leave the rope doing something the '
-        'AI did not intend.',
+        'two drivers, one body, and only one of them at a time. brainTick, the perch action '
+        'timers and nextWanderTime kept firing while thumbs were down, so the AI was steering the '
+        'same body the player was steering. ctrlInterruptAI() also clears the goal, the route, '
+        'the queued beats, an emote, a pending jump, a clicked floor goal and a faceStep in '
+        'progress, and gives 1.6s of grace afterwards so letting go does not stop him dead.',
     ),
     (
-        'jumping is a left-stick act, not a button',
-        'if (V.dot(hit.normal, spider.up) > 0.50) return;',
+        'jumping is a left-stick act, not only a button',
+        'const atCrest = edge.dist <= CTRL_CFG.EDGE_CREST_DIST || edge.nearBend >= 0.28;',
         None,
-        'there is no jump pad. He leaps because the walk stick is still pressed when the shelf '
-        'runs out, and he leaps the way the stick points. The pill has no edge to fall off - '
-        'walking at a lip rolls him onto the front face - so the edge has to be read off the '
-        'surface: the point one step ahead turning more than ~60 degrees from the face under him.',
+        'the pill has no edge to fall off - walking at a lip rolls him onto the front face - so '
+        'the edge is read off the surface itself: two probes ahead measure how far the normal has '
+        'bent, and the flat-face half-extents give the exact clearance to the bevel. Push into a '
+        'crest with a verified card in the cone and he leaps instead of curling onto the back face.',
     ),
     (
         'the hand may steer, and a held direction is still only an intent',
@@ -235,11 +236,19 @@ WEBGL_RULES = [
     ),
     (
         'the held direction is actually fed to the body each frame',
-        'updateKeyboardIntent();',
+        'ctrlReasonerTick(dt);',
         None,
-        'the function was written, never called, and KEYMAP was only ever read on keyup - so a '
-        'keydown set nothing and WASD did nothing at all. updateKeyboardIntent() is what turns a '
-        'held key or thumb into the pointer intent the machines already understand.',
+        'the reasoner samples the sticks and keys, senses the edge ahead, verifies a hop if one '
+        'is being asked for, and drives the body. Its predecessor was written, never called, and '
+        'KEYMAP was only ever read on keyup - so a keydown set nothing and WASD did nothing at all.',
+    ),
+    (
+        'a free jump falls or lands, it is never teleported to the floor',
+        'if (!landed && !j.freeAir && j.wallStick <= 0 && j.t >= j.airDur + 0.16) {',
+        None,
+        'any jump with node === null fell through to the timeout branch, which clamped him onto '
+        'the launch card wherever he happened to be and called it a landing - the recorder caught '
+        'one at 1,019 units. A hand-flown jump has to arrive somewhere real.',
     ),
     (
         'a clicked goal is planned as a whole path, not one hop',
