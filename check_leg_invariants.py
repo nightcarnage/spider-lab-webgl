@@ -223,16 +223,16 @@ WEBGL_RULES = [
         'crest with a verified card in the cone and he leaps instead of curling onto the back face.',
     ),
     (
-        'the hand may steer, and a held direction is still only an intent',
-        'if (!fx && !fz && input.stick) { fx = input.stick.x; fz = input.stick.y; }',
+        'the hand drives the body directly, not through a fake pointer',
+        'const dir = ctrlSurfaceWishDir(stick.x, stick.y, bb.u);',
         None,
-        'THIS REVERSES a rule that used to read "the keys drive the silk, not the legs: the route '
-        'and the moves are the AI\'s to choose; re-binding the keys to locomotion puts two '
-        'drivers on one body." The stick and WASD steer him now, on purpose. What keeps that from '
-        'becoming two drivers is the SHAPE of what a held direction writes: it is a wall point or '
-        'a floor point, exactly what a hovering mouse writes, and the perch and walk machines '
-        'still choose the route, the turn, the gait and every footfall from it. A held direction '
-        'can disagree with the brain; it cannot bypass it.',
+        'THIS REVERSES two earlier decisions, on purpose and in order. First: "the keys drive the '
+        'silk, not the legs" - the human could not move him at all. Then: a held direction became '
+        'a fake mouse hover 460 units ahead and the follow machines chased it, which is what '
+        'stalled him on faceStep and multiplied his speed by align*align every time he steered. '
+        'A held direction is now a WORLD VECTOR in the surface tangent plane and it turns him at '
+        '10.5 rad/s. What keeps the two drivers from fighting is ctrlHumanActive(): brainTick '
+        'returns while a thumb or key is down and for 1.6s after.',
     ),
     (
         'the held direction is actually fed to the body each frame',

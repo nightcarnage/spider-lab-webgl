@@ -903,7 +903,7 @@ const pointer = { x: 0, y: 0, lastMove: -1e9, hover: null, ground: null, wallHit
    wall point to walk toward, a floor point to walk toward. Everything downstream
    (turn rates, gait, footfalls, prepJump) then behaves identically, which is the
    point: a hand-flown spider and an AI-flown one share one body. */
-const input = { keys: Object.create(null), lastAt: -9, stick: null };
+const input = { keys: Object.create(null), lastAt: -9 };
 
 function inputDirCamera() {
   const k = input.keys;
@@ -912,9 +912,6 @@ function inputDirCamera() {
   if (k['s'] || k['arrowdown']) fz -= 1;
   if (k['a'] || k['arrowleft']) fx -= 1;
   if (k['d'] || k['arrowright']) fx += 1;
-  /* THE THUMB STICK IS THE SAME INTENT AS THE KEYS (desktop fallback only - the touch sticks go
-     through ctrlSurfaceWishDir() so they are world vectors rather than screen points). */
-  if (!fx && !fz && input.stick) { fx = input.stick.x; fz = input.stick.y; }
   if (!fx && !fz) return null;
   /* THE KEYS HAVE TO MEAN SOMETHING ON A VERTICAL WALL. Taking the camera's own
      forward points straight INTO the wall, so "walk 460 units that way" clamps onto
@@ -934,25 +931,10 @@ function inputDirCamera() {
   return V.norm(V.add(V.mul(up, fz / l), V.mul(rt, fx / l)));
 }
 
-function updateKeyboardIntent() {
-  const dir = inputDirCamera();
-  if (!dir) return false;
-  input.lastAt = timeNow;
-  pointer.lastMove = timeNow;
-  pointer.attention = 1;
-  const ahead = V.add(spider.pos, V.mul(dir, 460));
-  if (spider.mode === 'perch' && spider.perchNode) {
-    const hit = closestPointOnNode(spider.perchNode, ahead);
-    pointer.hover = spider.perchNode;
-    pointer.wallHit = hit.point;
-    pointer.ground = null;
-  } else if (spider.mode === 'walk') {
-    pointer.hover = null;
-    pointer.wallHit = null;
-    pointer.ground = { x: clamp(ahead.x, WALL_X0, WALL_X1), z: Math.max(ahead.z, WALL_Z + BOX_HD + STAND + 20) };
-  }
-  return true;
-}
+/* updateKeyboardIntent() USED TO LIVE HERE, and it is deliberately gone: it turned a held key into
+   a fake mouse hover 460 units ahead and let the perch and walk machines chase it. That is what
+   stalled him on faceStep and killed his speed on align*align. A held direction is a world vector
+   in the surface tangent plane now - ctrlSurfaceWishDir() - and it drives the body directly. */
 
 /* ---------------- THE MATRIX PATH ----------------
    A route is a sequence of CARDS, not a sequence of tricks. buildSwingChain answers
@@ -1784,12 +1766,6 @@ function ctrlCutWeb(withBoost) {
   fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
   const vx = spider.vel.x, vy = spider.vel.y;
   if (withBoost) {
-    if (ctrl.reasoner.webNode && k.phase === 'swing') {
-      k.landNode = ctrl.reasoner.webNode;
-      ctrlLaunchFreeAir({ x: vx * 1.12, y: Math.max(vy + 820, 1120), z: 0 }, 'flip', null);
-      ctrlLog('SWING_CANCEL', 'upward kick');
-      return;
-    }
     ctrlLaunchFreeAir({ x: vx * 1.12, y: Math.max(vy + 820, 1120), z: 0 }, 'flip', null);
     ctrlLog('SWING_CANCEL', 'upward kick');
   } else {
@@ -1805,6 +1781,15 @@ function ctrlExecuteJump() {
 
   /* 1. on a line: cut it with a boost, which is the jump-cancel */
   if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) { ctrlCutWeb(true); return true; }
+
+  /* 1b. hanging under a card: push off the underside and drop. This had no case at all, so a
+     jump while hanging did nothing - the one state where the player has no other way out. */
+  if (spider.mode === 'hang') {
+    const shove = stick.mag > 0.15 ? stick.x : 0;
+    ctrlLaunchFreeAir({ x: shove * 900, y: -140, z: Math.max(520, frontLaneZ(STAND) - spider.pos.z) * 1.2 }, 'flip', null);
+    ctrlLog('HANG_DROP', 'pushed off the underside');
+    return true;
+  }
 
   /* 2. on a surface (or inside the coyote window): a verified hop, else a face jump */
   const grounded = spider.mode === 'perch' || spider.mode === 'walk';
@@ -5153,7 +5138,11 @@ function step(dt, time) {
             spider.speed += (maxSp * align * align - spider.speed) * Math.min(1, dt * 8);
           }
         }
-      } else spider.speed *= Math.exp(-8 * dt);
+      } else if (!ctrlIsInputDown()) spider.speed *= Math.exp(-8 * dt);
+      /* WHILE A THUMB IS DOWN THE SPEED IS THE DRIVER'S, NOT THE DECAY'S. This used to run
+         unconditionally whenever spider.target was null - which the direct-driver branch sets it
+         to on purpose - so every frame the hand wrote 520 and this multiplied it by 0.875 before
+         it was ever used. The spider walked at 455 and never reached sprint on the floor. */
       const moveVel = V.mul(spider.fwd, spider.speed); spider.vel = moveVel;
       spider.pos.x = clamp(spider.pos.x + moveVel.x * dt, WALL_X0, WALL_X1);
       spider.pos.z = Math.max(spider.pos.z + moveVel.z * dt, WALL_Z + BOX_HD + STAND);
@@ -5192,11 +5181,14 @@ function step(dt, time) {
   }
 
   let st = 'oracle: ';
+  /* EVERY ONE OF THESE READS A SUB-OBJECT, and a mode that outlives its object - which is exactly
+     what a state machine bug looks like for one frame - used to take the whole frame down with a
+     TypeError in the status line. The status line is a readout; it must never be the crash. */
   if (spider.emote) st += spider.emote.stage === 'perform' ? `emoting (${spider.emote.label})` : `climbing stage → ${spider.emote.label}`;
-  else if (spider.mode === 'hang') st += `hanging under [${spider.hang.node.id}]`;
-  else if (spider.mode === 'silk') st += `swinging → ${spider.silk.node.id}`;
-  else if (spider.mode === 'jump') st += `${spider.jump.style} jump` + (spider.jump.node ? ` → ${spider.jump.node.id}` : '');
-  else if (spider.mode === 'perch') st += spider.perchAction === 'munch' ? `munching [${spider.perchNode.id}]` : spider.perchAction === 'toUnderside' ? `crawling under [${spider.perchNode.id}]` : `roaming [${spider.perchNode.id}]`;
+  else if (spider.mode === 'hang' && spider.hang) st += `hanging under [${spider.hang.node.id}]`;
+  else if (spider.mode === 'silk' && spider.silk) st += `swinging → ${spider.silk.node.id}`;
+  else if (spider.mode === 'jump' && spider.jump) st += `${spider.jump.style} jump` + (spider.jump.node ? ` → ${spider.jump.node.id}` : '');
+  else if (spider.mode === 'perch' && spider.perchNode) st += spider.perchAction === 'munch' ? `munching [${spider.perchNode.id}]` : spider.perchAction === 'toUnderside' ? `crawling under [${spider.perchNode.id}]` : `roaming [${spider.perchNode.id}]`;
   else st += fly.active ? 'hunting data-fly!' : (pointer.attention > 0.35 ? 'tracking cursor' : 'prowling floor');
   const curSc = graph.scen[fire.scen];
   if (curSc) st += `  ·  run: ${curSc.label}`;
@@ -7981,7 +7973,12 @@ if (window.matchMedia && matchMedia('(pointer: coarse)').matches) document.body.
 
 function pinchDist() { const t = [...touches.values()]; return Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y); }
 function endTouch(e) {
-  touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; }
+  /* ONLY A CANVAS POINTER CAN CANCEL A CANVAS TAP. This runs on every pointerup in the document,
+     so lifting a thumb off a stick used to clear the pending tap timer of a finger that was still
+     down on the canvas - a card tap silently thrown away because the other hand let go. */
+  if (!touches.delete(e.pointerId)) return;
+  if (touches.size < 2) pinch = null;
+  if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; }
 }
 
 /* ---------------- BEING TOUCHED ----------------
@@ -8052,6 +8049,10 @@ function reactToTouch(hit) {
 }
 
 function tapAt(x, y) {
+  /* A TAP IS AN INSTRUCTION TO THE AI, so it ends the human grace window. Without this, tapping a
+     card within 1.6 seconds of letting go of a stick set spider.walkGoal and then nothing consumed
+     it, because the human driver still owned the body - the click looked ignored. */
+  ctrl.lastHumanAt = -99;
   /* HE COMES FIRST. Clicking his body is petting, and it has to beat whatever card happens to
      be behind him - otherwise the only part of him you can ever click is the silhouette there
      is nothing drawn over. */
@@ -8086,12 +8087,9 @@ window.addEventListener('pointerdown', e => {
   if (e.target !== canvas) return;
   if (e.pointerType === 'touch') {
     document.body.classList.add('touch');
-    /* bottom-left grabs the walk stick, bottom-right grabs the aim stick, and the upper half of
-       the canvas is still card picking - a thumb must not cost you the ability to tap a card */
-    if (e.clientY > H * 0.55) {
-      if (e.clientX < W * 0.5 && stickL.id === null) { stickBegin(stickL, e); return; }
-      if (e.clientX > W * 0.5 && stickR.id === null) { stickBegin(stickR, e); return; }
-    }
+    /* THE CANVAS IS TAPS AND PINCHES ONLY. The sticks are elements with their own capture, so
+       anything that lands on the canvas is either a tap on a card (after the double-tap window)
+       or the start of a two-finger pinch. */
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size === 2) { if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; } pinch = { d: Math.max(1, pinchDist()) }; return; }
     if (tapTimer) clearTimeout(tapTimer);
@@ -8103,8 +8101,6 @@ window.addEventListener('pointerdown', e => {
 });
 
 window.addEventListener('pointermove', e => {
-  if (e.pointerId === stickL.id) { stickMove(stickL, e); return; }
-  if (e.pointerId === stickR.id) { stickMove(stickR, e); return; }
   const t = touches.get(e.pointerId);
   if (!t) return;
   tapMoved = Math.max(tapMoved, Math.hypot(e.clientX - t.x, e.clientY - t.y));
