@@ -9888,15 +9888,15 @@ bindThumbStick(document.getElementById('stick-l'), ctrl.l);
    thumb had to let go of the aim to fire - two jobs, one thumb, a lift between them. It is one
    control now, and it has one rule above all the others:
 
-     THE PRESS ACTS ON CONTACT. Nothing waits for the lift. Every earlier version of this got that
-     wrong somewhere - a tap that fired on pointerup is a button that answers when you let go of
-     it, and no amount of clever state machine fixes how that feels.
+     THE PRESS ACTS ON CONTACT. Nothing waits for the lift. A tap that fires on pointerup is a
+     button that answers when you let go of it, and no amount of clever state machine fixes how that
+     feels.
 
        press, no line          -> the web LEAVES now, at what the dial is pointing at
-       still holding           -> it REELS, immediately, and keeps reeling until the finger lifts
-       press, line live        -> the line LETS GO now - the press is the release
+       press, line live        -> REEL: the strand draws in and winds up
+       press, line wound       -> LET GO: the charge goes into the throw
        slide while holding     -> the strand RETARGETS to the card under the thumb
-       lift                    -> the reel stops. nothing else.
+       lift                    -> nothing. the reel is a press, not a hold.
 
    Two things that look like polish and are not:
      * TRAVEL IS MEASURED FROM THE TOUCH-DOWN POINT, not from the dial's centre, or every slightly
@@ -9926,7 +9926,6 @@ function stickAimTo(clientX, clientY) {
 }
 function resetStickR() {
   const r = ctrl.r;
-  reelOff();                     /* lifting stops the reel, and that is all lifting does */
   r.id = null; r.gesture = 'idle'; r.x = 0; r.y = 0; r.mag = 0; r.canceled = false; r.travelled = false;
   ctrl.web.down = false;
   if (stickREl) { stickREl.classList.remove('on'); const k = stickREl.querySelector('i'); if (k) k.style.transform = ''; }
@@ -9945,42 +9944,25 @@ function webTargetNow(aimDir) {
   return ctrlPickWebNode(dir, webReach(), true);
 }
 
-/* ONE PRESS CHAIN, EVERY ENTRY. The F key and the dial's tap both come through here, so "tap"
-   ONE VERB, WRITTEN ONCE. The F key and the dial's press both come through here.
+/* ONE VERB, WRITTEN ONCE. The F key and the dial's press both come through here.
 
-   PRESS = ACT, ON CONTACT. Nothing live: the web leaves. Something live: the line lets go, and that
-   is the throw. It is the same call either way, because both mean "do the thing the dial is for" -
-   and neither of them waits for a lift. */
+   THREE PRESSES, ONE BUTTON: SHOOT, REEL, LET GO. It was two for a while - the press that shot also
+   reeled for as long as you held - and two is worse: the reel became something that happened to you
+   while your finger was down instead of a press you choose to make. Three presses let you shoot and
+   WAIT, which is most of what swinging is.
+
+   WHAT DID NOT CHANGE: every press acts ON CONTACT. A press that fires on pointerup is a button that
+   answers when you let go of it, and that is the one thing this control must never be. */
 function webPress() {
-  if (silkAttached()) { ctrlCutWeb(false); return true; }   /* let go - wound or not, a press throws */
-  const node = webTargetNow(null);
+  if (silkAttached()) {
+    const kLive = spider.silk;
+    if (!kLive.windup && !kLive.cling) { beginWindup(); return true; }  /* press 2: reel it in */
+    ctrlCutWeb(false); return true;                                     /* press 3: let go */
+  }
+  const node = webTargetNow(null);                                      /* press 1: shoot */
   if (!node) { showToast('aim the right stick at a card', 1.1); return false; }
   ctrlFireWeb(node);
-  /* THE PRESS THAT SHOOTS KEEPS REELING. The line is under the finger that fired it, so there is
-     nothing to wait for: the cock arms on this same frame and runs for as long as the thumb stays.
-     beginWindup() is happy to arm mid-flight - it just holds the clock until the rope takes weight. */
-  reelOn();
   return true;
-}
-
-/* HOLD = REEL. The second press was a tax on the one gesture that wants to be continuous: you shoot,
-   and the line is right there under your finger, so the reel starts on its own and runs for as long
-   as you keep holding. Lifting is the ONLY thing that stops it.
-
-   REELING IS A PAUSE, NOT A RESTART. beginWindup() zeroes the clock, which is right for a fresh
-   cock but wrong for a finger that came off mid-reel and went back on - that would throw away the
-   charge already paid for. So a line that still carries charge is resumed by flipping the flag, and
-   only a cold line goes through beginWindup(). */
-function reelOn() {
-  const k = silkAttached() ? spider.silk : null;
-  if (!k || k.cling) return false;
-  if (k.windup) return true;
-  if ((k.windCharge || 0) > 0.02 && (k.windupT || 0) > 0) { k.windup = true; return true; }
-  return beginWindup();
-}
-function reelOff() {
-  const k = silkAttached() ? spider.silk : null;
-  if (k && k.windup) k.windup = false;         /* the charge stays: only the clock stops */
 }
 
 /* A DRAG AFTER THE SHOT IS A RETARGET, NOT A SECOND SHOT. The press has already put a strand out, so
@@ -10024,7 +10006,6 @@ if (stickREl) {
     if (node && node !== spider.silk.node && (now - r.retargetAt) > WEB_STICK.RETARGET_MS) {
       r.retargetAt = now;
       webFireAt(node);
-      reelOn();                           /* the new strand is under the same held finger */
     }
   });
   const stickEnd = (e, aborted) => {
@@ -10234,10 +10215,9 @@ function dialTick(dt) {
       dialREl.classList.add(wState);
     }
   }
-  /* THE WORD IS DERIVED FROM THE LINE, AND WRITTEN IN ONE PLACE. There is no "cancel" word any
-     more: a press acts on contact, so there is no held decision left to cancel. */
+  /* THE WORD IS DERIVED FROM THE LINE, AND WRITTEN IN ONE PLACE. */
   const label = wState === 'st-shoot' ? 'web'
-    : (wState === 'st-go' ? 'let go' : (wState === 'st-winding' ? 'reel' : 'hold'));
+    : (wState === 'st-go' ? 'let go' : 'reel');
   if (label !== dialCache.label) {
     dialCache.label = label;
     if (rtLabel) rtLabel.textContent = label;
@@ -10284,7 +10264,7 @@ function dialTick(dt) {
       }
       if (!winding && !dialCache.woundToast) {
         dialCache.woundToast = 1;
-        showToast('wound — tap to let go', 1.5);
+        showToast('wound — press again to let go', 1.5);
       }
     } else {
       dialCache.woundToast = 0;
@@ -10729,7 +10709,6 @@ window.addEventListener('keyup', e => {
   }
   if (k === 'f') {
     ctrl.web.down = false;
-    reelOff();                    /* a key has no lift either: let go of F and the reel stops */
   }
   if (k === ' ') { ctrl.jump.down = false; ctrl.jump.holdT = 0; }
   if (k === 'q' || k === 'e' || k === 'x') ctrl.keys[k] = false;
