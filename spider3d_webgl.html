@@ -1956,7 +1956,7 @@ function ctrlFindWallKick() {
    snaps to the anchor on every frame and the stick does nothing at all mid-swing.
    Two passes: a tight cone first (what you are actually pointing at), then a wide one so a
    coarse thumb still finds something rather than firing into nothing. */
-function ctrlPickWebNode(dir2D, maxDist) {
+function ctrlPickWebNode(dir2D, maxDist, allowFallback) {
   const al = Math.hypot(dir2D.x, dir2D.y);
   if (al < 0.08) return null;
   const ax = dir2D.x / al, ay = dir2D.y / al;
@@ -1992,7 +1992,66 @@ function ctrlPickWebNode(dir2D, maxDist) {
     }
     return best;
   };
-  return search(0.55) || search(0.20);
+  return search(0.55) || search(0.20) || (allowFallback ? ctrlPickBoundaryNode() : null);
+}
+
+/* ---- THE FALL SAVE IS THE MAP, NOT A WALL ----
+   Shooting a web with nothing in the cone used to do nothing but toast at you, so running out of
+   cards at the edge of the arena dropped you for a reason that had nothing to do with how you were
+   playing. This is the fix, and it is deliberately NOT a boundary: it reads the cards that are
+   actually there, in the direction he is actually travelling, and hands back the furthest one
+   AHEAD - the last card on that side. A line on that card swings him around its flank, and the
+   swing carries him back inward or drops him onto it, which is the move a player would make if
+   they had the time to think.
+
+   It cannot be reached by aiming: the cone is tried twice first, at 0.55 and 0.20, so a thumb
+   pointed anywhere with a card in it keeps exactly the shot it asked for - including backwards.
+   The fallback is only what happens when the aim finds NOTHING, which is the accidental case. And
+   nothing is constrained: he can still fly off the map, this only decides what a web grabs. */
+function ctrlPickBoundaryNode() {
+  /* A SAVE IS ALLOWED TO BE A LONG SHOT, NOT A SILLY ONE. 1.35x the cone's own reach buys the
+     outermost card that little bit further out, and 12,000 is the ceiling on top of that - the
+     floor reach is 17,000 for a zip up the wall, and an airborne fallback inheriting that would
+     happily aim at the far side of the arena. */
+  const reach = Math.min(webReach() * 1.35, 12000);
+  const scan = (tx, ty) => {
+    let best = null, bestScore = -1e9;
+    for (const n of graph.nodes) {
+      if (n === spider.perchNode) continue;
+      /* A CARD HE IS ON IS NOT A PLACE TO THROW A LINE. */
+      if (closestPointOnNode(n, spider.pos).dist < STAND * 1.2) continue;
+      const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 320 || d > reach) continue;
+      const ahead = (dx * tx + dy * ty) / d;
+      if (ahead < 0.35) continue;                       /* nothing behind him, ever */
+      const perp = Math.sqrt(Math.max(0, 1 - ahead * ahead)) * d;
+      /* FAR AHEAD IS THE POINT. The card that saves a fall is the outermost one in the direction of
+         travel, so distance is a bonus here, not a cost - the opposite of the aimed picker. */
+      let score = ahead * 1300 - perp * 1.15 + d * 0.30;
+      if (spider.vel.y < -200) score += clamp((n.y - spider.pos.y) / 2200, -1, 1) * 420;
+      if (score > bestScore) { bestScore = score; best = n; }
+    }
+    return best;
+  };
+  /* IN THE ORDER A RIDER WOULD DO IT: where I am going, where I am pointed, then back the way the
+     map is - the centroid of the cards is the arena's own idea of inward, so nothing is hard-coded
+     and a reshaped arena moves the save with it. */
+  const vl = Math.hypot(spider.vel.x, spider.vel.y);
+  if (vl > 140) {
+    const hit = scan(spider.vel.x / vl, spider.vel.y / vl);
+    if (hit) return hit;
+  }
+  const fl = Math.hypot(spider.fwd.x, spider.fwd.y);
+  if (fl > 1e-3) {
+    const hit = scan(spider.fwd.x / fl, spider.fwd.y / fl);
+    if (hit) return hit;
+  }
+  let cx = 0, cy = 0;
+  for (const n of graph.nodes) { cx += n.x; cy += n.y; }
+  cx /= graph.nodes.length || 1; cy /= graph.nodes.length || 1;
+  const ix = cx - spider.pos.x, iy = cy - spider.pos.y, il = Math.hypot(ix, iy) || 1;
+  return scan(ix / il, iy / il);
 }
 
 /* A CARD IN THE CONE, NOT A CARD THAT HAPPENS TO BE CLOSE. Same idea as the web aim: the thing
@@ -2959,7 +3018,7 @@ function ctrlReasonerTick(dt) {
     : (stick.mag > 0.18 ? { x: stick.x, y: -stick.y }
       : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) });
   R.webNode = (ctrlHumanActive() || ctrl.r.mag > 0.15)
-    ? ctrlPickWebNode(webAim, webReach())
+    ? ctrlPickWebNode(webAim, webReach(), true)
     : null;
   /* THE LEFT STICK'S HOP CONE IS A WALL CONE. If the thumb is pointing at the camera the jump is
      an air move, so there is nothing to hop ONTO and the cone must stay empty - otherwise the
@@ -9767,7 +9826,7 @@ if (elWeb) {
       const aimNow = ctrl.r.mag > 0.15
         ? { x: ctrl.r.x, y: -ctrl.r.y }
         : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) };
-      node = ctrlPickWebNode(aimNow, webReach());
+      node = ctrlPickWebNode(aimNow, webReach(), true);
       if (node) ctrl.reasoner.webNode = node;
     }
     if (node) ctrlFireWeb(node);
