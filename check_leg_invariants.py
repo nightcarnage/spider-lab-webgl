@@ -167,10 +167,12 @@ WEBGL_RULES = [
     ),
     (
         'the lesson never teleports onto the approach card',
-        'startSilkChain(lesson.node);',
+        'startSilkChain(lessonNextCard(), true);',
         "placeOnNode(lesson.node); lesson.phase = 'climb'",
         'after twelve seconds of failing to arrive it used to place him on the card - a '
-        'measured 8,563-unit snap out of a failed walk. A web is animated and honest.',
+        'measured 8,563-unit snap out of a failed walk. A web is animated and honest - it is '
+        'fired at the NEXT PLANNED CARD, not at the beat card 15,000 units up the wall, and it is '
+        'a CLEAN swing: no overshoot stomp that can come down on nothing.',
     ),
     (
         'one flight at a time',

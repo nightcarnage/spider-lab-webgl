@@ -512,7 +512,15 @@ const cam = {
     ctrl.aimZoom += (wantAimZoom - ctrl.aimZoom) * Math.min(1, dt * 5.5);
 
     const wantEmoteZoom = (!wideMode && performing) ? -0.45 : 0;
-    emoteZoom += (wantEmoteZoom - emoteZoom) * Math.min(1, dt * 4.0);
+    /* THE INTRO IS A CLOSE-UP. The three opening beats are the only part of the lesson spoken from
+       the floor, where the follow shot leaves him a small figure in the bottom half of a dark
+       frame - measured effZoom 2.12 in a portrait window, with the whole lower third empty. The
+       intro pulls the lens all the way in instead: at -1.35 on a 2.05 follow zoom the term lands
+       on the hard zoom floor (0.9) on any aspect, which is the closest the camera can get. It is a
+       pull, not a cut - emoteZoom was already the channel that eases the lesson's framing. */
+    const introBeat = !!(lesson.active && lesson.phase === 'talk' && lessonBeat() && lessonBeat().ground);
+    const wantLessonZoom = introBeat && !wideMode ? -1.35 : 0;
+    emoteZoom += ((wantLessonZoom || wantEmoteZoom) - emoteZoom) * Math.min(1, dt * 4.0);
 
     const flatTop = spider.mode === 'perch' && spider.up.y > 0.9;
     flatTilt += ((flatTop ? 1 : 0) - flatTilt) * Math.min(1, dt * 3.0);
@@ -3805,19 +3813,54 @@ function placeOnNode(node) {
 function lessonGoTo(node) {
   if (!node) return;
   const p = { x: node.x, y: node.y, z: WALL_Z + BOX_HD + STAND };
-  if (spider.mode === 'walk') { spider.lastWebShot = -10; startSilkChain(node); return; }
+  if (spider.mode === 'walk') {
+    /* FROM THE FLOOR, DO NOT SHOOT THE BEAT'S CARD. The first act's card is 15,000 units up the
+       wall from where the intro leaves him, and buildSwingChain cannot find an intermediate for it
+       (every card is more than a swing above the floor), so it fired ONE rope 15,558 long and the
+       pendulum overshot - measured: up to x -11,272 for a card at -10,019, then a fall back to the
+       floor, twice, before the third attempt happened to land. The first leg is now the nearest
+       card IN THE DIRECTION of the target, which is the move the pad makes and the one that lands:
+       he is on the wall in one shot, and every leg after it is card to card. */
+    const dx = node.x - spider.pos.x, dy = node.y - spider.pos.y, L = Math.hypot(dx, dy) || 1;
+    const near = ctrlPickWebNode({ x: dx / L, y: dy / L }, webReach(), true);
+    spider.lastWebShot = -10;
+    startSilkChain(near || node, true);
+    return;
+  }
   if (spider.mode !== 'perch') return;
-  if (routePick(node, { direct: true, minCool: ROUTE_COOL.flip })) return;
-  const dist = V.dist(spider.pos, p), dy = node.y - spider.pos.y;
-  if (dist > 2400 || dy > 950) { spider.lastWebShot = -10; startSilkChain(node); return; }
-  requestJump(p.x, p.y, p.z, node);
+  /* A VERIFIED HOP IS THE ONLY MOVE THAT ENDS ON THE CARD BY CONSTRUCTION: the arc is solved to
+     arrive at the landing point, so there is nothing in it that can decide otherwise. Anything
+     longer than the hop solver's budget gets a clean swing. */
+  const hop = ctrlVerifyHop(spider.pos, node);
+  if (hop) { ctrlLaunchToNode(node, hop, Math.abs(spider.up.y) < 0.6 ? 'walljump' : 'pounce'); return; }
+  spider.lastWebShot = -10;
+  startSilkChain(node, true);
+}
+
+/* ---- THE LESSON PLANS ITS ROUTE ONCE ----
+   The approach used to re-roll a whole new route every 1.8 seconds, so a leg that missed was
+   answered by a DIFFERENT leg in a different direction - which is the thrash in the recording: two
+   full falls to the floor before the third attempt happened to work. The card sequence to the
+   beat's card is worked out once (planMatrixPath), each retry repeats the SAME next leg, and the
+   route only advances when he is actually standing on the next card. */
+function lessonPlanRoute() {
+  const target = lesson.node;
+  lesson.route = null;
+  if (!target || !spider.perchNode) return;      /* on the floor: the first leg is a web, not a card */
+  const planned = planMatrixPath(spider.perchNode, target, 6, 6, false);
+  lesson.route = (planned && planned.path && planned.path.length) ? planned.path.slice() : [target];
+}
+function lessonNextCard() {
+  if (!lesson.route || !lesson.route.length) return lesson.node;
+  while (lesson.route.length && lesson.route[0] === spider.perchNode) lesson.route.shift();
+  return lesson.route.length ? lesson.route[0] : lesson.node;
 }
 
 function lessonEnter(i) {
   const b = LESSON.beats[i];
   if (!b) return lessonFinish();
   lesson.i = i; lesson.phase = 'approach'; lesson.t = 0; lesson.arriveT = 0; lesson.retryT = 0;
-  lesson.shown = 0; lesson.gateT = b.gate ? 0 : -1; lesson.passT = -1;
+  lesson.shown = 0; lesson.gateT = b.gate ? 0 : -1; lesson.passT = -1; lesson.route = null;
   lesson.text = b.say || ''; lesson.node = b.ground ? null : (nodeById[b.node] || null);
   lesson.act = b.act | 0; lesson.stage = b.stage || null;
   const n = lesson.node, hw = n ? n.w * 0.5 : 0, hd = nodeDepth(n || graph.nodes[0]);
@@ -3992,6 +4035,8 @@ function lessonTick(dt) {
   if (lesson.phase === 'approach') {
     const onIt = spider.mode === 'perch' && spider.perchNode === lesson.node;
     if (onIt) { lesson.phase = 'climb'; lesson.t = 0; lesson.retryT = 0; return; }
+    /* plan once, then repeat the same leg until it lands */
+    if (!lesson.route && spider.mode === 'perch' && spider.perchNode) lessonPlanRoute();
     lesson.arriveT += dt;
     if (lesson.arriveT > 12) {
       /* NO TELEPORTING ONTO THE CARD. This used to placeOnNode() him straight onto the
@@ -4002,11 +4047,11 @@ function lessonTick(dt) {
       lesson.arriveT = 0;
       lesson.retryT = 2.0;
       spider.lastWebShot = -10;
-      startSilkChain(lesson.node);
+      startSilkChain(lessonNextCard(), true);
       return;
     }
     lesson.retryT -= dt;
-    if (lesson.retryT <= 0 && (spider.mode === 'perch' || spider.mode === 'walk')) { lesson.retryT = 1.8; lessonGoTo(lesson.node); }
+    if (lesson.retryT <= 0 && (spider.mode === 'perch' || spider.mode === 'walk')) { lesson.retryT = 1.8; lessonGoTo(lessonNextCard()); }
     return;
   }
 
@@ -4525,7 +4570,7 @@ function buildSwingChain(destNode) {
   return chain;
 }
 
-function startSilkChain(destNode) {
+function startSilkChain(destNode, clean) {
   if (timeNow - spider.lastWebShot < 1.2) { requestJump(destNode.x, destNode.y, WALL_Z + BOX_HD + STAND, destNode, 'double'); return; }
   spider.lastWebShot = timeNow;
   const originNode = spider.perchNode, chain = buildSwingChain(destNode), firstNode = chain.shift();
@@ -4536,8 +4581,13 @@ function startSilkChain(destNode) {
   spider.silk = {
     phase: 'shoot', t: 0, shootDur: 0.07, flyDur: 0.20, lineT: 0, node: firstNode, originNode,
     chain, anchor, len0, len: len0, launchUp,
-    neo: chain.length > 0 && Math.random() < 0.30,
-    ovy: Math.random() < 0.45,
+    /* CLEAN IS THE LESSON'S MOVE. The overshoot stomp and the mid-chain neo are flourishes: they
+       decide mid-flight to swap the landing for a stomp, and when the card is not dead under him
+       the stomp comes down on nothing and he falls. Measured on the first act's approach - the
+       swing went 'overshoot' at y 3,071 for a card at 5,234 and put him on the floor. A lesson
+       cannot gamble a landing on a coin flip, so its travel asks for a plain swing that latches. */
+    neo: !clean && chain.length > 0 && Math.random() < 0.30,
+    ovy: !clean && Math.random() < 0.45,
     reelBase: clamp(len0 * 1.15, 1300, 3400)
   };
 }
