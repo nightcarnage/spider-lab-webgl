@@ -189,21 +189,13 @@
   #aim-arrow.on{opacity:1}
   #aim-arrow line{stroke:rgba(150,255,225,.60);stroke-width:2.4;stroke-linecap:round}
   #aim-arrow path{fill:rgba(170,255,232,.95);stroke:rgba(214,255,244,.9);stroke-width:.7}
-  /* THE WEB PILL SITS ABOVE THE JOYSTICK'S EDGE, SHORT AND HARD-EDGED. It used to be a long blurred
-     capsule lying across the ring, which read as fog over the control. 40% x 13.5% of the dial, its
-     bottom at 15.5% so it clears the joystick bezel (17%) entirely. */
-  #pad-web{position:absolute;z-index:9;left:3%;top:2%;
-      display:flex;align-items:center;justify-content:center;gap:.34em;
-      width:40%;height:13.5%;border-radius:999px;padding:0 .5em;margin:0;
-      font:600 clamp(9px,2.3vmin,12px) ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.10em;
-      color:#d8fff2;background:rgba(8,32,28,.88);border:1.6px solid rgba(126,246,214,.72);
-      box-shadow:none;cursor:pointer;
-      /* the dial is pointer-events:none so its decorations cannot eat a steer; the pill has to opt
-         back in or it is decorative - which a real click proved and a synthetic one could not. */
-      pointer-events:auto;
-      -webkit-user-select:none;user-select:none}
-  #pad-web.down{background:rgba(30,104,86,.95);border-color:rgba(198,255,238,1)}
-  #pad-web .webicon{width:1.15em;height:1.15em;flex:0 0 auto;display:block;color:rgba(186,255,236,.95)}
+  /* THE WEB BUTTON IS THE SAME INSTRUMENT AS JUMP/CLING, MIRRORED. It used to be a wide pill
+     floating inside the left dial; a control that is a different shape in each corner makes the
+     hands learn two things. Same 62px circle, same border and type, and the same offset from its
+     own dial - so the two corners are a matched pair and either thumb knows where its button is
+     without looking. */
+  #pad-web{left:calc(22px + env(safe-area-inset-left,0px));
+           bottom:calc(clamp(164px, 42vmin, 236px) + 14px + env(safe-area-inset-bottom,0px))}
   #pad-jump{right:calc(22px + env(safe-area-inset-right,0px));
             bottom:calc(clamp(164px, 42vmin, 236px) + 14px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
@@ -256,15 +248,6 @@
     <circle id="arc-puck" r="6" cx="100" cy="182"/>
   </svg>
   <div id="stick-l" class="stick"><i></i></div>
-  <button id="pad-web" aria-label="shoot, cut or reel a web">
-    <svg class="webicon" viewBox="0 0 24 24" aria-hidden="true">
-      <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-        <path d="M12 2.6V21.4M2.6 12H21.4M5.4 5.4l13.2 13.2M18.6 5.4L5.4 18.6"/>
-        <path d="M12 6.2a5.8 5.8 0 0 1 5.8 5.8"/>
-        <path d="M12 9.4a2.6 2.6 0 0 1 2.6 2.6"/>
-      </g>
-    </svg>web
-  </button>
 </div>
 <div id="dial-r">
   <div class="ring" id="rt-ticks"></div>
@@ -278,6 +261,7 @@
   </svg>
   <div id="stick-r" class="stick"><i></i></div>
 </div>
+<button id="pad-web" class="pad" aria-label="shoot, cut or reel a web">web</button>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <div id="err"></div>
 
