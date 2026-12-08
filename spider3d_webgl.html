@@ -72,6 +72,18 @@
          text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.65);
          padding:5px 14px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .22s}
   #toast.show{opacity:1}
+  /* ---- AND ON A WIDE SCREEN IT GETS OUT OF THE WAY ENTIRELY ----
+     The talk box floats over the scene above the pads, which is where the eye is - fine in portrait,
+     where there is nowhere else for it. A landscape window wide enough to leave a gap between the
+     two dials has somewhere better: the bottom edge BETWEEN them, under the swing capsules and
+     above the status line, where it covers neither the playfield nor a control. The gap is
+     `100vw - 2*dial - 12`, so the rule can only be stated as a media query on the window's shape -
+     and the width the box is allowed is that same expression, which keeps it inside the gap on
+     every window that satisfies the query (296px at the narrowest, 692px at 1200 wide). */
+  @media (min-aspect-ratio: 1/1) and (min-width: 780px) {
+    #toast{bottom:calc(18px + env(safe-area-inset-bottom, 0px));
+           max-width:calc(100vw - 2 * clamp(164px, 42vmin, 236px) - 24px)}
+  }
   #err{display:none;position:fixed;inset:0 0 auto 0;background:#3a0d12;color:#ff9aa6;
        font:12px/1.5 ui-monospace,monospace;padding:6px 10px;z-index:9;white-space:pre-wrap}
   /* ALPHA BLENDED, NOT SOLID. The bar and its buttons were .86-.92, which reads as black slabs
