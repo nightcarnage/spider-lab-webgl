@@ -171,8 +171,9 @@
       border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
   #rt-core{background:radial-gradient(closest-side,
       rgba(170,255,232,.72) 0 11%, rgba(52,206,158,.30) 12% 26%, transparent 27%)}
-  #rt-core::after{content:'';position:absolute;inset:33%;box-sizing:border-box;
-      border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
+  /* NO SECOND RING IN THE CORE. #rt-core::after was a 54px ring left over from the cancel state,
+     and with the knob at rest inside it the dial showed two concentric dots with nothing between
+     them doing anything. The knob is the dot; the gradient is the well it sits in. */
   #dial-chev{position:absolute;left:50%;bottom:27%;transform:translateX(-50%);
       font:700 clamp(11px,2.7vmin,15px) ui-monospace,SFMono-Regular,Consolas,monospace;line-height:1;
       color:rgba(130,255,215,.50);pointer-events:none}
@@ -263,11 +264,9 @@
             color:#b6ffe8;text-shadow:0 1px 2px rgba(0,0,0,.95);line-height:1.15}
   #dial-r .ico{display:none}
   #dial-r .ico-shoot{display:block}
-  #dial-r.st-wind .ico-shoot,#dial-r.st-winding .ico-shoot,#dial-r.st-go .ico-shoot,
-  #dial-r.st-cancel .ico-shoot{display:none}
+  #dial-r.st-wind .ico-shoot,#dial-r.st-winding .ico-shoot,#dial-r.st-go .ico-shoot{display:none}
   #dial-r.st-wind .ico-wind,#dial-r.st-winding .ico-wind{display:block}
   #dial-r.st-go .ico-go{display:block}
-  #dial-r.st-cancel .ico-cancel{display:block;color:rgba(255,154,166,.95)}
   /* THE WIND GAUGE RIDES THE BEZEL OF THE STICK, not a button, so it stays in peripheral vision
      around a thumb that is already on the glass. */
   #dial-r #stick-r::after{content:'';position:absolute;inset:-5px;border-radius:50%;pointer-events:none;
@@ -278,9 +277,6 @@
   #dial-r.st-winding #stick-r::after,#dial-r.st-go #stick-r::after{opacity:1}
   /* PERFECT THROW: the rim goes gold while a release would land in the flat part of the arc. */
   #dial-r.perfect-throw #stick-r{border-color:rgba(255,226,140,.95)}
-  /* CANCEL: sliding back inside the core arms a lift-to-cancel, so the ring and the arrow say so. */
-  #dial-r.st-cancel #rt-core::after{border-color:rgba(255,130,145,.9)}
-  #dial-r.st-cancel #aim-arrow{opacity:.20}
   #pad-jump{right:calc(12px + env(safe-area-inset-right,0px));
             bottom:calc(clamp(164px, 42vmin, 236px) - 24px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
@@ -358,7 +354,7 @@
 <div id="dial-r">
   <div class="ring" id="rt-ticks"></div>
   <div class="ring" id="rt-rings"></div>
-  <div class="ring" id="rt-core"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g><g class="ico ico-cancel" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 7l10 10M17 7L7 17"/></g></svg><span id="rt-label">web</span></div>
+  <div class="ring" id="rt-core"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g></svg><span id="rt-label">web</span></div>
   <svg viewBox="0 0 200 200" aria-hidden="true">
     <g id="aim-arrow">
       <line x1="108" y1="100" x2="152" y2="100"/>
@@ -6476,19 +6472,16 @@ function step(dt, time) {
         /* 3. ONE SIGNED COMMAND. The tube's rate and swipe direction plus the stick's sideways
                stroke, so both controls drive the same equation. */
         const st2 = k.manual ? ctrlStickCombined() : { x: 0, y: 0, mag: 0 };
-        /* THE COCK FEEDS THE SAME EQUATION THE THUMB DOES. The line is drawn in while the drive runs
-           at full, so the radius shortens under a swing that is still being pushed - and the whip in
-           the constraint turns that shortening into speed instead of deleting it. Standing still it
-           is just a reel; part-way through an arc it is a slingshot. */
-        let cockPump = 0;
+        /* THE COCK W INDS THE LINE AND NOTHING ELSE. It used to feed the same drive equation the
+           thumb does (WINDUP_PUMP -> WINDUP_PUMP_MAX), so pressing reel gave him a swing he never
+           asked for - the button was doing two jobs, and the second one was the one you could feel.
+           A reel is a reel: the line shortens, the charge builds, and any speed that comes out of
+           that is the constraint answering a shorter radius, which is what a real winch would do.
+           The pump is the THUMB's job and it still has it, on the tube. */
         if (k.windup) {
-          /* THE COCK SPINS UP AND IT KEEPS SPINNING. It used to run a fixed 1.05s then stop, so
-             waiting longer bought nothing - the charge was a switch, not a wind-up. Now the clock
-             never stops: the drive starts at the base rate and ramps to the full one over
-             WINDUP_SPIN seconds, so the longer the cock runs the faster he actually goes. The
-             release charge still saturates at WINDUP_T (that number is the throw bonus, not the
-             speed) - the speed is the swing's own, and it keeps climbing until the governor
-             catches it. */
+          /* THE COCK SPINS UP AND IT KEEPS SPINNING. The drive starts at the base rate and ramps to
+             the full one over WINDUP_SPIN seconds, so the longer the cock runs the more charge it
+             holds at the release; the release charge saturates at WINDUP_T. */
           k.windupT = (k.windupT || 0) + sdt;
           k.windCharge = clamp(k.windupT / SWING_FUN.WINDUP_T, 0, 1);
           if (!k.manualReel && !k.cling) {
@@ -6496,12 +6489,8 @@ function step(dt, time) {
             const pull = k.len * SWING_FUN.WINDUP_REEL * (0.5 + 0.5 * k.windCharge) * sdt;
             k.len = Math.max(wMin, k.len - pull);
           }
-          const spin = clamp(k.windupT / SWING_FUN.WINDUP_SPIN, 0, 1);
-          cockPump = SWING_FUN.WINDUP_PUMP + (SWING_FUN.WINDUP_PUMP_MAX - SWING_FUN.WINDUP_PUMP) * spin;
-          /* the cock is always in phase - it is the swing pumping itself, not a thumb guessing */
-          if (Math.abs(omega) > 0.05) arcDrag.dirX = Math.sign(omega);
         }
-        const rawSwipe = (Math.max(k.arcPump || 0, cockPump) > 1 ? (Math.max(k.arcPump || 0, cockPump) / 2200) * (arcDrag.dirX || 1) : 0)
+        const rawSwipe = ((k.arcPump || 0) > 1 ? ((k.arcPump || 0) / 2200) * (arcDrag.dirX || 1) : 0)
                        + (Math.abs(st2.x) > 0.10 ? st2.x * 0.85 : 0);
         const uAbs = clamp(Math.abs(rawSwipe), 0, SWING_FUN.U_ABS_MAX);
         /* 3b. THE SLIDER IS A POSITION, NOT A GESTURE. q is how far along the tube the thumb is,
@@ -9956,18 +9945,14 @@ function resetStickR() {
   const r = ctrl.r;
   r.id = null; r.gesture = 'idle'; r.x = 0; r.y = 0; r.mag = 0; r.canceled = false; r.travelled = false;
   ctrl.web.down = false;
-  /* THE KNOB STAYS WHERE THE AIM IS. Returning it to centre while the shot would still fly along
-     the last direction was the control lying about itself; the knob is the latched aim's handle. */
+  /* THE KNOB GOES HOME. It was left parked at the latched aim so the dial would stop lying about
+     where the next shot goes - but a dot that never returns to centre reads as a stuck control, not
+     as a memory, and the aim is already shown where it belongs: by the reticle on the wall. */
   if (stickREl) {
     stickREl.classList.remove('on');
     const k = stickREl.querySelector('i');
-    if (k) {
-      const a = r.aim;
-      if (a) { const m = r.rad * 0.72; k.style.transform = 'translate(' + (a.x * m).toFixed(1) + 'px,' + (a.y * m).toFixed(1) + 'px)'; }
-      else k.style.transform = '';
-    }
+    if (k) k.style.transform = '';
   }
-  if (dialREl) dialREl.classList.remove('st-cancel');
   dialCache.cancel = false;
 }
 
