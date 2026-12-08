@@ -193,6 +193,16 @@ WEBGL_RULES = [
         'extra steps.',
     ),
     (
+        'the touch pads are real buttons, hidden until a finger is used',
+        'body.touch #pads{display:flex}',
+        None,
+        'the pads carry the two verbs the keyboard already has - shoot or cut the web, and jump '
+        'or let go - and nothing else: the legs stay the AI\'s to drive, which is the point of '
+        'the rule above. They are buttons rather than drawn shapes because a 6px miss on a phone '
+        'is a missed jump, and the body.touch class is never set on a desktop, so no circles sit '
+        'over the shot there.',
+    ),
+    (
         'the keys drive the silk, not the legs',
         'if (!manualRelease()) keyboardHop();',
         'updateKeyboardIntent();',

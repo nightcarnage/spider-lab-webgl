@@ -71,6 +71,25 @@
        text-shadow:0 1px 2px rgba(0,0,0,.95)}
   #bar button:hover{background:rgba(20,44,38,.40);border-color:rgba(150,255,220,.8)}
   #bar button.on{background:rgba(34,84,68,.42);border-color:rgba(160,255,225,.9);color:#e6fff6}
+  /* TOUCH CONTROLS. Two pads bottom-right, shown only once a finger has actually been used - see
+     body.touch - so on a desktop they are not two circles parked over the shot. Real buttons with
+     real hit areas rather than drawn shapes, because a 6px miss on a phone is a missed jump, not a
+     slightly worse one. They carry the two verbs the build already has on the keyboard: fire or cut
+     the web (F and space), and jump or let go (space). The legs are still the AI's - that is the
+     contract the guard enforces - so there is deliberately no movement stick. */
+  #pads{position:fixed;right:calc(12px + env(safe-area-inset-right, 0px));
+        bottom:calc(16px + env(safe-area-inset-bottom, 0px));z-index:7;
+        display:none;gap:12px;align-items:flex-end;pointer-events:none}
+  body.touch #pads{display:flex}
+  #pads button{pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;
+       display:flex;align-items:center;justify-content:center;
+       width:64px;height:64px;border-radius:50%;padding:0;margin:0;
+       font:10px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.10em;color:#b6ffe8;
+       background:rgba(12,30,26,.34);border:1px solid rgba(110,240,196,.42);
+       backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+       text-shadow:0 1px 2px rgba(0,0,0,.95);box-shadow:0 0 14px rgba(60,220,170,.16)}
+  #pads button.down{background:rgba(34,84,68,.58);border-color:rgba(170,255,230,.95);transform:scale(.94)}
+  #pads #pad-jump{width:76px;height:76px}
   @media (max-width: 700px), (orientation: portrait) {
     #status{max-width:94vw;font-size:10px}
     #bar{padding:6px 8px;gap:7px}
@@ -89,6 +108,10 @@
   <button id="teachbtn" title="the whole sys MCU, taught: intro, 6 acts, 13 gated tests">teach</button>
   <button id="huntbtn" class="on" title="the ordinary spider AI: wander, hunt, stunt">hunt</button>
   <button id="cambtn" title="camera: switch to the near follow shot / the wide follow shot">follow</button>
+</div>
+<div id="pads">
+  <button id="pad-web" aria-label="shoot or cut a web">web</button>
+  <button id="pad-jump" aria-label="jump">jump</button>
 </div>
 <div id="err"></div>
 
@@ -7158,6 +7181,31 @@ if (dockTabEl) dockTabEl.addEventListener('click', (e) => { e.preventDefault(); 
 if (teachBtn) teachBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(false); else startLesson(); syncCamButtons(); });
 if (huntBtn) huntBtn.addEventListener('click', () => { setDock(false); if (lesson.active) lessonStop(true); showToast('hunting — the ordinary spider', 1.8); syncCamButtons(); });
 if (camBtn) camBtn.addEventListener('click', () => { setDock(false); wideMode = !wideMode; camZoomTarget = wideMode ? wideZoom : FOLLOW_ZOOM; if (!wideMode) camZoom = FOLLOW_ZOOM; syncCamButtons(); });
+
+/* ---- the two touch pads ----
+   Real buttons, not drawn discs, because a 6px miss on a phone is a missed jump rather than a
+   slightly worse one. Each one flashes on press so the tap is confirmed even when nothing visible
+   in the scene responds for a frame. */
+const padWeb = document.getElementById('pad-web'), padJump = document.getElementById('pad-jump');
+const padFlash = (el) => { el.classList.add('down'); setTimeout(() => el.classList.remove('down'), 130); };
+if (padWeb) padWeb.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  document.body.classList.add('touch');
+  padFlash(padWeb);
+  if (lesson.active) return;
+  /* ONE BUTTON, TWO VERBS, NO WRONG STATE. On a line it cuts the line; off a line it fires one.
+     Those are the only two things silk can do, so the button cannot be pressed at a bad moment. */
+  if (spider.mode === 'silk' && spider.silk) { manualRelease(); showToast('web cut', 1.1); }
+  else if (!manualFire()) showToast('no anchor in reach', 1.2);
+});
+if (padJump) padJump.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  document.body.classList.add('touch');
+  padFlash(padJump);
+  if (lesson.active) return;
+  /* the space bar, exactly: let go of a line, otherwise hop the way the stick is pointing */
+  if (!manualRelease()) keyboardHop();
+});
 /* NO POSE BUTTON. The repertoire is the character now: 37 poses, and which one he does is a
    property of his mood rather than of a button. Every trigger - the perch beat, the landing
    beat, the console hooks - goes through brainPickEmote(), so a pose on screen is always a
@@ -7240,6 +7288,11 @@ function zoomBy(f) {
 
 const touches = new Map();
 let pinch = null, tapTimer = 0, tapMoved = 0;
+
+/* COARSE POINTER, OR THE FIRST FINGER, WHICHEVER COMES FIRST. A touchscreen laptop reports a
+   fine pointer and then gets touched, so the media query alone would hide the pads on exactly the
+   machines that can use them. */
+if (window.matchMedia && matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
 
 function pinchDist() { const t = [...touches.values()]; return Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y); }
 function endTouch(e) { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; } }
@@ -7345,6 +7398,7 @@ function tapAt(x, y) {
 window.addEventListener('pointerdown', e => {
   if (e.target !== canvas) return;
   if (e.pointerType === 'touch') {
+    document.body.classList.add('touch');
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size === 2) { if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; } pinch = { d: Math.max(1, pinchDist()) }; return; }
     if (tapTimer) clearTimeout(tapTimer);
