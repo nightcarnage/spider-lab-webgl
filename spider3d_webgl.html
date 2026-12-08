@@ -1848,6 +1848,7 @@ const airRig = {
   move: null, dodge: null,
   star: { mix: 0, dir: 1, omega: 0 },
   starArmed: false,
+  landHint: null,
   glide: 0, t: 0
 };
 
@@ -2030,6 +2031,7 @@ function airIntegrate(dt, cmd) {
   const stuntU = clamp((airRig.t - AIR_CFG.GLIDE_AFTER * 0.55) / 0.30, 0, 1);
   airRig.glide = smooth(stuntU);
   if (airRig.glide > 0.5) w.p *= Math.exp(-2.2 * dt);
+  airRig.landHint = airSenseLanding();
 
   spider.fwd = V.copy(airRig.basis.f);
   spider.up = V.copy(airRig.basis.u);
@@ -2051,6 +2053,28 @@ function airTriggerDodge(stickX, stickY, spinDir) {
   airRig.dodge = { t: 0, pitchVel: airRig.w.p, rollVel: airRig.w.r, canceled: false };
   airRig.starArmed = false;      /* the star is a second press, not the same held button */
   spawnAirRing(spider.pos, airRig.basis.u);
+}
+
+/* WHERE IS HE ABOUT TO ARRIVE. A short lookahead along the velocity, so the legs can reach for a
+   card or the floor before he touches it - that reach is what makes the landing read as a catch
+   instead of a collision. It is an ANIMATION input only: it never moves the body or changes a
+   collision result. */
+function airSenseLanding() {
+  const look = V.add(spider.pos, V.mul(spider.vel, 0.14));
+  let best = null, bd = 300;
+  for (const n of graph.nodes) {
+    if (Math.abs(look.x - n.x) > n.w * 0.5 + bd) continue;
+    if (Math.abs(look.y - n.y) > n.h * 0.5 + bd) continue;
+    const hit = closestPointOnNode(n, look);
+    if (hit.dist < bd) { bd = hit.dist; best = { node: n, point: hit.point, normal: hit.normal, dist: hit.dist }; }
+  }
+  if (!best && spider.vel.y < -180 && (spider.pos.y - (FLOOR_Y + STAND)) < 320) {
+    best = {
+      node: null, point: { x: look.x, y: FLOOR_Y, z: look.z }, normal: { x: 0, y: 1, z: 0 },
+      dist: Math.max(0, spider.pos.y - (FLOOR_Y + STAND))
+    };
+  }
+  return best;
 }
 
 /* WHICH CARD IS HE FALLING NEXT TO. Used by the limb clearance while there is no card underfoot.
@@ -2107,10 +2131,25 @@ function airLegPose(leg, bb, bc, legScale, airTrail) {
 
   const phi = leg.phi + dPhi;
   const dir = V.norm(V.add(V.mul(bb.f, Math.cos(phi)), V.mul(bb.r, Math.sin(phi))));
-  const foot = V.sub(V.add(bc, V.add(V.mul(dir, spread), V.mul(bb.u, upOff))), V.mul(airTrail, 0.010));
+  let foot = V.sub(V.add(bc, V.add(V.mul(dir, spread), V.mul(bb.u, upOff))), V.mul(airTrail, 0.010));
+  /* REACH FOR THE LANDING. The legs on the side facing an approaching card or the floor start
+     reaching before contact, which is the difference between a catch and a collision. It is blended
+     so it can never fire everything at once, and the clearance pass still runs after it. */
+  const lh = airRig.landHint;
+  if (lh && airRig.star.mix < 0.4) {
+    const toSurf = V.sub(lh.point, bc);
+    const sLen = V.len(toSurf);
+    if (sLen > 1) {
+      const sDir = V.mul(toSurf, 1 / sLen);
+      const facing = V.dot(dir, sDir);
+      if (facing > -0.15) {
+        const reach = smooth(clamp(1 - lh.dist / 240, 0, 1)) * (1 - airRig.star.mix) * clamp(facing + 0.4, 0, 1);
+        if (reach > 0.02) foot = V.lerp(foot, V.add(lh.point, V.mul(bb.u, -4 * legScale)), reach * 0.5);
+      }
+    }
+  }
   return { foot, up: bb.u, poleUp };
 }
-
 /* ---- ACT: the launches ---- */
 function ctrlTakeBody() {
   spider.mode = 'jump';
@@ -2218,6 +2257,56 @@ function ctrlCutWeb(withBoost) {
   }
 }
 
+/* ---- THE SECOND PRESS IS A CLING ----
+   Jump is jump and cling. On the ground it launches; in the air the SAME button grabs, because an
+   airborne press can never be "jump again" - he is already in the air, that verb is spent. So the
+   second press asks the only question that still makes sense: get me onto that surface.
+   Two ranges, one verb. Close: a verified hop straight onto the card, which sticks on contact.
+   Far: shoot a line and reel in, which is the same move with a rope. Out of rope and out of cards,
+   it degrades to a dodge so the press is never dead in the hand. */
+function ctrlCling() {
+  const REACH = 2700;
+  const v = V.len(spider.vel) > 140 ? spider.vel : spider.fwd;
+  const vL = Math.hypot(v.x, v.y) || 1;
+  const fromNode = spider.jump ? spider.jump.fromNode : null;
+  let best = null, bd = 1e9;
+  let back = null, backD = 1e9;
+  for (const n of graph.nodes) {
+    if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + REACH) continue;
+    if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + REACH) continue;
+    const hit = closestPointOnNode(n, spider.pos);
+    if (hit.dist > REACH || hit.normal.z <= -0.45) continue;
+    const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
+    const d2 = Math.hypot(dx, dy) || 1;
+    /* CLOSER IS BETTER, AHEAD IS MUCH BETTER. Without the forward term the nearest card is almost
+       always the one he just left - it is 244 units behind him and nothing else is close - so the
+       cling put him straight back where he jumped from and read as a jump that never happened. */
+    const ahead = (dx * v.x + dy * v.y) / (d2 * vL);
+    const score = hit.dist - ahead * 700;
+    if (n === fromNode) { if (hit.dist < backD) { backD = hit.dist; back = n; } continue; }
+    if (score < bd) { bd = score; best = n; }
+  }
+  const target = best || back;
+  if (target) {
+    const plan = ctrlVerifyHop(spider.pos, target);
+    if (plan) {
+      ctrlLaunchToNode(target, plan, 'pounce');
+      spider.jump.cling = true;
+      ctrlLog('CLING', 'grabbed [' + target.id + ']' + (best ? '' : ' (only option)'));
+      return true;
+    }
+  }
+  /* nothing close: the same verb at rope range */
+  const far = ctrlPickWebNode({ x: v.x, y: v.y }, webReach())
+    || ctrlPickWebNode({ x: spider.fwd.x, y: spider.fwd.y }, webReach());
+  if (far && ctrlFireWeb(far)) {
+    if (spider.silk) spider.silk.cling = true;   /* the reel is forced, see ctrlReasonerTick */
+    ctrlLog('CLING', 'zipped to [' + far.id + ']');
+    return true;
+  }
+  return false;
+}
+
 /* ---- the jump, in every state it can be asked from ---- */
 function ctrlExecuteJump() {
   const stick = ctrlStickCombined();
@@ -2314,13 +2403,14 @@ function ctrlExecuteJump() {
     }
     if (!spider.jump.didDouble) {
       spider.jump.didDouble = true;
+      /* THE SECOND PRESS IS A CLING, ALWAYS. There is no such thing as jumping twice in the air -
+         the verb that is still available is "hold on to something", so that is what the button
+         does. See ctrlCling: a hop if a card is close, a zip if it is not, a dodge if there is
+         nothing at all to grab. */
+      if (ctrlCling()) return true;
       spider.jump.style = 'pounce'; spider.jump.t = 0; spider.jump.airDur = 0.50;
-      /* A DODGE, NOT A BOOST. The second jump was a flat shove with no direction at all. It is now
-         Rocket League's directional flip, which keeps the verb - you still get exactly one extra
-         jump - and makes it expressive, because the stick chooses the axis. A neutral stick is a
-         front flip, pulling back is a backflip, and left/right is a barrel-rolled side flip. */
       airTriggerDodge(stick.x, stick.y, airRig.star.dir);
-      ctrlLog('DODGE', 'dodge (' + stick.x.toFixed(1) + ', ' + stick.y.toFixed(1) + ') ' + (airRig.move || ''));
+      ctrlLog('DODGE', 'nothing to cling to — dodge');
       return true;
     }
   }
@@ -2354,7 +2444,10 @@ function ctrlReasonerTick(dt) {
      sets manualReel, letting go cannot leave the rope doing something he did not ask for. */
   if (spider.mode === 'silk' && spider.silk && spider.silk.manual) {
     const k = spider.silk;
-    if (ctrl.web.down && k.shotHold) {
+    if (k.cling) {
+      /* a cling owns its reel - nobody is holding the pad, so the hold state machine is bypassed */
+      k.manualReel = true;
+    } else if (ctrl.web.down && k.shotHold) {
       k.holdT = (k.holdT || 0) + dt;
       k.manualReel = k.holdT > CTRL_CFG.WEB_REEL_HOLD;
     } else {
@@ -5017,6 +5110,20 @@ function step(dt, time) {
             }
           }
           if (landed) break;
+        }
+        /* HOLD THE BUTTON, JUMP HIGHER. The threshold was computed from ctrl.jump.holdT at the
+           instant of the press - and the pad handler zeroes that on the way in, so the super jump
+           was unreachable on every input device. It is a boost DURING the launch instead: keep
+           holding through the first quarter second and he gets a second push upward, which reads
+           as a charged jump and cannot be misread as a different move. */
+        if (j.freeAir && !j.holdBoost && ctrl.jump.down && ctrl.jump.holdT > 0.16 && j.t < 0.30) {
+          j.holdBoost = true;
+          spider.vel.y += (j.lane === 'freefall' ? 360 : 560);
+          if (j.lane === 'freefall') spider.vel.z += 180;
+          j.style = j.lane === 'freefall' ? 'starfish' : 'pounce';
+          if (airRig.active) airRig.w.p += 1.4;
+          spawnAirRing(spider.pos, spider.up);
+          ctrlLog('SUPER_JUMP', 'charged jump');
         }
         /* THE SCENE PUSH DOES NOT APPLY TO A HAND-FLOWN LEAP. resolveSceneCollision resolves
            overlaps along depth, which on a jump that is deliberately hugging the wall plane
