@@ -1475,7 +1475,7 @@ const MOOD_POSES = {
   lazy:    ['sulk', 'shiver', 'moonwalk', 'situp', 'groom', 'yarn', 'floss', 'sulk', 'shiver'],
   hungry:  ['threat', 'pluck', 'yarn', 'shuffle', 'floss', 'groom', 'drummer', 'faketrip', 'threat']
 };
-const brain = { mood: 'curious', moodUntil: 0, intent: 'getting his bearings', intentAt: 0, stuntAt: -99, lastStunt: '', lastEmote: '', beats: [], weights: null, recentTargets: [], recentRoutes: [], routeLog: [], lastRouteKind: '' };
+const brain = { mood: 'curious', moodUntil: 0, intent: 'getting his bearings', intentAt: 0, stuntAt: -99, lastStunt: '', lastEmote: '', beats: [], weights: null, recentTargets: [], recentRoutes: [], routeLog: [], lastRouteKind: '', emoteDeck: null };
 
 /* THE SAME MOOD SHOULD NOT PLAY OUT THE SAME WAY TWICE: each mood instance gets its
    own jittered temperament, so 'curious' leans toward travel one moment and toward
@@ -1526,28 +1526,37 @@ function brainPickTarget(fromNode) {
   return pickNextNode(fromNode);
 }
 
+/* EVERY POSE IS AVAILABLE TO THE AI, AND NOTHING STARVES.
+   Two things kept most of the repertoire out of normal play:
+     - THE SURFACE FILTER. Poses marked `face: 'flat'` were dropped from the pool whenever his up
+       was not near vertical - and he spends his life on card FRONTS. Measured on a front face, a
+       showoff mood could reach five poses and not one dance; the same mood on a card top reached
+       twenty-two. The filter is not needed: playEmote's own staging walks him to the top of the
+       card and stands him upright before the pose starts, so a flat pose plays from anywhere.
+     - THE MOOD AS A GATE. Anything a mood did not name was unreachable for as long as that mood
+       lasted, up to 44 seconds. It is a WEIGHT now: the picker deals from a deck of ALL of them,
+       ordered by the mood.
+   The deck also means every pose is played once per cycle. A uniform roll over 37 leaves a given
+   dance at 1-in-37 per emote, and a weighted bag can go a whole run without touching half the
+   sheet - which is what "I never see the crab rave" actually was. */
 function brainPickEmote(node) {
-  const flat = Math.abs((spider.up && spider.up.y) || 0) > 0.8;
-  const pool = EMOTES.filter(e => (e.face === 'flat' ? flat : true));
-  if (!pool.length) return EMOTES[0].id;
-  /* MOOD FIRST, THEN VARIETY. A uniform pick out of 37 is a lottery: he sulks while showing off
-     and does a full twist while sulking. These lists are the character sheet, and they are
-     WEIGHTS, not gates - anything not listed is still reachable through the fallback, and a
-     pose listed twice is simply twice as likely. If the mood owns nothing playable on this
-     surface, the whole pool is used, so a mood can never leave him with nothing to do. */
   const wanted = MOOD_POSES[brain.mood] || [];
-  const preferred = pool.filter(e => wanted.indexOf(e.id) >= 0);
-  const bag = [];
-  for (const e of (preferred.length ? preferred : pool)) {
-    let n = 0;
-    for (const id of wanted) if (id === e.id) n++;
-    for (let i = 0; i < Math.max(1, n); i++) bag.push(e);
+  if (!brain.emoteDeck || !brain.emoteDeck.length) {
+    /* WEIGHTED DEAL WITHOUT REPLACEMENT. Sorting by random/weight puts the mood's poses at the
+       front on average while still leaving every pose in the deck exactly once, so a mood biases
+       the ORDER and never the membership. */
+    const deck = EMOTES.map(e => {
+      let n = 0;
+      for (const w of wanted) if (w === e.id) n++;
+      return { id: e.id, key: Math.random() / (0.34 + n) };
+    });
+    deck.sort((a, b) => a.key - b.key);
+    /* never open a cycle with the pose that just finished the last one */
+    brain.emoteDeck = deck.map(d => d.id).filter(id => id !== brain.lastEmote);
   }
-  const fresh = bag.filter(e => e.id !== brain.lastEmote);
-  const list = fresh.length ? fresh : bag;
-  const pick = list[(Math.random() * list.length) | 0];
-  brain.lastEmote = pick.id;
-  return pick.id;
+  const id = brain.emoteDeck.shift() || EMOTES[0].id;
+  brain.lastEmote = id;
+  return id;
 }
 
 /* ---------------- ROUTE COOLNESS ----------------
@@ -1680,7 +1689,12 @@ function brainRunNextBeat() {
 
 function brainOnLand(node, stomp) {
   if (brain.beats.length) return;
-  if (stomp) { brainQueueBeats(['emote:victory']); return; }
+  /* A STOMP IS A FINISH, AND IT USED TO ALWAYS BE THE SAME FINISH. `emote:victory` was queued by
+     literal id on every stomp landing, so a stomping route posed the same thing over and over -
+     measured: four victories in two minutes while the rest of the sheet never came up - because
+     this path never consulted the picker at all. The deck decides now: a big landing can celebrate
+     with any of the poses, and victory still comes up once a cycle like everything else. */
+  if (stomp) { brainQueueBeats(['emote:' + brainPickEmote(node)]); return; }
   if (brain.mood === 'showoff' && Math.random() < 0.45) brainQueueBeats(['emote:' + brainPickEmote(node)]);
   else if (brain.mood === 'curious' && Math.random() < 0.18) { const t = brainPickTarget(node); if (t) brainQueueBeats(['travel:' + t.id], 1.2); }
 }
