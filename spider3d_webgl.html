@@ -96,8 +96,78 @@
      RIGHT stick, so aiming the web and pressing web were the same thumb - you could point at a
      card or you could fire, never both. Now the LEFT thumb owns movement and the web (the pad is
      up and out from the left stick) and the RIGHT thumb owns aim and the jump. */
-  #pad-web{left:calc(22px + env(safe-area-inset-left,0px));
-           bottom:calc(134px + env(safe-area-inset-bottom,0px))}
+  /* ---- THE LEFT DIAL: ONE RADIAL CONTROL, NOT A STICK PLUS A BUTTON ----
+     The ring is the steer, the web pill sits at ten o'clock inside the same reach, and the arc
+     under the ring reads the swing. The arrows in the concept art were DEMO: nothing is drawn in
+     the dial except the web aim, and that one only exists while there is a card to aim at, so an
+     arrow on screen always points at something the pad would actually shoot. */
+  #dial-l{position:fixed;z-index:7;pointer-events:none;
+          left:calc(10px + env(safe-area-inset-left,0px));
+          bottom:calc(6px + env(safe-area-inset-bottom,0px));
+          width:176px;height:176px;touch-action:none}
+  #dial-l .ring{position:absolute;inset:0;border-radius:50%;pointer-events:none}
+  #dial-ticks{background:repeating-conic-gradient(from -90deg,
+      rgba(120,240,205,.38) 0deg 1.1deg, transparent 1.1deg 7.5deg);
+      -webkit-mask:radial-gradient(closest-side, transparent 0 66%, #000 66.5% 78%, transparent 78.5%);
+              mask:radial-gradient(closest-side, transparent 0 66%, #000 66.5% 78%, transparent 78.5%)}
+  #dial-rings{background:
+      radial-gradient(closest-side, transparent 0 58%, rgba(110,240,196,.26) 58.5% 59.8%, transparent 60.5%),
+      radial-gradient(closest-side, transparent 0 76%, rgba(110,240,196,.18) 76.5% 78%, transparent 78.5%)}
+  #dial-core{background:radial-gradient(closest-side,
+      rgba(150,255,220,.42) 0 12%, rgba(60,220,170,.14) 13% 21%, transparent 22%);
+      box-shadow:0 0 22px rgba(60,220,170,.16)}
+  #dial-core::after{content:'';position:absolute;left:50%;top:50%;width:36px;height:36px;
+      margin:-18px 0 0 -18px;border-radius:50%;border:1.5px solid rgba(150,255,220,.62);
+      box-shadow:0 0 14px rgba(80,240,190,.45) inset}
+  #dial-chev{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);
+      font:700 14px ui-monospace,SFMono-Regular,Consolas,monospace;line-height:1;
+      color:rgba(130,255,215,.50);pointer-events:none}
+  #dial-l svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+  /* THE ONLY ARROW. Off unless ctrl.reasoner.webNode resolved a card this frame. */
+  #aim-arrow{opacity:0;transition:opacity .14s}
+  #aim-arrow.on{opacity:1}
+  #aim-arrow line{stroke:rgba(150,255,225,.55);stroke-width:2.2;stroke-linecap:round}
+  #aim-arrow path{fill:rgba(160,255,230,.92);stroke:rgba(210,255,240,.85);stroke-width:.7}
+  #arc-track{fill:none;stroke:rgba(120,220,200,.24);stroke-width:6;stroke-linecap:round}
+  #arc-fill{fill:none;stroke:#54e6bd;stroke-width:6;stroke-linecap:round;stroke-dasharray:0 400}
+  #arc-perfect{fill:rgba(255,209,102,.85)}
+  #arc-puck{fill:#a8ffe4}
+  /* the label rides the track itself, so it reads as part of the instrument and disappears with it */
+  #arc-label{fill:rgba(160,255,228,.62);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+      font-weight:600;text-transform:lowercase}
+  #swing-arc{opacity:0;transition:opacity .16s}
+  #swing-arc.live{opacity:1}
+  #swing-arc.perfect #arc-fill{stroke:#ffd166}
+  #swing-arc.perfect #arc-puck{fill:#fff0c2}
+  /* the input surface is the whole face of the dial */
+  #dial-l #stick-l{position:absolute;inset:0;width:auto;height:auto;margin:0;
+      border:0;background:none;border-radius:50%}
+  #dial-l #stick-l i{width:26px;height:26px;margin:-13px 0 0 -13px;
+      background:radial-gradient(closest-side,#dbfff3,rgba(120,255,215,.55));
+      box-shadow:0 0 16px rgba(90,240,190,.7)}
+  /* THE WEB PILL, AT TEN O'CLOCK INSIDE THE DIAL'S OWN REACH. Same element, same handlers - it is
+     the thumb's distance that changed, not the verb. It has to sit ABOVE the dial's own input
+     surface (the stick is z 7), or a real tap lands on the stick and only a synthetic one lands
+     on the button. */
+  #pad-web{position:absolute;z-index:9;left:4px;top:12px;
+      display:flex;align-items:center;justify-content:center;gap:6px;
+      width:94px;height:34px;border-radius:17px;padding:0 6px 0 10px;margin:0;
+      font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.12em;
+      color:#c9ffee;background:rgba(10,34,30,.55);border:1.5px solid rgba(120,240,205,.55);
+      backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+      box-shadow:0 0 16px rgba(60,220,170,.18);cursor:pointer;
+      /* the dial is pointer-events:none so its decorations cannot eat a steer; the pill has to opt
+         back in or it is decorative - which a real click proved and a synthetic one could not. */
+      pointer-events:auto;
+      -webkit-user-select:none;user-select:none;text-shadow:0 1px 2px rgba(0,0,0,.95)}
+  #pad-web::before{content:'';width:16px;height:16px;border-radius:50%;flex:0 0 auto;
+      border:1px solid rgba(150,255,225,.65);
+      background:
+        linear-gradient(45deg, transparent 46%, rgba(150,255,225,.6) 46% 54%, transparent 54%),
+        linear-gradient(-45deg, transparent 46%, rgba(150,255,225,.6) 46% 54%, transparent 54%),
+        linear-gradient(0deg, transparent 47%, rgba(150,255,225,.45) 47% 53%, transparent 53%)}
+  #pad-web.down{background:rgba(34,84,68,.78);border-color:rgba(190,255,235,.98);
+      box-shadow:0 0 22px rgba(90,240,200,.42)}
   #pad-jump{right:calc(22px + env(safe-area-inset-right,0px));
             bottom:calc(134px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
@@ -115,8 +185,6 @@
   .stick i{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px 0 0 -16px;
            border-radius:50%;background:rgba(150,255,220,.62);pointer-events:none;
            box-shadow:0 0 12px rgba(60,220,170,.35)}
-  #stick-l{left:calc(18px + env(safe-area-inset-left,0px));
-           bottom:calc(22px + env(safe-area-inset-bottom,0px))}
   #stick-r{right:calc(18px + env(safe-area-inset-right,0px));
            bottom:calc(22px + env(safe-area-inset-bottom,0px))}
   @media (max-width: 700px), (orientation: portrait) {
@@ -138,9 +206,28 @@
   <button id="huntbtn" class="on" title="the ordinary spider AI: wander, hunt, stunt">hunt</button>
   <button id="cambtn" title="camera: switch to the near follow shot / the wide follow shot">follow</button>
 </div>
-<button id="pad-web" class="pad" aria-label="shoot, cut or reel a web">web</button>
+<div id="dial-l">
+  <div class="ring" id="dial-rings"></div>
+  <div class="ring" id="dial-ticks"></div>
+  <div class="ring" id="dial-core"></div>
+  <div id="dial-chev">⌄</div>
+  <svg id="swing-arc" viewBox="0 0 176 176" aria-hidden="true">
+    <path id="arc-track" d="M 20.5 127 C 20.5 178, 155.5 178, 155.5 127"/>
+    <path id="arc-fill" d="M 20.5 127 C 20.5 178, 155.5 178, 155.5 127"/>
+    <circle id="arc-perfect" r="2.6" cx="20.5" cy="127"/>
+    <text id="arc-label" font-size="9" letter-spacing="2.4"><textPath href="#arc-track" startOffset="6%">swing</textPath></text>
+    <circle id="arc-puck" r="6.5" cx="20.5" cy="127"/>
+  </svg>
+  <svg viewBox="0 0 176 176" aria-hidden="true">
+    <g id="aim-arrow">
+      <line x1="96" y1="88" x2="140" y2="88"/>
+      <path d="M 140 83.6 L 151 88 L 140 92.4 Z"/>
+    </g>
+  </svg>
+  <div id="stick-l" class="stick"><i></i></div>
+  <button id="pad-web" aria-label="shoot, cut or reel a web">web</button>
+</div>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
-<div id="stick-l" class="stick"><i></i></div>
 <div id="stick-r" class="stick"><i></i></div>
 <div id="err"></div>
 
@@ -4485,6 +4572,7 @@ function step(dt, time) {
      align*align. */
   ctrlReasonerTick(dt);
   landingRollTick(dt);
+  dialTick();
   /* SLOW-MO HAS AN OWNER. Only the aim legitimately holds the sim below 1x, and only while a
      stick is actually held; every other thing that sets timeScale (the sunburst, the neo, an
      emote) clears it on the way out. Nothing enforced that, so a state that forgot to clear it
@@ -8931,7 +9019,7 @@ let pinch = null, tapTimer = 0, tapMoved = 0;
 function bindThumbStick(el, st) {
   if (!el) return;
   const knob = el.querySelector('i');
-  const R = 36;
+  let R = 36;
   const move = (cx, cy) => {
     const dx = cx - st.ox, dy = cy - st.oy, d = Math.hypot(dx, dy) || 1;
     st.mag = clamp(d / R, 0, 1);
@@ -8948,6 +9036,10 @@ function bindThumbStick(el, st) {
        pad, and a browser that refuses it must not take the handler down with it */
     try { el.setPointerCapture(e.pointerId); } catch (err) { }
     const r = el.getBoundingClientRect();
+    /* THE THROW FOLLOWS THE CONTROL. A 96px stick keeps its old 36px throw exactly; the 176px dial
+       gets a 52px one, so the same thumb travel buys the same stick value and nothing downstream
+       has to know the control got bigger. */
+    R = Math.max(36, Math.min(r.width, r.height) * 0.30);
     st.id = e.pointerId;
     st.ox = r.left + r.width * 0.5;
     st.oy = r.top + r.height * 0.5;
@@ -8974,6 +9066,88 @@ const elWeb = document.getElementById('pad-web');
 const elJump = document.getElementById('pad-jump');
 bindThumbStick(document.getElementById('stick-l'), ctrl.l);
 bindThumbStick(document.getElementById('stick-r'), ctrl.r);
+
+/* ---- THE DIAL: ONE ARROW, AND ONLY WHEN IT MEANS SOMETHING ----
+   The concept art had arrows fanning out of the dial; they were demo. The only arrow the real
+   control draws is the web aim, and it is driven by ctrl.reasoner.webNode - the exact node the
+   pad would fire at - so an arrow on screen is a promise the button can keep. With no target, or
+   with a line already out, there is no arrow at all.
+
+   The arc is the other half of the instrument: it fills with how FLAT the swing is, because a
+   flat swing at the bottom of the arc is the release that throws (AIR_CFG.PERFECT_HORIZ) and it
+   turns gold when the fling is at its best. That is the one number a swinger needs and cannot see
+   from the body. */
+const dialEl = document.getElementById('dial-l');
+const aimArrow = document.getElementById('aim-arrow');
+const swingArc = document.getElementById('swing-arc');
+const arcFill = document.getElementById('arc-fill');
+const arcPuck = document.getElementById('arc-puck');
+const arcTrack = document.getElementById('arc-track');
+const arcPerfect = document.getElementById('arc-perfect');
+/* THE GAUGE FOLLOWS THE DRAWN PATH. Sampling the path is exact where the trigonometry was
+   approximate: an A-command with both ends below the centre has two circles that satisfy it and
+   the renderer picked the one that arcs over the TOP of the dial, so the puck was reading a curve
+   nobody could see. getPointAtLength cannot disagree with what is drawn. */
+const ARC_LEN = (() => { try { return arcTrack ? arcTrack.getTotalLength() : 163; } catch (e) { return 163; } })();
+function arcAt(q) {
+  try { const p = arcTrack.getPointAtLength(ARC_LEN * clamp(q, 0, 1)); return { x: p.x, y: p.y }; }
+  catch (e) { return { x: 20.5 + 135 * clamp(q, 0, 1), y: 127 }; }
+}
+if (arcPerfect) {
+  const pf = arcAt(AIR_CFG.PERFECT_HORIZ);
+  arcPerfect.setAttribute('cx', pf.x.toFixed(1));
+  arcPerfect.setAttribute('cy', pf.y.toFixed(1));
+}
+const dialCache = { ang: null, q: -1, live: null };
+function dialTick() {
+  if (!dialEl) return;
+  const live = spider.mode === 'silk' && spider.silk && !webReleased(spider.silk);
+  /* 1. THE AIM ARROW. In dial space, so it is the direction from him to the card on screen. */
+  if (aimArrow) {
+    let ang = null;
+    const node = live ? null : ctrl.reasoner.webNode;
+    if (node) {
+      const cam2 = pickCamera();
+      const me = cam2.proj({ x: spider.pos.x, y: spider.pos.y, z: spider.pos.z });
+      const tgt = cam2.proj({ x: node.x + (node.ox || 0), y: node.y + (node.oy || 0), z: WALL_Z });
+      if (me && tgt && Math.hypot(tgt.x - me.x, tgt.y - me.y) > 6) {
+        ang = Math.atan2(tgt.y - me.y, tgt.x - me.x) * 180 / Math.PI;
+      }
+    }
+    if (ang !== dialCache.ang) {
+      dialCache.ang = ang;
+      aimArrow.classList.toggle('on', ang !== null);
+      if (ang !== null) aimArrow.setAttribute('transform', 'rotate(' + ang.toFixed(1) + ' 88 88)');
+    }
+  }
+  /* 2. THE SWING ARC. Rope out and it appears; let go and it fades - no other state. */
+  if (swingArc) {
+    let q = 0;
+    if (live) {
+      const k = spider.silk;
+      const vx = k.vxReal !== undefined ? k.vxReal : spider.vel.x;
+      const vy = k.vyReal !== undefined ? k.vyReal : spider.vel.y;
+      q = clamp(Math.abs(vx) / (Math.hypot(vx, vy) || 1), 0, 1);
+    }
+    if (live !== dialCache.live) {
+      dialCache.live = live;
+      swingArc.classList.toggle('live', !!live);
+    }
+    if (live) {
+      const step = Math.round(q * 60) / 60;      /* the gauge does not need sub-pixel updates */
+      if (step !== dialCache.q) {
+        dialCache.q = step;
+        if (arcFill) arcFill.setAttribute('stroke-dasharray', (ARC_LEN * step).toFixed(1) + ' 999');
+        if (arcPuck) {
+          const pt = arcAt(step);
+          arcPuck.setAttribute('cx', pt.x.toFixed(1));
+          arcPuck.setAttribute('cy', pt.y.toFixed(1));
+        }
+        swingArc.classList.toggle('perfect', step >= AIR_CFG.PERFECT_HORIZ);
+      }
+    }
+  }
+}
 
 if (elWeb) {
   elWeb.addEventListener('pointerdown', (e) => {

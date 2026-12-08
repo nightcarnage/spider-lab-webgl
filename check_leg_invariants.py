@@ -360,9 +360,11 @@ WEBGL_RULES = [
     ),
     (
         'the web pad is opposite the stick that aims',
-        '#pad-web{left:calc(22px + env(safe-area-inset-left,0px));',
-        '#pad-web{right:calc(16px + env(safe-area-inset-right,0px));',
-        'web used to sit above the RIGHT stick, so aiming and firing were the same thumb.',
+        '#dial-l{position:fixed;z-index:7;pointer-events:none;',
+        '#dial-l{position:fixed;z-index:7;pointer-events:none;\n          right:calc(10px',
+        'web used to sit above the RIGHT stick, so aiming and firing were the same thumb. It now '
+        'rides the LEFT dial, which is the corner the movement thumb owns - if the dial ever moves '
+        'to the right half, the whole layout is back to one thumb doing both jobs.',
     ),
     (
         'a clicked goal is planned as a whole path, not one hop',
