@@ -32,10 +32,12 @@
                       background:rgba(150,255,220,.60);box-shadow:0 0 8px rgba(60,220,170,.40);
                       font-size:0;line-height:0;overflow:hidden;letter-spacing:0;opacity:1}
   #dock.open #status{pointer-events:auto;cursor:pointer}
-  #status{max-width:min(1100px, 94vw);text-align:center;
-          font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
-          color:#8fffd9;background:rgba(6,14,16,.40);border:1px solid rgba(110,240,196,.24);
-          padding:5px 12px;border-radius:6px;pointer-events:none;letter-spacing:.05em;
+  /* the strip: 10px type, 2px of padding, and a .22 plate. It is a status line, not a panel -
+     every pixel of height it holds is a pixel of scene it takes. */
+  #status{max-width:min(780px, 90vw);text-align:center;
+          font:10px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;
+          color:#8fffd9;background:rgba(6,14,16,.22);border:1px solid rgba(110,240,196,.16);
+          padding:2px 9px;border-radius:5px;pointer-events:none;letter-spacing:.03em;
           backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
           /* the panel is glass now, so the TEXT carries its own contrast - a shadow costs no
              opacity and keeps the line readable when a bright card label passes behind it */
@@ -44,9 +46,9 @@
   #status.closed{display:none}
   /* the tab IS the dock affordance: a small line with an arrow that says which way it moves.
      It has to be findable on a phone over a black scene, so it is brighter than the chip. */
-  #docktab{pointer-events:auto;margin-top:3px;font:10px/1 ui-monospace,SFMono-Regular,Consolas,monospace;
-           color:#b6ffe8;background:rgba(10,26,24,.40);border:1px solid rgba(125,255,207,.55);
-           border-radius:999px;padding:4px 22px;cursor:pointer;letter-spacing:.16em;opacity:.95;
+  #docktab{pointer-events:auto;margin-top:2px;font:9px/1 ui-monospace,SFMono-Regular,Consolas,monospace;
+           color:#b6ffe8;background:rgba(10,26,24,.30);border:1px solid rgba(125,255,207,.40);
+           border-radius:999px;padding:3px 16px;cursor:pointer;letter-spacing:.14em;opacity:.9;
            backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
            text-shadow:0 1px 2px rgba(0,0,0,.95);
            box-shadow:0 0 12px rgba(60,220,170,.18)}
