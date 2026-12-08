@@ -1116,19 +1116,17 @@ const HAT = { R: 31, BR: 64, H: 80 };
 const cane = { on: false, A: { x: 0, y: 0, z: 0 }, B: { x: 0, y: 0, z: 0 }, spin: 0 };
 const hat = {
   state: 'off', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
-  u: { x: 0, y: 1, z: 0 }, f: { x: 0, y: 0, z: 1 }, ang: 0, angVel: 0, life: 0, tip: 0
+  u: { x: 0, y: 1, z: 0 }, f: { x: 0, y: 0, z: 1 }, ang: 0, angVel: 0, life: 0, tip: 0, flourish: 0
 };
 
 function hatAnchorWorld() {
-  const bb = bodyBasis(), bc = bodyCenter();
-  /* ON HIS BACK, ALONG HIS OWN UP. This used to add (0,40,0), a world-vertical
-     offset: it only sat on his back while he was the right way up, so once he
-     latched onto a side face or hung under a card the anchor stayed in the air
-     behind him while he turned underneath it. */
-  return V.add(V.add(bc, V.mul(bb.f, 20 * SP_S)), V.mul(bb.u, 40 * SP_S));
+  /* THE SEAT ON THE SKULL, not a fixed offset up his back. At pitch 0 hatPoseWorld reduces to the
+     old resting placement (bc + f*22 + u*37); as he pitches upright the mount slides forward onto
+     the crown, which is what keeps the hat on his head instead of hanging 40 units behind it. */
+  return hatPoseWorld().pos;
 }
 function hatWear() {
-  hat.state = 'worn'; hat.tip = 0; hat.ang = 0; hat.angVel = 0;
+  hat.state = 'worn'; hat.tip = 0; hat.flourish = 0; hat.ang = 0; hat.angVel = 0;
   hat.u = { x: 0, y: 1, z: 0 }; hat.f = { x: 0, y: 0, z: 1 };
 }
 function hatThrow() {
@@ -1421,6 +1419,7 @@ function playEmote(id, announce = false, afterFace = false) {
   }
   spider.emote = { id: def.id, label: def.label, stage: 'climb', t: 0, dur: def.dur, sparked: false, baseFwd: { x: 0, y: 0, z: 1 } };
   cane.on = false;                 /* every number starts without the cane; the cakewalk brings it out */
+  spider.emoteKnee = null;         /* and every number starts with the rig's own knee poles */
   spider.speed = 0; spider.perchAction = 'munch';
   if (announce) showToast('oracle emote: ' + def.label);
   return true;
@@ -5732,7 +5731,18 @@ function step(dt, time) {
         wantEmotePitch = (Math.PI * 0.5 * stand) - 0.55 * bow;
         wantEmoteRoll = Math.sin(beat * Math.PI) * 0.07 * stand;
         wantButtYaw = Math.sin(beat * Math.PI) * BUTT_YAW_ROM * 0.8 * stand;
-        hopU = ((30 + 10 * accent) * stand) * SP_S;
+        /* THE PELVIS HAS TO CARRY HIM. With the body pitched vertical the abdomen hangs -78 * SP_S
+           along his own axis, so standing at the old foot height would drive the spinneret through
+           the card (measured at -29 units). The hip is put where two legs can actually hold him -
+           about 0.62 of the leg reach - and then he sinks into a plie on every downbeat, which is
+           where the bounce in a cakewalk comes from. */
+        const hipStand = REACH * 0.62;
+        const plie = 26 * Math.pow(Math.abs(Math.sin(beat * Math.PI)), 1.55) * accent;
+        hopU = ((hipStand - STAND) * stand) * SP_S - plie * SP_S * stand;
+        /* weight over the stance foot before the other lifts, so the step reads as carried rather
+           than slid - tanh so he dwells over each foot instead of sailing through the middle */
+        hopR = -54 * Math.tanh(2.1 * Math.sin(beat * Math.PI)) * stand * SP_S;
+        spider.landSquash = plie * 0.5 * SP_S;
         wantJaw = 0.16 + 0.34 * accent;
         /* TURN SIDE-ON. The staging already pointed him at the camera; a cakewalk is played in
            profile, so the flat facing is rotated onto the lateral axis of the view. */
@@ -5779,6 +5789,15 @@ function step(dt, time) {
         }
         cane.A = grip; cane.B = tipPt; cane.on = true;
         cane.spin += dt * 5.5;
+        /* KNEE POLES, IN STAGE SPACE. The rig's own pole is dorsal - fine while he is flat, wrong
+           the moment he stands - so the two stance legs get a pole along the kick direction (knees
+           bulge forward, like a frog) and the six arms get one out to their own side (elbows flare
+           away from the face). Built from imgR/travel/surfU, which are re-derived every frame, so the
+           pole cannot go stale between the tick and the draw. */
+        const kneeLegs = V.norm(V.add(V.mul(travel, 0.92), V.add(V.mul(imgR, 0.24), V.mul(surfU, 0.30))));
+        const kneeArmsL = V.norm(V.add(V.mul(imgR, -0.74), V.add(V.mul(travel, -0.30), V.mul(surfU, -0.50))));
+        const kneeArmsR = V.norm(V.add(V.mul(imgR, 0.74), V.add(V.mul(travel, -0.30), V.mul(surfU, -0.50))));
+        spider.emoteKnee = (leg) => (leg.k === 3 ? kneeLegs : (leg.side > 0 ? kneeArmsR : kneeArmsL));
       }
       else if (em.id === 'faketrip') {
         /* DRAMATIC FAKE-OUT: trips onto his back, twitches dead-bug style, kips up smugly. */
@@ -6114,6 +6133,10 @@ function step(dt, time) {
         if (em.usedSpin) { spider.spinAngle = 0; spider.spinAxis = null; }
         if (em.pose) delete em.pose; delete em.footLocal; seatAllFeet();
         cane.on = false;          /* the props come off with the costume that wore them */
+        spider.emoteKnee = null;
+        /* and the hat comes off with them - left 'worn' he would keep wearing a top hat for the
+           rest of the session, over every wall and every card */
+        if (hat.state === 'worn' || hat.state === 'tipped') { hat.state = 'off'; hat.tip = 0; hat.flourish = 0; }
       }
     }
   }
@@ -8012,37 +8035,75 @@ function addMandibles3(bb, bc) {
   }
 }
 
+/* ============================ THE HAT IS BOUND TO THE SKULL ============================
+   The hat used to be anchored on his DORSAL spine (bc + bb.u * 40) and oriented along bb.u. That
+   is correct for a spider on all fours and wrong the moment he stands up: pitching the body to
+   vertical sends bb.u straight out BEHIND him, so the anchor went 40 units off his back into open
+   air and the crown of the hat stuck out horizontally like a weathervane. It was also "fixed" for
+   one number by pinning the hat to world up, which is not a binding either - it stops tracking his
+   head the moment he rolls.
+
+   The head is a DOME and the hat is seated on it. The mount slides from the dorsal spine toward the
+   crown as the body pitches (alpha), and the whole thing is a rotation of (bb.f, bb.u) about bb.r,
+   so it is continuous in pitch and inherits yaw and roll for free:
+
+     alpha = clamp(pitch - jaunt * upMix)
+     n = cos(alpha) * bb.u + sin(alpha) * bb.f        the mount normal, in body space
+     f = cos(alpha) * bb.f - sin(alpha) * bb.u        the brim's forward, kept orthogonal
+     seat = headC + domeR * n
+
+   The jaunt term is why alpha lags the pitch: a vaudeville hat sits 19.5 degrees back off the brow,
+   not on the brow. At pitch 0 this reduces exactly to the old resting placement, so nothing about a
+   hat worn on all fours changes. ------------------------------------------------------------ */
+const HAT_BIND = {
+  headOffF: 22,   /* prosoma centre, forward of the body centre, in SP_S units */
+  headOffU: 8,    /* and dorsal from it */
+  domeR: 29,      /* skull radius, less the seat recess, so the brim hugs the carapace */
+  jaunt: 0.34,    /* ~19.5 deg of back-of-the-head tilt once he is upright */
+  cock: -0.13     /* a slight jaunty side roll to his left */
+};
+function hatPoseWorld() {
+  const bb = bodyBasis(), bc = bodyCenter(), s = SP_S;
+  const pitch = Math.max(0, spider.emotePitch || 0);
+  const upMix = smooth(clamp(pitch / 0.65, 0, 1));
+  const alpha = clamp(pitch - HAT_BIND.jaunt * upMix, 0, Math.PI * 0.46);
+  const ca = Math.cos(alpha), sa = Math.sin(alpha);
+  let u = V.norm(V.add(V.mul(bb.u, ca), V.mul(bb.f, sa)));
+  let f = V.norm(V.sub(V.mul(bb.f, ca), V.mul(bb.u, sa)));
+  let r = V.norm(V.cross(f, u));
+  const headC = V.add(bc, V.add(V.mul(bb.f, HAT_BIND.headOffF * s), V.mul(bb.u, HAT_BIND.headOffU * s)));
+  let pos = V.add(headC, V.mul(u, HAT_BIND.domeR * s));
+  /* jaunty cock, only once he is upright - on all fours a tilted hat just looks dropped */
+  const cockAng = HAT_BIND.cock * upMix;
+  if (Math.abs(cockAng) > 1e-4) { u = V.norm(rotAxis(u, f, cockAng)); r = V.norm(V.cross(f, u)); }
+  /* TIP AND FLOURISH, pivoted on the front-left brim so it reads as hand-held rather than sliding */
+  const tip = clamp(hat.tip || 0, 0, 1);
+  const flourish = clamp(hat.flourish || 0, 0, 1);
+  if (tip > 1e-4 || flourish > 1e-4) {
+    const brim = V.add(pos, V.add(V.mul(f, HAT.R * 0.9 * s), V.mul(r, -HAT.R * 0.45 * s)));
+    const tipAng = -(tip * 0.62 + flourish * 1.35);
+    const rollAng = -(tip * 0.28 + flourish * 0.55);
+    u = V.norm(rotAxis(u, r, tipAng));
+    f = V.norm(rotAxis(f, r, tipAng));
+    u = V.norm(rotAxis(u, f, rollAng));
+    r = V.norm(V.cross(f, u));
+    const lift = (tip * 28 + flourish * 42) * s;
+    pos = V.add(brim, V.add(V.mul(u, lift - flourish * 76 * s),
+      V.add(V.mul(f, (tip * 18 + flourish * 58) * s), V.mul(r, -(tip * 22 + flourish * 88) * s))));
+  }
+  hat.pos = pos; hat.u = u; hat.f = f;
+  return { pos, u, f, r };
+}
+
 function pushHat3() {
   if (hat.state === 'off') return;
   const bb = bodyBasis();
   let c, U, F;
   if (hat.state === 'worn' || hat.state === 'tipped') {
-    if (cane.on) {
-      /* UPRIGHT AND ON HIS HEAD. For the cakewalk he is standing on the back pair with his body
-         vertical, so the dorsal anchor is horizontal and would park the hat out in mid-air beside
-         him. On his head, along world up, is where a vaudeville hat belongs. */
-      const upW = V.norm(spider.up);
-      c = V.add(mouthWorld(), V.mul(upW, 26 * SP_S));
-      U = upW;
-      const f0 = V.sub(spider.fwd, V.mul(U, V.dot(spider.fwd, U)));
-      F = V.len(f0) > 1e-3 ? V.norm(f0) : V.norm(V.cross(U, bb.r));
-    } else {
-    c = hatAnchorWorld();
-    /* THE HAT RIDES THE BODY. Its axis is his dorsal axis and its facing is his
-       forward flattened into that plane, so it pitches, rolls and spins with him.
-       It was pinned to world +Y, which meant a kept hat stayed level while he hung
-       under a card, climbed a wall or rolled through a flip - the brim always
-       parallel to the floor, as if it were floating over him rather than on him. */
-    U = V.norm(bb.u);
-    F = V.sub(bb.f, V.mul(U, V.dot(bb.f, U)));
-    F = V.len(F) > 1e-3 ? V.norm(F) : V.norm(V.cross(U, bb.r));
-    if (hat.tip > 0) {
-      const r = V.norm(V.cross(U, F));
-      U = V.norm(rotAxis(U, r, -hat.tip * 1.05));
-      F = V.norm(rotAxis(F, r, -hat.tip * 1.05));
-      c = V.add(c, V.mul(U, hat.tip * 12 * SP_S));
-    }
-    }
+    /* ONE BINDING FOR BOTH STANCES - see hatPoseWorld. Worn and tipped are the same seat; the tip
+       is an orientation of the same mount, not a different anchor. */
+    const hp = hatPoseWorld();
+    c = hp.pos; U = hp.u; F = hp.f;
   } else { c = hat.pos; U = hat.u; F = hat.f; }
   const R = HAT.R * SP_S, BR = HAT.BR * SP_S, HH = HAT.H * SP_S, BAND = 11 * SP_S;
   const Rr = V.norm(V.cross(U, F));
@@ -8180,7 +8241,7 @@ function emoteFootOverride(leg, bb, bc, legScale) {
        house - a chorus line of arms spreads along imgR, which is where an audience can see it. */
     const camR = V.sub(cam.right, V.mul(surfU, V.dot(cam.right, surfU)));
     const imgR = V.len(camR) > 1e-3 ? V.norm(camR) : V.norm(V.cross(surfU, bb.r));
-    const imgF = V.norm(V.cross(surfU, imgR));
+    const imgF = V.mul(V.norm(V.cross(surfU, imgR)), 0.5);
     const faceSgn = V.dot(spider.fwd, imgR) >= 0 ? 1 : -1;
     const travel = V.mul(imgR, faceSgn);
     const ground = V.add(em.basePos || spider.pos, V.mul(surfU, -STAND));
@@ -8195,16 +8256,28 @@ function emoteFootOverride(leg, bb, bc, legScale) {
               V.mul(surfU, (46 + 96 * kick) * legScale * stand))));
       return { foot: V.lerp(leg.foot, foot, stand * env), up: surfU };
     }
-    /* THE ARMS. Three pairs, fanned out and up in the image: front pair highest and widest, rear
-       pair lowest, all near full reach so each leg is a straight line instead of a fold. */
+    /* THE ARMS, IN SURFACE SPACE LIKE THE LEGS, BUT MEASURED FROM THE SHOULDER. Two separate
+       mistakes had them reading as a splay of sticks:
+         1. the old arm was built on bb.f - his nose. On all fours that is horizontal, so on the
+            ground "up the arm" and "out to the side" were different vectors and the pose worked;
+            standing, bb.f points at the ceiling and the two collapsed into one line.
+         2. the whole arm pose was faded by env = sin(pi*u), so it only ever reached half height
+            even at full stand - the arms never actually got above his hat.
+       Three heights, a chorus line: front pair highest and widest, rear pair lowest and closest
+       in, each pair waving on its own beat. The ramp is stand alone now, which already brings
+       them in over 0.04-0.14 and drops them for the bow. */
     const wave = Math.sin(Math.PI * bf);
+    const down = 1 - clamp((u - 0.90) / 0.08, 0, 1);      /* the arms come down for the bow */
     const pair = leg.k;
-    const up0 = (206 - 24 * pair) * legScale;
-    const out0 = (96 + 26 * pair) * legScale;
-    const arm = V.add(bc, V.add(V.mul(bb.f, (up0 + 22 * wave * legScale) * stand),
-      V.add(V.mul(imgR, leg.side * out0),
-            V.mul(imgF, (18 + 16 * wave) * legScale))));
-    return { foot: V.lerp(leg.foot, arm, stand * env * 0.92), up: bb.u };
+    const armUp = (196 - 34 * pair + 26 * wave) * legScale;
+    const armOut = (96 + 22 * pair) * legScale;
+    const armFwd = (14 + 24 * wave) * legScale;
+    const arm = V.add(bc, V.add(V.mul(surfU, armUp * stand * down),
+      V.add(V.mul(imgR, leg.side * armOut), V.mul(travel, armFwd))));
+    /* a hand's breadth toward the house, so a raised arm is in FRONT of the body silhouette
+       rather than drawn through it */
+    const armHouse = V.add(arm, V.mul(imgF, 24 * legScale));
+    return { foot: V.lerp(leg.foot, armHouse, stand * 0.92), up: surfU };
   }
   if (em.id === 'wave' && leg.k === 0 && leg.side === 1) {
     const wave = Math.sin(em.t * 16) * 65 * legScale * env;
@@ -8690,11 +8763,19 @@ function buildSpider3() {
     const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
 
     let pole;
+    /* A POSE MAY OWN ITS OWN KNEE POLES. Everything below assumes a spider on a face: the pole is
+       dorsal (bb.u) so the knees bend up toward his back. Stand him UPRIGHT and bb.u points
+       backwards - the same pole then bends his knees the wrong way, and because the grounded
+       branch projects world-up across bb.u it collapses toward the hip->ankle line and the knee
+       snaps through the singularity. An emote that knows the stance supplies a pole per leg in
+       stage space instead; the projection and the degenerate guard below still run on it. */
+    const poleAsk = (spider.emoteKnee && spider.emote) ? spider.emoteKnee(leg, ch) : null;
+    if (poleAsk) pole = V.copy(poleAsk);
     /* DORSAL-DOMINANT, NOT SECTOR-DOMINANT. ch already points along sectorDir, so a
        sector-weighted pole goes nearly collinear with it; the projection below then
        flips 180 degrees in a single frame and a back knee snaps inward or under the
        body. Keeping the pole mostly along bb.u leaves it close to perpendicular. */
-    if (swinging || hanging || airborne || neoSpin) pole = V.add(V.mul(bb.u, rigPoleUp), V.mul(sectorDir, 0.45));
+    else if (swinging || hanging || airborne || neoSpin) pole = V.add(V.mul(bb.u, rigPoleUp), V.mul(sectorDir, 0.45));
     else {
       const worldUp = { x: 0, y: 1, z: 0 }, upP = V.sub(worldUp, V.mul(bb.u, V.dot(worldUp, bb.u)));
       const upN = V.len(upP) > 0.28 ? V.norm(upP) : { x: 0, y: 0, z: 0 };
