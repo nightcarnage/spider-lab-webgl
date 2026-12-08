@@ -92,13 +92,14 @@
        backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
        text-shadow:0 1px 2px rgba(0,0,0,.95);box-shadow:0 0 14px rgba(60,220,170,.16)}
   .pad.down{background:rgba(34,84,68,.68);border-color:rgba(170,255,230,.98);transform:scale(.92)}
-  /* the two pads orbit the RIGHT thumb: web up-and-out at 2 o'clock, jump in-and-down at 5, both
-     inside the arc of the stick so one hand covers the cluster without reaching toward the middle
-     of the screen */
-  #pad-web{right:calc(16px + env(safe-area-inset-right,0px));
-           bottom:calc(132px + env(safe-area-inset-bottom,0px))}
-  #pad-jump{right:calc(126px + env(safe-area-inset-right,0px));
-            bottom:calc(22px + env(safe-area-inset-bottom,0px))}
+  /* THE PADS ARE OPPOSITE THE STICK THEY BELONG TO, NOT SHARING IT. Web used to sit above the
+     RIGHT stick, so aiming the web and pressing web were the same thumb - you could point at a
+     card or you could fire, never both. Now the LEFT thumb owns movement and the web (the pad is
+     up and out from the left stick) and the RIGHT thumb owns aim and the jump. */
+  #pad-web{left:calc(22px + env(safe-area-inset-left,0px));
+           bottom:calc(134px + env(safe-area-inset-bottom,0px))}
+  #pad-jump{right:calc(22px + env(safe-area-inset-right,0px));
+            bottom:calc(134px + env(safe-area-inset-bottom,0px))}
 
   /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
      came out as one ring in the wrong place and one that never appeared: a canvas coordinate is
@@ -270,6 +271,12 @@ const cam = {
 
     const wantMotionZoom = (!wideMode && fast) ? clamp(spd / 1700, 0, 1.75) : 0;
     motionZoom += (wantMotionZoom - motionZoom) * Math.min(1, dt * 5.5);
+    /* AIMING PULLS THE LENS BACK. The web picks a card along the clock face, and at the follow
+       zoom the cards either side of the one you are pointing at are off-screen - so you cannot
+       see what you are choosing between. 1.15 is enough to put two neighbours in frame without
+       giving up the follow shot. */
+    const wantAimZoom = (!wideMode && (ctrl.r.mag > 0.14 || (spider.mode === 'silk' && spider.silk && spider.silk.manual))) ? 1.15 : 0;
+    ctrl.aimZoom += (wantAimZoom - ctrl.aimZoom) * Math.min(1, dt * 5.5);
 
     const wantEmoteZoom = (!wideMode && performing) ? -0.45 : 0;
     emoteZoom += (wantEmoteZoom - emoteZoom) * Math.min(1, dt * 4.0);
@@ -281,7 +288,7 @@ const cam = {
     wideMix += ((wideMode ? 1 : 0) - wideMix) * Math.min(1, dt * (wideMode ? 5.5 : 3.2));
     const e = smooth(clamp(wideMix, 0, 1));
     const aspectPull = portraitPull();
-    let effZoom = clamp((camZoom + (motionZoom + emoteZoom) * (1 - e)) * aspectPull, 0.9, 400);
+    let effZoom = clamp((camZoom + (Math.max(motionZoom, ctrl.aimZoom) + emoteZoom) * (1 - e)) * aspectPull, 0.9, 400);
 
     const lead = fast ? 0.10 : 0.03;
     let aimX = spider.pos.x + spider.vel.x * lead;
@@ -1480,8 +1487,20 @@ const CTRL_CFG = {
   AIR_DRIFT_ACCEL: 1900, AIR_MAX_X: 1650,
   SWING_PUMP: 1750, SWING_REEL_RATE: 1550,
   EDGE_ANTICIPATE_DIST: 180, EDGE_CREST_DIST: 65,
-  EDGE_HOP_HOLD: 0.11, EDGE_HOP_MAX_RANGE: 2800,
-  WRAP_COOLDOWN: 0.22, WALL_KICK_DIST: 135
+  EDGE_HOP_HOLD: 0.11, EDGE_HOP_MAX_RANGE: 3600,
+  WRAP_COOLDOWN: 0.22, WALL_KICK_DIST: 135,
+  /* THE TWO LANES. A jump is either a WALL move or an AIR move, and which one it is is decided
+     ONCE, at the launch, from the direction the hand is already pushing. Push at the camera and
+     you leave the wall for open air; push left, right or up and you stay in the wall plane where
+     the cards can catch you. Before this, EVERY hand-flown jump was shoved at the camera by the
+     front-exit pump and simultaneously asked to grab cards that live on the wall, so it did
+     neither: it flew past everything and fell to the floor. */
+  LANE_TOWARD_SCREEN: 0.55,     /* wish.z above this is "at the camera" */
+  FREEFALL_Z: 180,              /* how far in front of the wall the air lane holds him */
+  WALL_HOLD_Z: 25,              /* and how close to the wall the wall lane holds him */
+  WALL_GRAB_EXTRA: 38,          /* a hand-flown leap may grab a card slightly further out */
+  WEB_REEL_HOLD: 0.14,          /* hold the pad longer than this and it reels */
+  SWING_REEL_HOLD: 3100         /* u/s of reel while the pad is held */
 };
 
 const ctrl = {
@@ -1490,6 +1509,7 @@ const ctrl = {
   keys: Object.create(null),
   web: { id: null, down: false },
   jump: { id: null, down: false, holdT: 0, bufT: 0 },
+  aimZoom: 0,
   lastHumanAt: -99,
   coyoteT: 0, coyoteUp: { x: 0, y: 1, z: 0 }, coyoteNode: null,
   transport: { active: false, dir: null, prevUp: null, stickAng: 0 },
@@ -1645,24 +1665,44 @@ function ctrlFindWallKick() {
   return best;
 }
 
+/* THE CLOCK FACE. The right stick is a direction, and the card the web locks onto is the first
+   one lying ALONG that direction - not the nearest one, and not the one the route picked. It
+   deliberately skips the card he is standing on and the card the live web is hanging from, so
+   that while he is swinging you can already be aiming the NEXT shot; without that skip the aim
+   snaps to the anchor on every frame and the stick does nothing at all mid-swing.
+   Two passes: a tight cone first (what you are actually pointing at), then a wide one so a
+   coarse thumb still finds something rather than firing into nothing. */
+function ctrlPickWebNode(dir2D, maxDist) {
+  const al = Math.hypot(dir2D.x, dir2D.y);
+  if (al < 0.08) return null;
+  const ax = dir2D.x / al, ay = dir2D.y / al;
+  const skipPerch = spider.perchNode;
+  const skipAnchor = (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk))
+    ? (spider.silk.node || null) : null;
+  const search = (minAlign) => {
+    let best = null, bestScore = -1e9;
+    for (const n of graph.nodes) {
+      if (n === skipPerch || n === skipAnchor) continue;
+      const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 320 || d > maxDist) continue;
+      const align = (dx * ax + dy * ay) / d;
+      if (align < minAlign) continue;
+      /* HOW FAR OFF THE RAY THE CARD IS, in units. A card 3000 away and 2 degrees off beats a
+         card 400 away and 20 degrees off, which is what the eye expects from a clock face. */
+      const perp = Math.sqrt(Math.max(0, 1 - align * align)) * d;
+      const score = align * 1400 - perp * 1.45 - d * 0.24;
+      if (score > bestScore) { bestScore = score; best = n; }
+    }
+    return best;
+  };
+  return search(0.55) || search(0.20);
+}
+
 /* A CARD IN THE CONE, NOT A CARD THAT HAPPENS TO BE CLOSE. Same idea as the web aim: the thing
    you are pointing at is the thing in the direction you are pointing. */
 function ctrlPickDirectionalNode(dir2D, maxDist) {
-  const al = Math.hypot(dir2D.x, dir2D.y);
-  if (al < 0.1) return null;
-  const ax = dir2D.x / al, ay = dir2D.y / al;
-  let best = null, bestScore = -1e9;
-  for (const n of graph.nodes) {
-    if (n === spider.perchNode) continue;
-    const dx = n.x - spider.pos.x, dy = n.y - spider.pos.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 420 || d > maxDist) continue;
-    const align = (dx * ax + dy * ay) / d;
-    if (align < 0.35) continue;
-    const score = align * 2.6 - Math.abs(d - maxDist * 0.48) / (maxDist * 0.65) + (dy > 150 ? 0.3 : -0.3);
-    if (score > bestScore) { bestScore = score; best = n; }
-  }
-  return best;
+  return ctrlPickWebNode(dir2D, maxDist);
 }
 
 /* VERIFY BEFORE LAUNCH. A hop that needs 4600 u/s is not a hop, it is a teleport with an arc; a
@@ -1703,15 +1743,21 @@ function ctrlTakeBody() {
   spider.pendingJump = null; spider.faceStep = null;
 }
 
-function ctrlLaunchFreeAir(vel, style, fromNode) {
+function ctrlLaunchFreeAir(vel, style, fromNode, lane, airDur) {
   const from = V.copy(spider.pos);
   ctrlTakeBody();
   spider.vel = V.copy(vel);
+  const T = airDur || 0.78;
   spider.jump = {
-    phase: 'air', style: style || 'flip', t: 0, coilDur: 0, airDur: 0.78,
-    from, to: V.add(from, V.mul(vel, 0.78)),
-    node: null, fromNode: fromNode || null, freeAir: true,
-    didDouble: false, wallStick: 0, wallNormal: null, frontExit: true
+    phase: 'air', style: style || 'pounce', t: 0, coilDur: 0, airDur: T,
+    from, to: V.add(from, V.mul(vel, T)),
+    node: null, fromNode: fromNode || null, freeAir: true, lane: lane || 'wall',
+    didDouble: false, wallStick: 0, wallNormal: null,
+    /* NEVER frontExit ON A HAND-FLOWN JUMP. frontExit exists for the AI stepping off a front
+       edge; on a player jump it pumped vel.z += 2600 for the first third of a second, which is
+       exactly "he rockets out toward the camera and misses every card on the way down". The lane
+       below holds the depth instead, and holding it is what lets a card catch him. */
+    frontExit: false
   };
   spawnAirRing(from, spider.up);
 }
@@ -1728,10 +1774,10 @@ function ctrlLaunchToNode(targetNode, plan, style) {
   ctrlTakeBody();
   spider.vel = vel;
   spider.jump = {
-    phase: 'air', style: style || 'flip', t: 0, coilDur: 0, airDur: T,
+    phase: 'air', style: style || 'pounce', t: 0, coilDur: 0, airDur: T,
     from, to: V.copy(plan.aim),
-    node: targetNode, fromNode: fromNode || null, freeAir: true,
-    didDouble: false, wallStick: 0, wallNormal: null, frontExit: true
+    node: targetNode, fromNode: fromNode || null, freeAir: true, lane: 'wall',
+    didDouble: false, wallStick: 0, wallNormal: null, frontExit: false
   };
   spawnAirRing(from, spider.up);
 }
@@ -1753,8 +1799,12 @@ function ctrlFireWeb(node) {
     node, landNode: node, originNode, chain: [],
     anchor, aimPt: anchor, anchorId: node.id, len0, len: len0, launchUp,
     neo: false, ovy: false,
-    reelBase: clamp(len0 * 0.72, 900, 2100),
-    manual: true, manualReel: false
+    /* A HAND-FLOWN WEB REELS ONLY WHEN THE PAD IS HELD. The AI's line reels itself at 900-2100
+       u/s because the AI is not holding anything; a player's line that reels on its own drags him
+       into the card while he is still looking at where he wants to go next. Zero here, and the
+       only reel is the one ctrlReasonerTick asks for on a held thumb. */
+    reelBase: 0,
+    manual: true, manualReel: false, shotHold: true, holdT: 0
   };
   ctrlLog('WEB_SHOOT', 'locked [' + node.id + ']');
   return true;
@@ -1764,13 +1814,21 @@ function ctrlCutWeb(withBoost) {
   const k = spider.silk;
   if (!k) return;
   fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.28, maxLife: 0.28 });
-  const vx = spider.vel.x, vy = spider.vel.y;
+  /* THE ROPE LIES ABOUT VELOCITY. The hinge constraint removes the outward radial component on
+     the frame it is applied, so spider.vel at the moment of a cut is the velocity of a body that
+     has just been told to stop - which is why letting go dropped him like a stone. k.vxReal and
+     k.vyReal are measured from POSITIONS after the constraint and the reel have both been
+     applied, so they are the speed he actually has. */
+  const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -3200, 3200);
+  const vy = clamp(k.vyReal !== undefined ? k.vyReal : spider.vel.y, -2200, 3000);
   if (withBoost) {
-    ctrlLaunchFreeAir({ x: vx * 1.12, y: Math.max(vy + 820, 1120), z: 0 }, 'flip', null);
-    ctrlLog('SWING_CANCEL', 'upward kick');
+    ctrlLaunchFreeAir({ x: vx * 1.10, y: Math.max(vy + 900, 1250), z: 0 }, 'walljump', null, 'wall', 0.55);
+    ctrlLog('SWING_CANCEL', 'boost launch');
   } else {
-    ctrlLaunchFreeAir({ x: vx * 1.06, y: Math.max(vy, -600), z: 0 }, 'double', null);
-    ctrlLog('WEB_RELEASE', 'clean tangential cut');
+    /* an athletic open release, never a curled ball: rising cuts open into a pounce, falling
+       cuts open into a starfish, and both are in the wall lane so a card can still catch him */
+    ctrlLaunchFreeAir({ x: vx * 1.05, y: Math.max(vy, -900), z: 0 }, vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
+    ctrlLog('WEB_RELEASE', 'freefall cut');
   }
 }
 
@@ -1786,35 +1844,58 @@ function ctrlExecuteJump() {
      jump while hanging did nothing - the one state where the player has no other way out. */
   if (spider.mode === 'hang') {
     const shove = stick.mag > 0.15 ? stick.x : 0;
-    ctrlLaunchFreeAir({ x: shove * 900, y: -140, z: Math.max(520, frontLaneZ(STAND) - spider.pos.z) * 1.2 }, 'flip', null);
+    ctrlLaunchFreeAir({ x: shove * 900, y: -140, z: Math.max(520, frontLaneZ(STAND) - spider.pos.z) * 1.2 }, 'starfish', null, 'freefall', 0.8);
     ctrlLog('HANG_DROP', 'pushed off the underside');
     return true;
   }
 
-  /* 2. on a surface (or inside the coyote window): a verified hop, else a face jump */
+  /* 2. on a surface (or inside the coyote window): THIS IS WHERE THE LANE IS CHOSEN.
+     Push at the camera and you are leaving the wall for open air; push left, right or up and you
+     are staying in the wall plane where the cards live. One decision, taken from the direction
+     the hand is already holding, and everything downstream reads it. */
   const grounded = spider.mode === 'perch' || spider.mode === 'walk';
   if (grounded || ctrl.coyoteT > 0) {
     const u = grounded ? spider.up : ctrl.coyoteUp;
     const fromNode = spider.perchNode || ctrl.coyoteNode;
     ctrl.coyoteT = 0;
 
+    const wish = stick.mag > 0.12 ? ctrlSurfaceWishDir(stick.x, stick.y, V.norm(u)) : null;
+    const towardScreen = !!(wish && wish.z > CTRL_CFG.LANE_TOWARD_SCREEN);
+    /* standing on the FRONT face with a neutral thumb is the same act as pushing at the camera:
+       the face already points at the viewer, so a plain jump off it has to be an air move or it
+       just climbs the card he is already on. */
+    const offFrontFace = grounded && spider.mode === 'perch' && u.z > 0.65 && stick.mag < 0.20;
+
+    if (towardScreen || offFrontFace) {
+      ctrlLaunchFreeAir({
+        x: spider.vel.x * 0.45 + stick.x * 520,
+        y: Math.max(520, spider.vel.y * 0.35 + 560),
+        z: 780
+      }, 'starfish', fromNode, 'freefall', 0.90);
+      ctrlLog('FREE_FALL', towardScreen ? 'leaped at the camera' : 'pushed off the front face');
+      return true;
+    }
+
     if (R.hopNode && stick.mag > 0.25) {
       const plan = ctrlVerifyHop(spider.pos, R.hopNode);
       if (plan) {
-        const style = Math.abs(u.y) < 0.6 ? 'walljump' : (ctrl.jump.holdT > 0.16 ? 'spring' : 'flip');
+        const style = Math.abs(u.y) < 0.6 ? 'walljump' : 'pounce';
         ctrlLaunchToNode(R.hopNode, plan, style);
-        ctrlLog('MANUAL_JUMP', 'verified hop -> [' + R.hopNode.id + ']');
+        ctrlLog('WALL_HOP', 'verified hop -> [' + R.hopNode.id + ']');
         return true;
       }
     }
 
-    const isWall = Math.abs(u.y) < 0.6;
-    const high = ctrl.jump.holdT > 0.16 ? 1.28 : 1.0;
-    const vx = spider.vel.x * 0.65 + stick.x * 1350 + u.x * (isWall ? 1150 : 0);
-    const vy = Math.max(920, (isWall ? 1280 : 1580) * high + (-stick.y) * 520 + u.y * 280);
-    const vz = clamp((frontLaneZ(STAND) - spider.pos.z) * 4.5, -400, 900);
-    ctrlLaunchFreeAir({ x: vx, y: vy, z: vz }, isWall ? 'walljump' : 'flip', fromNode);
-    ctrlLog('MANUAL_JUMP', isWall ? 'wall launch' : 'surface jump');
+    const onSideWall = grounded && spider.mode === 'perch' && Math.abs(u.x) > 0.55;
+    const high = ctrl.jump.holdT > 0.16 ? 1.25 : 1.0;
+    const vx = onSideWall
+      ? (u.x * 1350 + stick.x * 850)
+      : (spider.vel.x * 0.60 + stick.x * 1450);
+    const vy = (onSideWall ? 1650 : 1680) * high + Math.max(0, -stick.y) * 480;
+    /* vz is ZERO here on purpose: the wall lane holds his depth in MODE: JUMP. A launch that
+       also aims its own depth is two controllers fighting over the same axis. */
+    ctrlLaunchFreeAir({ x: vx, y: vy, z: 0 }, onSideWall ? 'walljump' : 'pounce', fromNode, 'wall', 0.62);
+    ctrlLog('WALL_JUMP', onSideWall ? 'side wall-kick' : 'wall-plane leap');
     return true;
   }
 
@@ -1825,8 +1906,8 @@ function ctrlExecuteJump() {
       ctrlLaunchFreeAir({
         x: n.x * 1250 + stick.x * 780,
         y: Math.max(1380, n.y * 850 + 1380),
-        z: clamp((frontLaneZ(STAND) - spider.pos.z) * 4, -300, 600)
-      }, 'walljump', R.wallCard.node);
+        z: 0
+      }, 'walljump', R.wallCard.node, 'wall', 0.55);
       shakeNode(R.wallCard.node, 9);
       spawnPixelDust(R.wallCard.point, n, 14);
       ctrlLog('WALL_KICK', 'kicked off [' + R.wallCard.node.id + ']');
@@ -1842,11 +1923,13 @@ function ctrlExecuteJump() {
     }
     if (!spider.jump.didDouble) {
       spider.jump.didDouble = true;
-      spider.jump.style = 'flip'; spider.jump.t = 0; spider.jump.airDur = 0.62;
+      /* A DOUBLE IS A BOOST, NOT A BALL. It used to re-set the style to 'flip' and restart the
+         timer, so the second jump took the one pose that reads as a dead spider. */
+      spider.jump.style = 'pounce'; spider.jump.t = 0; spider.jump.airDur = 0.50;
       spider.vel.x = lerp(spider.vel.x, stick.x * 1350, 0.55);
       spider.vel.y = Math.max(spider.vel.y * 0.25 + 1280, 1280);
       spawnAirRing(spider.pos, { x: 0, y: 1, z: 0 });
-      ctrlLog('DOUBLE_JUMP', 'air flip');
+      ctrlLog('DOUBLE_JUMP', 'air boost');
       return true;
     }
   }
@@ -1874,15 +1957,34 @@ function ctrlReasonerTick(dt) {
 
   if (ctrl.r.mag > 0.22 && (spider.mode === 'jump' || spider.mode === 'silk')) spider.timeScale = 0.48;
 
+  /* TAP TO SHOOT, KEEP HOLDING TO REEL, LET GO TO KEEP SWINGING, TAP AGAIN TO CUT.
+     The pad press already fired the web; all this has to add is the part that needs a clock.
+     A press that becomes a hold asks for a reel - and because this is the only place that ever
+     sets manualReel, letting go cannot leave the rope doing something he did not ask for. */
+  if (spider.mode === 'silk' && spider.silk && spider.silk.manual) {
+    const k = spider.silk;
+    if (ctrl.web.down && k.shotHold) {
+      k.holdT = (k.holdT || 0) + dt;
+      k.manualReel = k.holdT > CTRL_CFG.WEB_REEL_HOLD;
+    } else {
+      k.manualReel = false;
+    }
+  }
+
   /* PERCEIVE */
   const webAim = ctrl.r.mag > 0.15
     ? { x: ctrl.r.x, y: -ctrl.r.y }
     : (stick.mag > 0.18 ? { x: stick.x, y: -stick.y }
       : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) });
-  R.webNode = ctrlHumanActive() ? ctrlPickDirectionalNode(webAim, SINGLE_WEB_MAX) : null;
-  R.hopNode = (ctrlHumanActive() && stick.mag > 0.20)
-    ? ctrlPickDirectionalNode({ x: stick.x, y: -stick.y }, CTRL_CFG.EDGE_HOP_MAX_RANGE)
+  R.webNode = (ctrlHumanActive() || ctrl.r.mag > 0.15) ? ctrlPickWebNode(webAim, SINGLE_WEB_MAX) : null;
+  /* THE LEFT STICK'S HOP CONE IS A WALL CONE. If the thumb is pointing at the camera the jump is
+     an air move, so there is nothing to hop ONTO and the cone must stay empty - otherwise the
+     gold reticle promises a card that the lane choice is about to ignore. */
+  const hopWish = stick.mag > 0.20 ? ctrlSurfaceWishDir(stick.x, stick.y, V.norm(spider.up)) : null;
+  R.hopNode = (ctrlHumanActive() && stick.mag > 0.20 && !(hopWish && hopWish.z > CTRL_CFG.LANE_TOWARD_SCREEN))
+    ? ctrlPickWebNode({ x: stick.x, y: -stick.y }, CTRL_CFG.EDGE_HOP_MAX_RANGE)
     : null;
+  R.aimZoom = (ctrl.r.mag > 0.14 || (spider.mode === 'silk' && spider.silk && spider.silk.manual)) ? 1 : 0;
   R.wallCard = spider.mode === 'jump' ? ctrlFindWallKick() : null;
 
   R.anticipating = false;
@@ -1904,7 +2006,7 @@ function ctrlReasonerTick(dt) {
         const plan = ctrlVerifyHop(spider.pos, R.hopNode);
         if (plan) {
           R.edgeHoldT = 0;
-          ctrlLaunchToNode(R.hopNode, plan, Math.abs(spider.up.y) < 0.6 ? 'walljump' : 'flip');
+          ctrlLaunchToNode(R.hopNode, plan, Math.abs(spider.up.y) < 0.6 ? 'walljump' : 'pounce');
           ctrlLog('AUTO_EDGE_HOP', 'crest hop -> [' + R.hopNode.id + ']');
           return;
         }
@@ -4384,6 +4486,15 @@ function step(dt, time) {
       }
     } else {
       const airFrac = clamp(j.t / j.airDur, 0, 1);
+      /* A HAND-FLOWN JUMP HAS TO OPEN OUT. Every manual jump carried its style for the whole
+         flight, and the style was almost always 'flip' - eight legs at 52% spread with a -14
+         tuck, which is the "dead bug". When the arc is over he opens into an open skydive or a
+         landing reach, and the rotation is zeroed so nothing keeps spinning a body that has
+         already arrived. */
+      if (j.freeAir && j.t >= j.airDur) {
+        if (j.style === 'flip' || j.style === 'walljump') { spider.jumpFlipAngle = 0; spider.jumpRoll = 0; }
+        j.style = (j.lane !== 'freefall') ? 'pounce' : (spider.vel.y < -350 ? 'starfish' : 'pounce');
+      }
       if (j.style === 'walljump') { spider.jumpRoll = smooth(airFrac) * Math.PI * 2; spider.jumpFlipAngle = 0; }
       else if (j.style === 'flip') { spider.jumpFlipAngle = smooth(airFrac) * Math.PI * 2; spider.jumpRoll = 0; }
       else { spider.jumpFlipAngle = 0; spider.jumpRoll = 0; }
@@ -4405,33 +4516,63 @@ function step(dt, time) {
         }
         /* STEP OFF THE FRONT EDGE. A departure from a card top begins at mid-depth; without
            this the first half-second of every such flight is spent inside the slab band of
-           the cards below. Pushing him out into the front lane early makes the arc read as
-           stepping off the edge, and leaves the depth guard with nothing to rescue. */
-        if (j.frontExit && j.t < 0.30 && spider.pos.z < frontLaneZ(STAND * 0.9)) {
+           the cards below. NOTE the !j.freeAir: this belongs to the AI's own jumps only. On a
+           hand-flown jump it pumped +2600 u/s at the camera for a third of a second, which is
+           precisely why he sailed past every card he was aiming at. */
+        if (j.frontExit && !j.freeAir && j.t < 0.30 && spider.pos.z < frontLaneZ(STAND * 0.9)) {
           spider.vel.z += 2600 * sdt;
         }
         spider.vel.y -= GRAVITY * sdt;
+        /* THE LANE HOLDS THE DEPTH. This is the whole trick: the wall lane keeps him in the plane
+           the cards live in, so a top, a side or a front face all catch him; the air lane keeps
+           him clear in front of the wall, where nothing can catch him and the only way home is a
+           web. Neither lane ever pushes, both only pull toward their own plane. */
+        if (j.freeAir && !j.node) {
+          const airLane = j.lane === 'freefall';
+          const holdZ = frontLaneZ(airLane ? STAND + CTRL_CFG.FREEFALL_Z : CTRL_CFG.WALL_HOLD_Z);
+          spider.vel.z += (holdZ - spider.pos.z) * (airLane ? 14 : 26) * sdt;
+          spider.vel.z *= Math.exp((airLane ? -5.0 : -8.5) * sdt);
+        }
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt; spider.pos.z += spider.vel.z * sdt;
 
         if (V.len(spider.vel) > 50) {
-          const wantUp = j.style === 'spring' ? { x: 0, y: 1, z: 0.1 }
-            : j.style === 'walljump' ? { x: 0, y: 0.35, z: 1 }
-            : (j.node ? { x: 0, y: 0.25, z: 1 } : { x: 0, y: 1, z: 0.15 });
-          spider.up = V.norm(V.lerp(spider.up, V.norm(wantUp), Math.min(1, sdt * 10)));
-          spider.fwd = rotateInPlane(spider.fwd, V.norm(spider.vel), spider.up, 12 * sdt);
+          if (j.freeAir) {
+            /* NEVER NOSE-DOWN. spider.fwd used to be rotated straight onto the velocity while
+               spider.up was pulled to near-vertical, so a fall put both vectors on the same
+               line and the body aimed its own nose at the floor. The heading is flattened into
+               the horizontal now, and up leans at the camera so the eyes stay readable. */
+            const wantUp = j.lane === 'freefall'
+              ? { x: 0, y: 0.62, z: 0.78 }
+              : (j.style === 'walljump' ? { x: 0, y: 0.35, z: 1 } : { x: 0, y: 0.45, z: 0.89 });
+            spider.up = V.norm(V.lerp(spider.up, V.norm(wantUp), Math.min(1, sdt * 10)));
+            const aimF = { x: spider.vel.x, y: clamp(spider.vel.y * 0.35, -360, 520), z: 0 };
+            if (Math.hypot(aimF.x, aimF.y) > 40) spider.fwd = rotateInPlane(spider.fwd, V.norm(aimF), spider.up, 11 * sdt);
+          } else {
+            const wantUp = j.style === 'spring' ? { x: 0, y: 1, z: 0.1 }
+              : j.style === 'walljump' ? { x: 0, y: 0.35, z: 1 }
+              : (j.node ? { x: 0, y: 0.25, z: 1 } : { x: 0, y: 1, z: 0.15 });
+            spider.up = V.norm(V.lerp(spider.up, V.norm(wantUp), Math.min(1, sdt * 10)));
+            spider.fwd = rotateInPlane(spider.fwd, V.norm(spider.vel), spider.up, 12 * sdt);
+          }
         }
 
-        if (j.t > 0.09) {
+        if (j.t > 0.09 && j.lane !== 'freefall') {
           for (const n of graph.nodes) {
             if (lesson.awaitDrop && n === lesson.dropIgnore) continue;
             /* A FREE JUMP MUST NOT RE-STICK TO THE CARD IT JUST LEFT. A shallow hop off a lip is
                still inside the launch card's radius for the first fifth of a second, and latching
-               straight back onto it reads as a jump that never happened. */
-            if (j.fromNode && n === j.fromNode && j.t < 0.22) continue;
+               straight back onto it reads as a jump that never happened. 0.26 rather than 0.22
+               because the wall lane holds him CLOSE to the wall now, which lengthens the window
+               in which he is near the card he left. */
+            if (j.fromNode && n === j.fromNode && j.t < 0.26) continue;
             if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + STAND + 40) continue;
             if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + STAND + 40) continue;
             const hit = closestPointOnNode(n, spider.pos);
-            if (hit.dist < STAND) {
+            /* NINJA GAIDEN GRAB. A hand-flown leap is allowed to catch a card a little further
+               out than the AI's - the player is aiming with a thumb, not with a solver, and a
+               stick that reads as "landed on it" when it was 12 units short reads as broken. */
+            const grabDist = j.freeAir ? (STAND + CTRL_CFG.WALL_GRAB_EXTRA) : STAND;
+            if (hit.dist < grabDist) {
               if (!landingFaceOk(n, hit.point, hit.normal)) continue;
               if (j.style === 'spring' && n === j.node && spider.vel.y > 0) continue;
               if (n === j.node || j.freeAir || (j.t > j.airDur * 0.72 && hit.normal.z > -0.2 && hit.normal.y > -0.3)) {
@@ -4447,8 +4588,16 @@ function step(dt, time) {
           }
           if (landed) break;
         }
-        if (!landed && !lesson.active) resolveSceneCollision(BODY_RAD * 0.86, j.style === 'spring' ? j.node : null);
-        if ((!j.node || j.missed) && !spider.safety && spider.pos.y <= FLOOR_Y + STAND && spider.vel.y <= 0) { landOnGround(spider.pos.x, spider.pos.z); landed = true; break; }
+        /* THE SCENE PUSH DOES NOT APPLY TO A HAND-FLOWN LEAP. resolveSceneCollision resolves
+           overlaps along depth, which on a jump that is deliberately hugging the wall plane
+           means shoving him OUT of the plane he is trying to grab into - the one thing the wall
+           lane exists to prevent. The card loop above already handles a real contact. */
+        if (!landed && !lesson.active && !j.freeAir) resolveSceneCollision(BODY_RAD * 0.86, j.style === 'spring' ? j.node : null);
+        /* EVERY FREE JUMP CAN REACH THE FLOOR. This tested `!j.node || j.missed`, and
+           ctrlLaunchToNode sets node AND freeAir - so a hand-flown hop that missed its card met
+           neither clause, never landed, and sat on the floor clamp in mode 'jump' with its legs
+           still in the flip pose. That is the dead bug. */
+        if ((!j.node || j.missed || j.freeAir) && !spider.safety && spider.pos.y <= FLOOR_Y + STAND && spider.vel.y <= 0) { landOnGround(spider.pos.x, spider.pos.z); landed = true; break; }
         if (spider.pos.y < FLOOR_Y + BODY_RAD) { spider.pos.y = FLOOR_Y + BODY_RAD; if (spider.vel.y < 0) spider.vel.y *= -0.2; }
       }
       if (!landed && spider.safety && spider.safety.node && j.t >= j.airDur + 0.05) landed = beginDragline(spider.safety.node);
@@ -4494,7 +4643,11 @@ function step(dt, time) {
   /* ---- MODE: SILK SWING ---- */
   else if (spider.mode === 'silk' && spider.silk) {
     wantJaw = 0.58;
-    const k = spider.silk; k.t += dt; spider.timeScale = 1;
+    const k = spider.silk; k.t += dt;
+    /* THE SLOW-MO IS THE PLAYER'S, NOT THE MODE'S. This line reset timeScale every single frame,
+       which is why aiming the right stick mid-swing did nothing: ctrlReasonerTick set 0.48 and
+       this overwrote it one frame later. Only the aim gets to hold it. */
+    if (!(ctrl.r.mag > 0.18)) spider.timeScale = 1;
     if (k.phase === 'shoot') {
       k.lineT = Math.min(1, k.t / k.shootDur);
       const toAnchor = V.sub(k.anchor, spider.pos);
@@ -4694,12 +4847,14 @@ function step(dt, time) {
         const toAnchor = V.sub(k.anchor, spider.pos), distA = V.len(toAnchor) || 1, dirA = V.mul(toAnchor, 1 / distA);
         const reelFactor = (k.t < 0.08 && !hasMoreHops) ? 0.45 : 1.0;
         const floorLen = Math.max(140 * SP_S, k.anchor.y - (FLOOR_Y + BODY_RAD + 240));
-        let reel = k.reelBase * reelFactor * sdt;
+        /* A HAND-FLOWN WEB DOES NOT REEL ITSELF. reelBase is zero for those, so the line only
+           shortens when the pad is held - and the anti-floor clamp below is kept for both, since
+           it is the one reel that stops the rope dragging him through the ground. */
+        let reel = k.manual ? 0 : k.reelBase * reelFactor * sdt;
         if (k.len > floorLen) reel = Math.max(reel, Math.min(k.len - floorLen, 6000 * sdt));
-        /* HOLD THE WEB PAD AND HE PULLS HIMSELF IN. The line already reels on its own at the rate
-           the AI would choose; a held thumb only asks for more, so letting go can never leave the
-           rope doing something the AI did not intend - it just drops back to the automatic rate. */
-        if (k.manualReel) reel = Math.max(reel, 2600 * SP_S * sdt);
+        /* HOLD THE WEB PAD AND HE PULLS HIMSELF IN, crisply: a hold is a command, not the AI's
+           default rate. Release and the rope stops reeling but stays attached, so you swing on. */
+        if (k.manualReel) reel = Math.max(reel, CTRL_CFG.SWING_REEL_HOLD * SP_S * sdt);
         /* AND THE LEFT STICK STEERS THE SWING: across pumps the pendulum, up and down reels or
            pays out. This is the only place a player touches the silk while it is live. */
         if (k.manual) {
@@ -4716,7 +4871,11 @@ function step(dt, time) {
         const tang = V.sub(toGoal, V.mul(dirA, V.dot(toGoal, dirA)));
         const arriveT = clamp((k.len - 420) / 900, 0, 1);
         if (V.len(tang) > 1) {
-          const tDir = V.norm(tang), pump = (hasMoreHops ? 820 : 580) * (0.12 + 0.88 * arriveT);
+          /* THE AUTOPILOT IS A SUGGESTION ON A HAND-FLOWN LINE. On the AI's rope this pump is
+             the whole trick - it swings him at the next card. On yours it is a second driver
+             pulling the arc toward a card you may already have stopped wanting, so it keeps a
+             fifth of its authority: enough to stop a dead swing, not enough to overrule a thumb. */
+          const tDir = V.norm(tang), pump = (k.manual ? 0.20 : 1) * (hasMoreHops ? 820 : 580) * (0.12 + 0.88 * arriveT);
           spider.vel.x += tDir.x * pump * sdt; spider.vel.y += tDir.y * pump * sdt;
         }
         spider.vel.z += (swingPlaneZ - spider.pos.z) * 18 * sdt; spider.vel.z *= Math.exp(-5.5 * sdt);
@@ -4750,7 +4909,11 @@ function step(dt, time) {
           if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + STAND + 45) continue;
           if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + STAND + 45) continue;
           const hit = closestPointOnNode(n, spider.pos);
-          if (!hasMoreHops && !k.sling && n === destNode && k.t > 0.14 && hit.dist < STAND + 55 && landingFaceOk(n, hit.point, hit.normal)) {
+          /* A MANUAL LINE ONLY LATCHES WHEN YOU MEAN IT. The AI latches the moment the destination
+             comes within reach; a player latches when they are REELING, and otherwise swings
+             straight past. Without this, holding still in front of any card yanks you onto it. */
+          const canAutoLatch = k.manual ? !!k.manualReel : (!hasMoreHops && !k.sling && k.t > 0.14);
+          if (canAutoLatch && n === destNode && hit.dist < STAND + 65 && landingFaceOk(n, hit.point, hit.normal)) {
             latchOntoNode(n, hit.point, hit.normal); latched = true; break;
           }
         }
@@ -4851,9 +5014,15 @@ function step(dt, time) {
           }
         } else {
           const hitTarget = closestPointOnNode(k.landNode || k.node, spider.pos);
-          if (!k.sling && hitTarget.dist < STAND + 95 && k.t > 0.20 && landingFaceOk(k.node, hitTarget.point, hitTarget.normal)) {
+          /* THE PLAYER OWNS THE RELEASE. On a hand-flown line the only ways off it are the pad
+             tapped again (ctrlCutWeb) or reeling all the way in until the card is under him. The
+             AI's "I have swung long enough, bail out" timer does not exist here - that timer is
+             what used to let go of the line for you a second and a quarter after the bottom of
+             the arc, with no thumb anywhere near the button. */
+          const mayLatch = k.manual ? !!k.manualReel : true;
+          if (!k.sling && mayLatch && hitTarget.dist < STAND + 95 && k.t > 0.20 && landingFaceOk(k.node, hitTarget.point, hitTarget.normal)) {
             latchOntoNode(k.node, hitTarget.point, hitTarget.normal);
-          } else if (k.t > minSwing + 1.25 && spider.vel.y < 0) {
+          } else if (!k.manual && k.t > minSwing + 1.25 && spider.vel.y < 0) {
             fadingWebs.push({ a: V.copy(k.anchor), b: spinneretWorld(), life: 0.35, maxLife: 0.35 });
             const back = spider.safety && spider.safety.node;
             spider.dragRetries = (spider.dragRetries || 0);
@@ -5040,7 +5209,12 @@ function step(dt, time) {
     }
 
     if (spider.mode === 'perch' && !spider.emote) {
-      if (spider.perchAction !== 'toUnderside' && (bb.u.z < -0.10 || bb.u.y < -0.25)) {
+      /* THE FACE YOU ARE ON IS YOURS WHILE YOU ARE DRIVING. This steered him back toward the
+         front face whenever the surface normal was not facing the camera, which is most of the
+         time - so on a side, a top or an underside the hand turned him one way and this turned
+         him back, and he felt like he was fighting the stick. It is an AI habit, so it now only
+         runs when the AI has the body. */
+      if (!ctrlHumanActive() && spider.perchAction !== 'toUnderside' && (bb.u.z < -0.10 || bb.u.y < -0.25)) {
         const toFront = V.sub({ x: node.x, y: node.y, z: WALL_Z + BOX_HD + 260 }, spider.pos);
         const tangF = V.sub(toFront, V.mul(bb.u, V.dot(toFront, bb.u)));
         if (V.len(tangF) > 1) spider.fwd = rotateInPlane(bb.f, V.norm(tangF), bb.u, PERCH_TURN * 1.3 * dt);
@@ -5060,7 +5234,7 @@ function step(dt, time) {
         if (V.len(newF) > 1e-4) spider.fwd = V.norm(newF);
       }
       updateGait(dt, time, baseBasis(), moveVel, lockedFeet);
-      if (!lesson.active && spider.perchTimer > 7.5 + Math.random() * 4.5 && pointer.hover !== node && spider.perchAction !== 'toUnderside') {
+      if (!lesson.active && !ctrlHumanActive() && spider.perchTimer > 7.5 + Math.random() * 4.5 && pointer.hover !== node && spider.perchAction !== 'toUnderside') {
         if (Math.random() < 0.85) travelToNode(pickNextNode(node));
         else requestJump(clamp(spider.pos.x + (Math.random() - 0.5) * 400, WALL_X0, WALL_X1), STAND, Math.max(WALL_Z + BOX_HD + 240, spider.pos.z + 240), null);
         spider.perchTimer = 0;
@@ -7902,15 +8076,23 @@ if (elWeb) {
     try { elWeb.setPointerCapture(e.pointerId); } catch (err) { }
     ctrl.web.id = e.pointerId; ctrl.web.down = true;
     elWeb.classList.add('down');
+    /* A SECOND PRESS LETS GO. While a hand-flown line is live the pad IS the release, so the
+       whole move is one gesture: tap to shoot, keep holding to reel, lift to keep swinging, tap
+       again to cut - and re-aim on the way down for the next shot. */
+    if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
+      ctrlCutWeb(false);
+      return;
+    }
     const node = ctrl.reasoner.webNode;
     if (node) ctrlFireWeb(node);
-    else showToast('aim at a card first', 1.2);
+    else showToast('aim the right stick at a card', 1.1);
   });
   const releaseWeb = (e) => {
     if (e.pointerId !== ctrl.web.id) return;
     ctrl.web.id = null; ctrl.web.down = false;
     elWeb.classList.remove('down');
-    if (spider.mode === 'silk' && spider.silk) ctrlCutWeb(false);
+    /* LIFTING OFF STOPS THE REEL, NEVER THE SWING. */
+    if (spider.mode === 'silk' && spider.silk) { spider.silk.manualReel = false; spider.silk.shotHold = false; }
   };
   elWeb.addEventListener('pointerup', releaseWeb);
   elWeb.addEventListener('pointercancel', releaseWeb);
@@ -7940,6 +8122,18 @@ function drawTouchHUD() {
   if (lesson.active) return;
   const R = ctrl.reasoner;
   const sp = cam.proj(spider.pos);
+  /* A SHORT TICK ALWAYS ANSWERS THE STICK. The reticle only exists once a card has been found;
+     this draws from the body in the direction he is pointing on every frame the stick is off
+     centre, so the thumb has feedback even when there is nothing in the cone to lock. */
+  if (ctrl.r.mag > 0.14 && sp) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(130,255,215,0.50)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(sp.x, sp.y);
+    ctx.lineTo(sp.x + ctrl.r.x * 110, sp.y + ctrl.r.y * 110);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (R.webNode) {
     const p = cam.proj({ x: R.webNode.x + (R.webNode.ox || 0), y: R.webNode.y + (R.webNode.oy || 0), z: WALL_Z + BOX_HD });
     if (p) {
@@ -8199,8 +8393,10 @@ window.addEventListener('keydown', e => {
     ctrlInterruptAI();
     ctrl.web.down = true;
     motionRec.event('input', { k: 'fire', on: 1 });
-    if (ctrl.reasoner.webNode) ctrlFireWeb(ctrl.reasoner.webNode);
-    else showToast('aim at a card first', 1.2);
+    /* SAME STATE MACHINE AS THE PAD: a live line means the key is the cut. */
+    if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) ctrlCutWeb(false);
+    else if (ctrl.reasoner.webNode) ctrlFireWeb(ctrl.reasoner.webNode);
+    else showToast('aim the right stick at a card', 1.1);
     return;
   }
   if (k === ' ' || k === 'spacebar') {
@@ -8218,7 +8414,10 @@ window.addEventListener('keyup', e => {
   if (dir) {
     ctrl.keys[k === 'arrowup' ? 'w' : k === 'arrowleft' ? 'a' : k === 'arrowdown' ? 's' : k === 'arrowright' ? 'd' : k] = false;
   }
-  if (k === 'f') { ctrl.web.down = false; if (spider.mode === 'silk' && spider.silk) ctrlCutWeb(false); }
+  if (k === 'f') {
+    ctrl.web.down = false;
+    if (spider.mode === 'silk' && spider.silk) { spider.silk.manualReel = false; spider.silk.shotHold = false; }
+  }
   if (k === ' ') { ctrl.jump.down = false; ctrl.jump.holdT = 0; }
 });
 window.addEventListener('blur', () => {
@@ -8418,6 +8617,16 @@ window.__ctl = () => ({
   mode: spider.mode, speed: Math.round(spider.speed || 0),
   reel: !!(spider.silk && spider.silk.manualReel),
   silkLen: spider.silk ? Math.round(spider.silk.len) : null,
+  lane: spider.jump ? (spider.jump.lane || null) : null,
+  style: spider.jump ? spider.jump.style : null,
+  /* WHICH WAY THE HAND IS PUSHING, in world space, on the surface he is standing on. This is the
+     input the lane decision is taken from, so a test can ask "would this stick angle leave the
+     wall?" without having to launch him to find out. */
+  wish: (() => {
+    if (ctrl.l.mag < 0.12) return null;
+    const w = ctrlSurfaceWishDir(ctrl.l.x, ctrl.l.y, V.norm(spider.up));
+    return w ? { x: +w.x.toFixed(2), y: +w.y.toFixed(2), z: +w.z.toFixed(2), towardScreen: w.z > CTRL_CFG.LANE_TOWARD_SCREEN } : null;
+  })(),
   log: ctrl.reasoner.log.slice(-6)
 });
 /* the drawn surface, so the walk can be checked against the shape rather than the AABB */

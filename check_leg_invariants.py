@@ -251,6 +251,71 @@ WEBGL_RULES = [
         'one at 1,019 units. A hand-flown jump has to arrive somewhere real.',
     ),
     (
+        'a hand-flown jump chooses a lane before it launches',
+        'const towardScreen = !!(wish && wish.z > CTRL_CFG.LANE_TOWARD_SCREEN);',
+        'ctrlLaunchFreeAir({ x: vx, y: vy, z: vz }',
+        'without the lane the jump is asked to do both at once: leave the wall for open air and '
+        'grab the cards that live on the wall. That is how he sailed past every node. z: vz here '
+        'is the old single-controller launch and must not come back.',
+    ),
+    (
+        'the wall lane holds the depth the cards live in',
+        'spider.vel.z += (holdZ - spider.pos.z) * (airLane ? 14 : 26) * sdt;',
+        None,
+        'the lane is a position hold, not a kick: it pulls him toward its own plane and damps. '
+        'A pure impulse has no plane to return to and drifts with the frame rate.',
+    ),
+    (
+        'the front-exit pump belongs to the AI, not to the hand',
+        'if (j.frontExit && !j.freeAir && j.t < 0.30',
+        'if (j.frontExit && j.t < 0.30 && spider.pos.z < frontLaneZ',
+        'vel.z += 2600 for the first third of a second is what sent every manual jump at the '
+        'camera. frontExit is false on both ctrl launchers now, and this guard is the second '
+        'lock on the same door.',
+    ),
+    (
+        'every free jump can reach the floor',
+        'if ((!j.node || j.missed || j.freeAir) && !spider.safety',
+        'if ((!j.node || j.missed) && !spider.safety',
+        'ctrlLaunchToNode sets node AND freeAir, so a hand-flown hop that missed its card met '
+        'neither clause, never landed, and sat on the floor clamp in mode jump with its legs '
+        'still curled - the dead bug. Any free jump has to be able to end on the floor.',
+    ),
+    (
+        'a hand-flown web never reels itself',
+        'reelBase: 0,',
+        'reelBase: clamp(len0 * 0.72, 900, 2100),',
+        'the AI line reels at 900-2100 u/s because the AI holds nothing. On a player line that '
+        'drags him into the card while he is still choosing his next one.',
+    ),
+    (
+        'the player owns the release of a hand-flown web',
+        '} else if (!k.manual && k.t > minSwing + 1.25 && spider.vel.y < 0) {',
+        None,
+        'this timer used to let go of the line for you a second and a quarter after the bottom '
+        'of the arc. On a manual line the only ways off are the pad tapped again or reeling in.',
+    ),
+    (
+        'the cut velocity is measured, not the constrained one',
+        'const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -3200, 3200);',
+        None,
+        'the rope hinge removes the outward component on the frame it is applied, so spider.vel '
+        'at the moment of a cut is the velocity of a body that has just been told to stop.',
+    ),
+    (
+        'the AI does not steer the face while a thumb is down',
+        'if (!ctrlHumanActive() && spider.perchAction !== \'toUnderside\'',
+        None,
+        'the auto-return-to-front rule ran on the same frames as the direct driver, so on a '
+        'side, a top or an underside the hand turned him one way and the AI turned him back.',
+    ),
+    (
+        'the web pad is opposite the stick that aims',
+        '#pad-web{left:calc(22px + env(safe-area-inset-left,0px));',
+        '#pad-web{right:calc(16px + env(safe-area-inset-right,0px));',
+        'web used to sit above the RIGHT stick, so aiming and firing were the same thumb.',
+    ),
+    (
         'a clicked goal is planned as a whole path, not one hop',
         'planMatrixPath(spider.perchNode, node, 5, 4, true)',
         None,
