@@ -636,6 +636,64 @@ function shockwave(fromNode, amp) {
   }
 }
 
+/* THE NODE IS A PILL, NOT A BOX.
+   pushNodeSlab3() draws the art panel's rounded rectangle extruded in Z with its front and back
+   shoulders rolled off by rho, so what you see is C1-smooth around every corner and bevel.
+   closestPointOnBox() walks the spider on a sharp, static AABB that is CARD_PAD (12 units) bigger
+   on X and Y and up to 9 deeper - which is why a foot hovers in empty air at the edges and why he
+   never quite touches the card he is chewing. This is the exact SDF of the shape that is DRAWN:
+   a rounded rectangle inset by rho, rounded again by rho in the (planform, depth) plane.
+   It reads nodeDepth() and the shake offsets, so feet sink with the card's dent and ride it. */
+function nodeSurfDims(n) {
+  const sx = n.w / CARD_TEX_W, sy = n.h / CARD_ART_H;
+  const a = (CARD_TEX_W * 0.5 - CARD_PAD) * sx;
+  const b = (CARD_ART_H * 0.5 - CARD_PAD) * sy;
+  const rx = CARD_RAD * sx, ry = CARD_RAD * sy;
+  /* corners are elliptical only if a node is drawn at a non-uniform scale; the drawn contour uses
+     rx and ry separately, so the SDF takes the smaller and stays inside the real shape */
+  const rxy = Math.max(1, Math.min(rx, ry));
+  const dd = nodeDepth(n);
+  /* one source of truth for the shoulder: the physics reads the same rho the renderer draws, so
+     the two cannot drift apart when the profile is tuned */
+  const rho = nodeSlabDims(a, b, dd).rho;
+  return { a, b, rx, ry, rxy, dd, rho, cx: n.x + (n.ox || 0), cy: n.y + (n.oy || 0) };
+}
+function closestPointOnNode(n, p) {
+  const d = nodeSurfDims(n);
+  const lx = p.x - d.cx, ly = p.y - d.cy, lz = p.z - WALL_Z;
+  const ex = Math.max(1e-3, d.a - d.rxy), ey = Math.max(1e-3, d.b - d.rxy);
+  const rr = Math.max(1e-3, d.rxy - d.rho);
+  const qx = Math.abs(lx) - ex, qy = Math.abs(ly) - ey;
+  const mx = Math.max(qx, 0), my = Math.max(qy, 0);
+  const dXY = Math.hypot(mx, my) + Math.min(Math.max(qx, qy), 0) - rr;
+
+  let gx, gy;
+  if (mx > 0 || my > 0) {
+    const l = Math.hypot(mx, my) || 1;
+    gx = (mx / l) * (lx >= 0 ? 1 : -1);
+    gy = (my / l) * (ly >= 0 ? 1 : -1);
+  } else if (qx > qy) { gx = lx >= 0 ? 1 : -1; gy = 0; }
+  else { gx = 0; gy = ly >= 0 ? 1 : -1; }
+
+  const qz = Math.abs(lz) - (d.dd - d.rho);
+  const wx = Math.max(dXY, 0), wz = Math.max(qz, 0);
+  const dist = Math.hypot(wx, wz) + Math.min(Math.max(dXY, qz), 0) - d.rho;
+
+  let nx, ny, nz;
+  if (wx > 0 || wz > 0) {
+    const wl = Math.hypot(wx, wz) || 1;
+    nx = gx * (wx / wl); ny = gy * (wx / wl); nz = (wz / wl) * (lz >= 0 ? 1 : -1);
+  } else if (dXY > qz) { nx = gx; ny = gy; nz = 0; }
+  else { nx = 0; ny = 0; nz = lz >= 0 ? 1 : -1; }
+
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl; ny /= nl; nz /= nl;
+  return {
+    point: { x: p.x - nx * dist, y: p.y - ny * dist, z: p.z - nz * dist },
+    normal: { x: nx, y: ny, z: nz }, dist, inside: dist < 0
+  };
+}
+
 function snapToFace(node, p, n) {
   const hw = node.w * 0.5, hh = node.h * 0.5, hd = BOX_HD;
   const cx = node.x, cy = node.y, cz = WALL_Z;
@@ -836,7 +894,7 @@ function updateKeyboardIntent() {
   pointer.attention = 1;
   const ahead = V.add(spider.pos, V.mul(dir, 460));
   if (spider.mode === 'perch' && spider.perchNode) {
-    const hit = closestPointOnBox(spider.perchNode, ahead);
+    const hit = closestPointOnNode(spider.perchNode, ahead);
     pointer.hover = spider.perchNode;
     pointer.wallHit = hit.point;
     pointer.ground = null;
@@ -2111,7 +2169,12 @@ function resolveSceneCollision(rad, ignoreNode) {
     const dx = spider.pos.x - n.x, dy = spider.pos.y - n.y, dz = spider.pos.z - WALL_Z;
     const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
     if (ax >= hx || ay >= hy || az >= hz) continue;
-    const px = hx - ax, py = hy - ay;
+    /* NARROW PHASE: THE SHAPE THAT IS DRAWN. The AABB above is square at the corners and 9 units
+       too deep, so a body passing a rounded corner used to be shoved off an invisible edge. The
+       AABB stays as the cheap broad phase; the SDF decides. */
+    const hit = closestPointOnNode(n, spider.pos);
+    if (hit.dist >= rad) continue;
+    const dd = nodeDepth(n);
     /* DEPTH IS THE RULE, NOT A PREFERENCE. The old resolution picked the axis of least
        penetration, and for a body falling through a card that axis is almost always y - so
        instead of being kept out of the slab it was shoved onto the card's top face, fell
@@ -2120,17 +2183,16 @@ function resolveSceneCollision(rad, ignoreNode) {
        of the card he was about to pass through, which is both the honest solid answer and
        the one the camera can see. Sideways and vertical pushes are left for the case where
        he is already clear in depth and only grazing a face. */
-    if (az < BOX_HD - 6) {
+    if (az < dd - 6) {
       const from = Math.round(dz);
-      spider.pos.z = WALL_Z + hz;
+      spider.pos.z = WALL_Z + dd + rad;
       if (spider.vel.z < 0) spider.vel.z = 0;
       motionRec.event('depth', { node: n.id, dz: from, y: Math.round(spider.pos.y), mode: spider.mode });
-    } else if (px <= py) {
-      const sgn = dx >= 0 ? 1 : -1;
-      spider.pos.x = n.x + sgn * hx; if (spider.vel.x * sgn < 0) spider.vel.x = 0;
     } else {
-      const sgn = dy >= 0 ? 1 : -1;
-      spider.pos.y = n.y + sgn * hy; if (spider.vel.y * sgn < 0) spider.vel.y = 0;
+      /* push out along the surface normal, which on a rounded corner is the honest direction */
+      spider.pos = V.add(hit.point, V.mul(hit.normal, rad));
+      const vn = V.dot(spider.vel, hit.normal);
+      if (vn < 0) spider.vel = V.sub(spider.vel, V.mul(hit.normal, vn));
     }
     n.flash = Math.max(n.flash || 0, 0.20);
     return true;
@@ -2151,19 +2213,14 @@ function computeIdealFoothold(leg, bb, leadVec) {
 
   if (spider.mode === 'perch' && spider.perchNode) {
     const node = spider.perchNode;
-    if (Math.abs(bb.u.y) > 0.9) {
-      const faceY = node.y + (bb.u.y > 0 ? node.h * 0.5 : -node.h * 0.5);
-      const mx = Math.max(60, node.w * 0.5 - 40), mz = Math.max(50, BOX_HD - 40);
-      let ox = clamp(rawWorld.x, node.x - mx, node.x + mx) - spider.pos.x;
-      let oz = clamp(rawWorld.z, WALL_Z - mz, WALL_Z + mz) - spider.pos.z;
-      const fanMax = REACH * FLAT_FACE_IK * 0.92, rl = Math.hypot(ox, oz);
-      if (rl > fanMax) { ox *= fanMax / rl; oz *= fanMax / rl; }
-      return { pos: { x: spider.pos.x + ox, y: faceY, z: spider.pos.z + oz }, n: { x: 0, y: bb.u.y > 0 ? 1 : -1, z: 0 } };
-    }
-    const probe = V.sub(rawWorld, V.mul(bb.u, STAND * 1.1));
-    let hit = closestPointOnBox(node, probe);
     const hip = hipWorld(leg, bb, spider.pos);
-    if (V.dist(hit.point, hip) > REACH * 0.88) hit = closestPointOnBox(node, V.lerp(spider.pos, probe, 0.70));
+    /* ONE PROBE, ON THE DRAWN SHAPE. This used to branch on flat faces and clamp the foot to a
+       hard Y plane at node.h/2, which is the BOX's top - 24 units above the wall that is
+       rendered - so every planted foot hovered, and a leg reaching past the lip stood on air.
+       The SDF handles the flat top, the side walls and the rounded shoulders with the same
+       code and a continuous normal, so a foot past the edge now curls over the bevel. */
+    let hit = closestPointOnNode(node, rawWorld);
+    if (V.dist(hit.point, hip) > REACH * 0.88) hit = closestPointOnNode(node, V.lerp(spider.pos, rawWorld, 0.70));
     return { pos: hit.point, n: hit.normal };
   }
   return { pos: { x: rawWorld.x, y: FLOOR_Y, z: rawWorld.z }, n: { x: 0, y: 1, z: 0 } };
@@ -2204,19 +2261,24 @@ function applySpiderScale() {
   REACH = L1 + L2; REST_R = 236 * SP_L * SP_S;
   if (spider.mode === 'walk') spider.pos.y = FLOOR_Y + STAND;
   else if (spider.mode === 'perch' && spider.perchNode) {
-    const hit = closestPointOnBox(spider.perchNode, spider.pos);
-    const fac = snapToFace(spider.perchNode, hit.point, hit.normal);
-    spider.pos = V.add(fac.point, V.mul(fac.normal, STAND));
-    spider.up = fac.normal;
+    const hit = closestPointOnNode(spider.perchNode, spider.pos);
+    spider.pos = V.add(hit.point, V.mul(hit.normal, STAND));
+    spider.up = hit.normal;
   }
   seatAllFeet();
 }
 
-/* ---------------- latching, jumping, swinging, hanging ---------------- */
-function landingFaceOk(node, p, n) { const f = snapToFace(node, p, n); return f.normal.y > -0.3 && f.normal.z > -0.35; }
+/* A LANDING IS A POINT ON THE DRAWN SURFACE. snapToFace() forced every latch onto one of six
+   flat planes of the outer BOX, so he arrived 24 units proud of the wall he had hit and snapped
+   off a bevel that the picture shows as a curve. The SDF places him on the pill, normal and
+   all. */
+function landingFaceOk(node, p, n) {
+  const f = closestPointOnNode(node, p);
+  return f.normal.y > -0.3 && f.normal.z > -0.35;
+}
 
 function latchOntoNode(node, hitPoint, hitNormal) {
-  const fac = snapToFace(node, hitPoint, hitNormal);
+  const fac = closestPointOnNode(node, hitPoint);
   hitPoint = fac.point; hitNormal = fac.normal;
   /* how far he had to be moved to make the landing work. A big number is a teleport,
      not a landing - that is the fall that snaps onto a card he never reached. */
@@ -2303,7 +2365,7 @@ function requestJump(tx, ty, tz, targetNode, forcedStyle = null) {
     const flatFwd = V.sub(spider.fwd, V.mul(spider.up, V.dot(spider.fwd, spider.up)));
     const facing = (V.len(flatDir) > 1e-3 && V.len(flatFwd) > 1e-3) ? V.dot(V.norm(flatDir), V.norm(flatFwd)) : 1;
     if (V.dot(dir, spider.up) < -0.18 || facing < 0.82) {
-      const node = spider.perchNode, edgeHit = closestPointOnBox(node, targetPos);
+      const node = spider.perchNode, edgeHit = closestPointOnNode(node, targetPos);
       const needEdge = V.dot(dir, spider.up) < -0.18;
       spider.perchAction = 'prepJump';
       spider.pendingJump = {
@@ -2969,8 +3031,17 @@ function updateGait(dt, time, bb, velVec, locked = false) {
       const e = smooth(leg.stepT);
       const lift = Math.sin(Math.PI * leg.stepT) * 26 * SP_S * (0.65 + 0.35 * SP_L);
       const outPush = Math.sin(Math.PI * leg.stepT) * 12 * SP_S * leg.side;
-      const base = V.lerp(leg.start, leg.goal, e);
-      const nMix = V.norm(V.lerp(leg.startN, leg.goalN, e));
+      const base0 = V.lerp(leg.start, leg.goal, e);
+      let nMix = V.norm(V.lerp(leg.startN, leg.goalN, e));
+      /* THE STEP IS AN ARC OVER THE PILL, NOT A CHORD THROUGH IT. A straight lerp between two
+         footholds cuts the corner off the card, so a leg crossing a bevel dipped inside it. The
+         mid-step point is projected onto the same SDF the feet stand on, which bends the arc
+         round the curve for free. */
+      let base = base0;
+      if (spider.mode === 'perch' && spider.perchNode) {
+        const surfStep = closestPointOnNode(spider.perchNode, base0);
+        base = surfStep.point; nMix = surfStep.normal;
+      }
       leg.foot = V.add(V.add(base, V.mul(nMix, lift)), V.mul(bb.r, outPush));
       leg.footN = nMix;
       if (leg.stepT >= 1) {
@@ -3186,7 +3257,9 @@ function step(dt, time) {
     if (em.stage === 'climb' && em.stageT > 3.2) { em.stage = 'turn'; em.turnT = 0; }
     if (em.stage === 'climb' && spider.mode === 'perch' && spider.perchNode) {
       const node = spider.perchNode;
-      const stagePt = { x: node.x, y: node.y + node.h * 0.5 + STAND, z: WALL_Z };
+      /* the stage point is the centre of the DRAWN top wall, not of the box */
+      const topC = closestPointOnNode(node, { x: node.x, y: node.y + node.h, z: WALL_Z });
+      const stagePt = V.add(topC.point, V.mul(topC.normal, STAND));
       const toStage = V.sub(stagePt, spider.pos), dist = V.len(toStage);
       if (dist < 42 && spider.up.y > 0.82) {
         spider.pos = V.copy(stagePt); spider.up = { x: 0, y: 1, z: 0 }; spider.speed = 0; spider.vel = { x: 0, y: 0, z: 0 };
@@ -3200,8 +3273,11 @@ function step(dt, time) {
         if (V.len(tang) > 1) spider.fwd = rotateInPlane(bb.f, V.norm(tang), bb.u, PERCH_TURN * 1.4 * dt);
         const sp = clamp(dist * 3.2, 220 * SP_S, 420 * SP_S); spider.speed = sp;
         const moveVel = V.mul(spider.fwd, sp); spider.vel = moveVel;
-        const q = V.add(spider.pos, V.mul(moveVel, dt)), raw = closestPointOnBox(node, q);
-        const surf = (raw.normal.y > 0.4 || V.dot(raw.normal, spider.up) > 0.55) ? raw : snapToFace(node, q, spider.up);
+        const q = V.add(spider.pos, V.mul(moveVel, dt));
+        /* STAGING WALKS ON THE PILL TOO. snapToFace() forced the walk onto one of six flat
+           planes of the outer box, so the last few steps before a pose were taken 24 units
+           proud of the wall. The SDF has no planes to snap to. */
+        const surf = closestPointOnNode(node, q);
         spider.pos = V.add(surf.point, V.mul(surf.normal, STAND));
         spider.up = V.norm(V.lerp(spider.up, surf.normal, Math.min(1, dt * 18)));
         const newF = V.sub(spider.fwd, V.mul(spider.up, V.dot(spider.fwd, spider.up)));
@@ -3801,7 +3877,7 @@ function step(dt, time) {
             if (lesson.awaitDrop && n === lesson.dropIgnore) continue;
             if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + STAND + 40) continue;
             if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + STAND + 40) continue;
-            const hit = closestPointOnBox(n, spider.pos);
+            const hit = closestPointOnNode(n, spider.pos);
             if (hit.dist < STAND) {
               if (!landingFaceOk(n, hit.point, hit.normal)) continue;
               if (j.style === 'spring' && n === j.node && spider.vel.y > 0) continue;
@@ -3825,7 +3901,7 @@ function step(dt, time) {
       if (!landed && spider.safety && spider.safety.node && j.t >= j.airDur + 0.05) landed = beginDragline(spider.safety.node);
       if (!landed && j.wallStick <= 0 && j.t >= j.airDur + 0.16) {
         if (j.node) {
-          const hit = closestPointOnBox(j.node, spider.pos);
+          const hit = closestPointOnNode(j.node, spider.pos);
           if (landingFaceOk(j.node, hit.point, hit.normal) && hit.dist < STAND * 3.2) {
             latchOntoNode(j.node, hit.point, hit.normal);
           } else {
@@ -4015,7 +4091,7 @@ function step(dt, time) {
           latchOntoNode(dest, { x: spider.pos.x, y: dest.y + hh, z: clamp(spider.pos.z, WALL_Z - BOX_HD * 0.7, WALL_Z + BOX_HD * 0.7) }, { x: 0, y: 1, z: 0 });
           landed = true; break;
         }
-        const hit = closestPointOnBox(dest, spider.pos);
+        const hit = closestPointOnNode(dest, spider.pos);
         if (k.t > 0.16 && hit.dist < STAND + 30 && landingFaceOk(dest, hit.point, hit.normal)) {
           latchOntoNode(dest, hit.point, hit.normal); landed = true; break;
         }
@@ -4105,7 +4181,7 @@ function step(dt, time) {
         for (const n of graph.nodes) {
           if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + STAND + 45) continue;
           if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + STAND + 45) continue;
-          const hit = closestPointOnBox(n, spider.pos);
+          const hit = closestPointOnNode(n, spider.pos);
           if (!hasMoreHops && !k.sling && n === destNode && k.t > 0.14 && hit.dist < STAND + 55 && landingFaceOk(n, hit.point, hit.normal)) {
             latchOntoNode(n, hit.point, hit.normal); latched = true; break;
           }
@@ -4206,7 +4282,7 @@ function step(dt, time) {
             k.phase = 'fly'; k.t = 0; k.flyDur = 0.20;
           }
         } else {
-          const hitTarget = closestPointOnBox(k.landNode || k.node, spider.pos);
+          const hitTarget = closestPointOnNode(k.landNode || k.node, spider.pos);
           if (!k.sling && hitTarget.dist < STAND + 95 && k.t > 0.20 && landingFaceOk(k.node, hitTarget.point, hitTarget.normal)) {
             latchOntoNode(k.node, hitTarget.point, hitTarget.normal);
           } else if (k.t > minSwing + 1.25 && spider.vel.y < 0) {
@@ -4332,10 +4408,20 @@ function step(dt, time) {
           else { wantSpeed = 0; lockedFeet = true; wantJaw = 0.35 + Math.sin(time * 16) * 0.25; }
         }
       } else if (spider.perchAction === 'munch') {
-        wantSpeed = 0; lockedFeet = true; spider.biteClock += dt; wantJaw = 0.45 + 0.45 * Math.sin(time * 28);
+        wantSpeed = 0; lockedFeet = true; spider.biteClock += dt;
+        const biteWave = 0.5 + 0.5 * Math.sin(time * 28);
+        wantJaw = 0.45 + 0.45 * Math.sin(time * 28);
+        /* NOSE DOWN, WEIGHT FORWARD. The mandibles used to chew at body height - mouthWorld()
+           sits 8 units below the centre, the body is STAND above the card and the dip was 6..9,
+           so he was biting air roughly 60 units up. The pitch tips the mouth down onto the card
+           and the deeper crouch puts his weight over the front legs. */
+        wantEmotePitch -= 0.30 + 0.12 * biteWave;
         if (spider.biteClock > 0.24) {
           spider.biteClock = 0; node.munched++; shakeNode(node, 4.8);
-          spawnCrumbs(mouthWorld(), bb.u, GROUP_COL[node.group] || '#7dffcf', 3);
+          /* CRUMBS WHERE THE JAWS ARE. mouthWorld() is in mid-air; projecting it onto the drawn
+             surface puts the bite on the card, which is the whole point of the gesture. */
+          const biteHit = closestPointOnNode(node, mouthWorld());
+          spawnCrumbs(biteHit.point, biteHit.normal, GROUP_COL[node.group] || '#7dffcf', 4);
           maybeTripNodeRun(node, 'munched', 0.16);
         }
         if (spider.actionTimer <= 0) brainChoosePerchAction(node);
@@ -4378,9 +4464,12 @@ function step(dt, time) {
       spider.speed += (wantSpeed - spider.speed) * Math.min(1, dt * 9);
       const moveVel = V.mul(bb.f, spider.speed); spider.vel = moveVel;
       if (spider.speed > 1) {
-        const mayWrap = spider.perchAction === 'toUnderside' || spider.perchAction === 'toTop' || spider.perchAction === 'prepJump';
+        /* ONE CONTINUOUS SURFACE. `mayWrap` used to decide between wrapping round the box and
+           snapping to the nearest of six flat faces; with the SDF there are no faces, only a
+           surface with a normal at every point, so a step over a rounded corner is the same
+           code as a step across the top. */
         const q = V.add(spider.pos, V.mul(moveVel, dt));
-        const surf = mayWrap ? closestPointOnBox(node, q) : snapToFace(node, q, bb.u);
+        const surf = closestPointOnNode(node, q);
         spider.pos = V.add(surf.point, V.mul(surf.normal, STAND));
         spider.up = V.norm(V.lerp(spider.up, surf.normal, Math.min(1, dt * 15)));
         const newF = V.sub(spider.fwd, V.mul(spider.up, V.dot(spider.fwd, spider.up)));
@@ -4480,7 +4569,7 @@ function step(dt, time) {
 
   if (spider.mode === 'silk' || spider.mode === 'jump' || spider.mode === 'hang') bodyBob = -spider.landSquash;
   else {
-    const munchDip = (spider.mode === 'perch' && !spider.emote && spider.perchAction === 'munch') ? (6 + Math.sin(time * 28) * 3.5) * SP_S : 0;
+    const munchDip = (spider.mode === 'perch' && !spider.emote && spider.perchAction === 'munch') ? (18 + Math.sin(time * 28) * 4.5) * SP_S : 0;
     bodyBob = Math.sin(time * 5.2) * 1.1 * SP_S + Math.sin(time * 13.0) * 1.3 * (spider.speed / (150 * SP_S)) - spider.landSquash - munchDip + emoteLift;
   }
 
@@ -5581,7 +5670,12 @@ function buildSpider3() {
   const avLen = Math.hypot(avRaw.x, avRaw.y, avRaw.z);
   const airTrail = avLen > 2500 ? V.mul(avRaw, 2500 / avLen) : avRaw;
   const flatFace = spider.mode === 'perch' && Math.abs(bb.u.y) > 0.9;
-  const ik = flatFace ? FLAT_FACE_IK : 1, l1 = L1 * ik, l2 = L2 * ik, ikReach = l1 + l2;
+  /* THE LEGS USED TO SHRINK 38% IN ONE FRAME. FLAT_FACE_IK is 0.62, and it was applied the
+     instant abs(bb.u.y) crossed 0.9 - a hard pop every time he rolled over a top or bottom
+     edge. It is a blend now, so the legs shorten over the same twenty degrees of roll that
+     takes him round the corner. */
+  const flatBlend = spider.mode === 'perch' ? smooth(clamp((Math.abs(bb.u.y) - 0.72) / 0.26, 0, 1)) : 0;
+  const ik = lerp(1, 0.78, flatBlend), l1 = L1 * ik, l2 = L2 * ik, ikReach = l1 + l2;
 
   const headPos = V.add(bc, V.mul(bb.f, 16 * SP_S));
   const buttPos = V.add(bc, V.add(V.mul(bt.f, -62 * SP_S), V.mul(bt.u, -2 * SP_S)));
@@ -5625,7 +5719,7 @@ function buildSpider3() {
        surface and leaves the ones hanging into open air completely alone. */
     const card = spider.perchNode;
     if (card && spider.emote && spider.emote.stage === 'perform') {
-      const hit = closestPointOnBox(card, foot);
+      const hit = closestPointOnNode(card, foot);
       if (hit.dist < 0) {
         const pen = -hit.dist;
         if (pen > FOOT_PROBE.pen) {
@@ -5996,7 +6090,11 @@ function cardContour(a, b, rx, ry, perCorner) {
    is the edge radius, and each ring is {d, z} - how far inside the planform, how far
    through the depth. Ring order runs back face -> wall -> front face. */
 function nodeSlabDims(a, b, dd) {
-  const rho = Math.min(dd * 0.5, Math.min(a, b) * 0.11, 30);
+  /* THE SHOULDER WAS THIN. rho was capped at 30 against planform corners of 156, so the sides of
+     the slab read as flat walls with a chamfer - "curved on the four corners only". The bevel now
+     scales with the card's own thickness and planform, which is what makes the front and back
+     faces roll into the walls instead of meeting them at an edge. */
+  const rho = Math.min(dd * 0.42, Math.min(a, b) * 0.20, 64);
   const M = 0.2929;                        /* 1 - cos 45 */
   return {
     rho,
@@ -6594,7 +6692,7 @@ function drawDebugOverlayHUD() {
   for (const leg of spider.legs) {
     const bad = isFootViolating(leg, bb); if (bad) viol++;
     let surfD = 0;
-    if (spider.mode === 'perch' && spider.perchNode) { surfD = closestPointOnBox(spider.perchNode, leg.foot).dist; if (surfD > 6) off++; }
+    if (spider.mode === 'perch' && spider.perchNode) { surfD = closestPointOnNode(spider.perchNode, leg.foot).dist; if (surfD > 6) off++; }
     flags.push({ bad, surfD });
   }
   const lines = [
@@ -7444,6 +7542,28 @@ window.__sfx = (what) => {
            played: SFX.played, lastImpact: +SFX.lastImpact.toFixed(2), lastZap: +SFX.lastZap.toFixed(2), lastGlitch: +SFX.lastGlitch.toFixed(2) };
 };
 window.__dock = (v) => { if (v !== undefined) setDock(v); return { open: dockOpen, hidden: document.getElementById('status').classList.contains('closed') }; };
+/* the drawn surface, so the walk can be checked against the shape rather than the AABB */
+window.__nodeDims = (id) => { const n = nodeById[id]; return n ? nodeSurfDims(n) : null; };
+/* how deep the BODY is relative to the card - the number that decides whether a pose clips */
+window.__body = () => {
+  const n = spider.perchNode; if (!n) return null;
+  const bc = bodyCenter(), h = closestPointOnNode(n, bc);
+  return { d: +h.dist.toFixed(1), bob: +bodyBob.toFixed(1), pad: [+h.point.x.toFixed(0), +h.point.y.toFixed(0)] };
+};
+/* how far the mandibles are from the card he is chewing */
+window.__mouth = () => {
+  const n = spider.perchNode; if (!n) return null;
+  const m = mouthWorld(), h = closestPointOnNode(n, m);
+  return { d: +h.dist.toFixed(1), point: [+h.point.x.toFixed(0), +h.point.y.toFixed(0), +h.point.z.toFixed(0)],
+           mouth: [+m.x.toFixed(0), +m.y.toFixed(0), +m.z.toFixed(0)] };
+};
+window.__sdf = (id, p) => {
+  const n = nodeById[id]; if (!n) return null;
+  const h = closestPointOnNode(n, p);
+  const q = closestPointOnBox(n, p);
+  return { sdf: { d: +h.dist.toFixed(2), n: [+h.normal.x.toFixed(2), +h.normal.y.toFixed(2), +h.normal.z.toFixed(2)], p: [+h.point.x.toFixed(1), +h.point.y.toFixed(1), +h.point.z.toFixed(1)] },
+           box: { d: +q.dist.toFixed(2), n: [+q.normal.x.toFixed(2), +q.normal.y.toFixed(2), +q.normal.z.toFixed(2)] } };
+};
 /* IS HE FACING ME? +1 means his front is dead on the camera, -1 means the opposite. */
 window.__audience = () => {
   const bb = bodyBasis(), bc = bodyCenter();
@@ -7527,7 +7647,7 @@ window.__leap = (dx = 0, dy = 0, targetId = null) => {
 };
 window.__turnTo = (id) => {
   const n = nodeById[id]; if (!n || !spider.perchNode) return null;
-  const hit = closestPointOnBox(n, spider.pos), p = V.add(hit.point, V.mul(hit.normal, STAND));
+  const hit = closestPointOnNode(n, spider.pos), p = V.add(hit.point, V.mul(hit.normal, STAND));
   requestJump(p.x, p.y, p.z, n);
   return { mode: spider.mode, action: spider.perchAction, pending: !!spider.pendingJump };
 };window.__go = (id) => { const n = nodeById[id]; if (!n) return null; travelToNode(n); return spider.mode; };
@@ -7594,7 +7714,7 @@ window.__diag = () => {
     if (!isFinite(leg.foot.x + leg.foot.y + leg.foot.z + leg.ideal.x + leg.ideal.y + leg.ideal.z)) nan++;
     if (leg.stepT < 1) stepCount++;
     let sd = -1;
-    if (spider.mode === 'perch' && spider.perchNode) { sd = Math.round(closestPointOnBox(spider.perchNode, leg.foot).dist); if (sd > 6) offSurf++; }
+    if (spider.mode === 'perch' && spider.perchNode) { sd = Math.round(closestPointOnNode(spider.perchNode, leg.foot).dist); if (sd > 6) offSurf++; }
     const rel = V.sub(leg.foot, bc), ang = Math.atan2(V.dot(rel, bb.r), V.dot(rel, bb.f));
     bySide[leg.side].push({ k: leg.k, ang });
     legs.push({ i: leg.i, side: leg.side, k: leg.k, bad, sd, stepT: +leg.stepT.toFixed(2) });

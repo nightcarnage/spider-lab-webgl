@@ -209,11 +209,12 @@ WEBGL_RULES = [
     ),
     (
         'collision with a card resolves along DEPTH, not whichever axis is shallowest',
-        'spider.pos.z = WALL_Z + hz;',
+        'spider.pos.z = WALL_Z + dd + rad;',
         'if (pz <= px && pz <= py)',
         'least-penetration axis resolution shoves a falling body onto the card top, where it '
         'falls again and is shoved again - the stutter through top and bottom planes. Depth '
-        'must win, and it must push to the FRONT lane, which is the side the camera is on.',
+        'must win, and it must push to the FRONT lane, which is the side the camera is on. The '
+        'depth now comes from nodeDepth() so the push agrees with the drawn slab.',
     ),
     (
         'the front lane is the one thing flight is aimed at',
@@ -433,13 +434,36 @@ WEBGL_RULES = [
         'surface before the legs were drawn in through the turn.',
     ),
     (
-        'the card is solid under a drawn foot - measured against the box, not the plane',
-        'const hit = closestPointOnBox(card, foot);',
+        'the card is solid under a drawn foot - measured against the drawn pill',
+        'const hit = closestPointOnNode(card, foot);',
         None,
         'every pose is hand-tuned, so one constant can always be a few units wrong at a seam. '
         'This floor guarantees no drawn toe is ever INSIDE a card, whatever a pose asks for. '
-        'It has to be the box test: measured against the top plane, a leg deliberately splayed '
-        'out over the lip reads as clipping and gets fought by the floor.',
+        'It has to match the SHAPE: measured on the AABB, a foot on the rendered wall reads as 24 '
+        'units INSIDE, and a leg splayed over the lip reads as a hit.',
+    ),
+    (
+        'the walk is on the drawn pill, not the box',
+        'const hit = closestPointOnNode(n, spider.pos);',
+        'const surf = mayWrap ? closestPointOnBox',
+        'pushNodeSlab3() draws a rounded rectangle extruded with rolled shoulders; the box is 12 '
+        'units bigger on X and Y and up to 9 deeper. Walking the AABB put every planted foot 24 '
+        'units above the wall that is rendered and made a rounded corner look like a snap.',
+    ),
+    (
+        'the crunch reaches the card',
+        'const biteHit = closestPointOnNode(node, mouthWorld());',
+        None,
+        'mouthWorld() sits 8 units under the body centre, and the body is STAND above the card, '
+        'so chewing at body height bit air ~60 units up. The pitch, the deeper dip and this '
+        'projection are what put the crumbs on the card.',
+    ),
+    (
+        'the legs shorten over a corner instead of popping',
+        'const ik = lerp(1, 0.78, flatBlend), l1 = L1 * ik, l2 = L2 * ik, ikReach = l1 + l2;',
+        'const ik = flatFace ? FLAT_FACE_IK : 1, l1 = L1 * ik, l2 = L2 * ik, ikReach = l1 + l2;',
+        'FLAT_FACE_IK is 0.62 and it was switched on the instant abs(bb.u.y) crossed 0.9, so the '
+        'legs shrank 38% in one frame every time he rolled over a top or bottom edge.',
     ),
     (
         'no emote freezes the feet in body space any more (rigidRoll)',
