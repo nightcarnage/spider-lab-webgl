@@ -158,6 +158,20 @@
   #arc-hit{fill:none;stroke:transparent;stroke-width:30;stroke-linecap:round;pointer-events:stroke;cursor:grab}
   #arc-perfect{fill:rgba(255,214,110,.95)}
   #arc-puck{fill:#e6fffa}
+  /* THE GOLD LANE IS WHERE A PUSH PAYS, AND THE DOT IS WHERE HE IS. The tube could say how fast
+     your thumb was moving, but not when to move it - so the swing read as a lottery: the same
+     stroke was a big one or a wasted one depending on where the pendulum happened to be. The lane
+     is the bottom of the arc, the one part of the cycle where a kick is worth anything, and the
+     dot is the body's phase riding in the same lane. Put the dot on the gold and push. It lives
+     INSIDE the capsule because the fill is the thumb and would cover anything drawn on the tube. */
+  #arc-hot{fill:none;stroke:rgba(255,214,110,.22);stroke-width:5;stroke-linecap:butt;
+      pointer-events:none;transition:stroke .12s}
+  #swing-arc.window #arc-hot{stroke:rgba(255,232,160,.85)}
+  #arc-theta{fill:rgba(190,255,238,.95);stroke:rgba(4,20,18,.85);stroke-width:1.6;
+      pointer-events:none;opacity:0;transition:opacity .16s,fill .12s}
+  #swing-arc.phase #arc-theta{opacity:1}
+  #swing-arc.window #arc-theta{fill:#fff3ce}
+  #swing-arc.drive #arc-theta{fill:rgba(90,240,190,.95)}
   /* the label has to survive the fill running under it, so it carries its own dark outline */
   #arc-label{fill:#eafff7;stroke:rgba(2,14,16,.85);stroke-width:2.6;paint-order:stroke;
       font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:600;
@@ -166,7 +180,11 @@
   #swing-arc.live{opacity:1}
   #dial-l.arc-drag #arc-rim{stroke:rgba(190,255,238,1)}
   #dial-l.arc-drag #arc-hit{cursor:grabbing}
-  #swing-arc.perfect #arc-rim{stroke:#ffd98f}
+  /* THE RELEASE TELLS YOU WHEN, NOT THE PUSH. The perfect-release flash used to paint the whole
+     rim gold, which is the same colour the gold lane speaks - two different facts in one colour
+     is why the lane went unread. The flash belongs on the marker that marks the release angle. */
+  #arc-perfect{transition:fill .1s}
+  #swing-arc.perfect #arc-perfect{fill:#ffffff}
   #swing-arc.perfect #arc-puck{fill:#fff3d0}
   /* THE JOYSTICK IS A REAL CIRCLE WITH A REAL EDGE. It used to be an invisible surface filling the
      box, so the touch area had no relationship to anything drawn. 66% of the box matches the drawn
@@ -248,11 +266,13 @@
   <svg id="swing-arc" viewBox="0 0 200 200" aria-hidden="true">
     <path id="arc-rim" d=""/>
     <path id="arc-core" d=""/>
+    <path id="arc-hot" d=""/>
     <path id="arc-fill" d=""/>
     <path id="arc-hit" d=""/>
     <circle id="arc-perfect" r="3" cx="100" cy="182"/>
     <text id="arc-label" font-size="10" letter-spacing="2.6"><textPath href="#arc-rim" startOffset="26%">swing</textPath></text>
     <circle id="arc-puck" r="6" cx="100" cy="182"/>
+    <circle id="arc-theta" r="4.4" cx="100" cy="182"/>
   </svg>
   <div id="stick-l" class="stick"><i></i></div>
 </div>
@@ -1680,7 +1700,10 @@ const SWING_FUN = {
   COIL_GAIN: 3.6,                         /* apex pre-load discharge */
   MASS_BUILD: 2.6, MASS_DECAY: 0.62,
   ZETA_0: 0.30, ZETA_V: 1.35, ZETA_E: 2.2,
-  WHIP_ETA: 0.38                          /* radial fall energy redirected tangentially */
+  WHIP_ETA: 0.38,                         /* radial fall energy redirected tangentially */
+  HOLD_FLOOR: 0.60,                       /* a thumb held on the tube is a steady push */
+  THETA_MAX: 1.75,                        /* the swing arc the phase dot is scaled to (~100deg) */
+  WINDOW_RAD: 0.845                       /* |theta| inside this is where the push kernel > 0.6 */
 };
 
 const ctrl = {
@@ -9248,6 +9271,8 @@ const arcPuck = document.getElementById('arc-puck');
 const arcRim = document.getElementById('arc-rim');
 const arcCore = document.getElementById('arc-core');
 const arcPerfect = document.getElementById('arc-perfect');
+const arcHot = document.getElementById('arc-hot');
+const arcTheta = document.getElementById('arc-theta');
 /* THE CAPSULE RUNS FROM 10 O'CLOCK TO 3 O'CLOCK. In screen angles that is 210deg -> 0deg,
    sweeping DOWN the left side, around the bottom, and up to the right - two hundred and ten
    degrees of one circle at r=82 of a 200 box, OUTSIDE the joystick's 66% bezel. The span is over
@@ -9258,12 +9283,13 @@ function dialPt(r, deg) {
   const a = deg * Math.PI / 180;
   return { x: DIAL_C + Math.cos(a) * r, y: DIAL_C + Math.sin(a) * r };
 }
-function arcPath(a0, a1) {
+function arcPath(a0, a1, rad) {
+  const rr = rad === undefined ? ARC_R : rad;
   if (Math.abs(a0 - a1) < 0.25) a1 = a0 - 0.25;
-  const p0 = dialPt(ARC_R, a0), p1 = dialPt(ARC_R, a1);
+  const p0 = dialPt(rr, a0), p1 = dialPt(rr, a1);
   const large = Math.abs(a0 - a1) > 180 ? 1 : 0;
   return 'M ' + p0.x.toFixed(2) + ' ' + p0.y.toFixed(2) +
-         ' A ' + ARC_R + ' ' + ARC_R + ' 0 ' + large + ' 0 ' + p1.x.toFixed(2) + ' ' + p1.y.toFixed(2);
+         ' A ' + rr + ' ' + rr + ' 0 ' + large + ' 0 ' + p1.x.toFixed(2) + ' ' + p1.y.toFixed(2);
 }
 const ARC_FULL = arcPath(ARC_A0, ARC_A1);
 if (arcRim) arcRim.setAttribute('d', ARC_FULL);
@@ -9276,6 +9302,13 @@ if (arcPerfect) {
   arcPerfect.setAttribute('cx', pf.x.toFixed(1));
   arcPerfect.setAttribute('cy', pf.y.toFixed(1));
 }
+/* THE GOLD STRETCH, DRAWN ONCE. W(theta) is above 0.6 inside |theta| < WINDOW_RAD, so that is
+   exactly where a push pays; the same angle run through the dot's own scale turns it into the
+   stretch of tube to tint. It never moves, so it is not redrawn. */
+const ARC_C = (ARC_A0 + ARC_A1) / 2;
+const ARC_WIN_DEG = (SWING_FUN.WINDOW_RAD / SWING_FUN.THETA_MAX) * ARC_SPAN / 2;
+const ARC_LANE = ARC_R - 12;                 /* inside the capsule: the fill is the thumb's */
+if (arcHot) arcHot.setAttribute('d', arcPath(ARC_C + ARC_WIN_DEG, ARC_C - ARC_WIN_DEG, ARC_LANE));
 
 /* ---- THE SWING TUBE IS A THROTTLE, NOT A GAUGE ----
    It used to fill with the swing's own flatness, which made it a read-out: it told you how the
@@ -9333,7 +9366,8 @@ if (arcHit && dialEl) {
   arcHit.addEventListener('pointerup', arcEnd);
   arcHit.addEventListener('pointercancel', arcEnd);
 }
-const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null };
+const dialCache = { ang: null, q: -1, live: null, glow: -1, thumb: 0, perfect: null,
+                    qT: -1, phaseOn: null, winOn: null, driveOn: null, hinted: 0 };
 function dialTick(dt) {
   const frameDt = Math.max(0.001, Math.min(0.05, dt || 0.016));
   if (!dialEl) return;
@@ -9369,6 +9403,22 @@ function dialTick(dt) {
   if (arcDrag.id === null || performance.now() - arcDrag.t > 90) {
     arcDrag.rate *= Math.exp(-frameDt / (arcDrag.id === null ? 0.16 : 0.10));
   }
+  /* A HELD THUMB IS A PUSH, NOT A WAIT. A swipe was the only thing that fed the solver, so the
+     control asked you to guess the right moment or get nothing back - the same stroke was a big
+     swing or a dead one depending on where the pendulum happened to be, which is what makes a
+     throttle feel foreign. Held down, the tube feeds a steady floor: press and he keeps pumping,
+     swipe on top of it and you hit harder. Measured on a rig with a fixed 3000-unit line released
+     from 28 degrees at rest: nothing, 29 deg; held at the floor, 64 deg and still climbing. */
+  if (arcDrag.id !== null && live && spider.silk) {
+    const floorPump = SWING_FUN.HOLD_FLOOR * 2200;
+    if (!(spider.silk.arcPump >= floorPump)) spider.silk.arcPump = floorPump;
+  }
+  /* ONE LINE, THE FIRST TIME A HAND-FLOWN LINE GOES OUT. Nothing on the dial said which way round
+     the instrument works, and a control you have to reverse-engineer is a control you do not use. */
+  if (live && !dialCache.hinted && spider.silk && spider.silk.manual) {
+    dialCache.hinted = 1;
+    showToast('swing: press the tube and hold — the gold is where a push counts', 3.6);
+  }
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {
       dialCache.thumb *= 0.90;                    /* the control relaxes back to its rest position */
@@ -9380,6 +9430,38 @@ function dialTick(dt) {
     if (live !== dialCache.live) {
       dialCache.live = live;
       swingArc.classList.toggle('live', !!live);
+    }
+    const driving = arcDrag.id !== null && !!live;
+    if (driving !== dialCache.driveOn) {
+      dialCache.driveOn = driving;
+      swingArc.classList.toggle('drive', driving);
+    }
+    /* THE PHASE RING. theta is where the body sits against the rope - the one number a swinger
+       cannot read off the spider, because at the bottom he is fastest and a push is worth the
+       most, and at the tips he is slow and a push is thrown away. It maps symmetrically onto the
+       capsule: the left half is a swing to the left, the right half a swing to the right, so the
+       middle of the tube is the middle of the arc and the gold band is the sweet spot. */
+    const kNow = live ? spider.silk : null;
+    const thetaT = (kNow && kNow.phase === 'swing' && kNow.anchor)
+      ? Math.atan2(spider.pos.x - kNow.anchor.x, -(spider.pos.y - kNow.anchor.y)) : null;
+    const inWin = thetaT !== null && Math.abs(thetaT) < SWING_FUN.WINDOW_RAD;
+    if (inWin !== dialCache.winOn) {
+      dialCache.winOn = inWin;
+      swingArc.classList.toggle('window', inWin);
+    }
+    if (arcTheta) {
+      if (thetaT === null) {
+        if (dialCache.phaseOn !== false) { dialCache.phaseOn = false; swingArc.classList.remove('phase'); }
+      } else {
+        if (dialCache.phaseOn !== true) { dialCache.phaseOn = true; swingArc.classList.add('phase'); }
+        const qT = Math.round(clamp(0.5 + thetaT / (2 * SWING_FUN.THETA_MAX), 0, 1) * 90) / 90;
+        if (qT !== dialCache.qT) {
+          dialCache.qT = qT;
+          const ptT = dialPt(ARC_LANE, ARC_A0 - ARC_SPAN * qT);
+          arcTheta.setAttribute('cx', ptT.x.toFixed(1));
+          arcTheta.setAttribute('cy', ptT.y.toFixed(1));
+        }
+      }
     }
     const step = Math.round(q * 60) / 60;
     if (step !== dialCache.q) {
@@ -9393,7 +9475,13 @@ function dialTick(dt) {
       }
     }
     const rate = arcDrag.id !== null ? arcDrag.rate : 0;
-    if (arcFill) arcFill.style.opacity = String(0.45 + 0.55 * clamp(rate / 2.5, 0, 1));
+    /* A HELD THUMB HAS TO SHOW SOMETHING. Rate alone left the tube dim while a still finger was
+       pumping his swing, which is exactly the read that says "nothing happened". The floor is in
+       the feedback for the same reason it is in the physics. */
+    const drive = arcDrag.id !== null
+      ? Math.max(clamp(rate / 2.5, 0, 1), SWING_FUN.HOLD_FLOOR)
+      : 0;
+    if (arcFill) arcFill.style.opacity = String(0.45 + 0.55 * drive);
     /* the gold flash is a fact about the swing, so it lives on the RIM - the fill belongs to the
        thumb and must never be repainted by physics. */
     const perfect = !!live && (() => {
