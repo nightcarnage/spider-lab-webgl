@@ -1485,7 +1485,7 @@ const CTRL_CFG = {
   WALK_SPEED: 240, SPRINT_SPEED: 520,
   PERCH_TURN_RATE: 10.5, FLOOR_TURN_RATE: 11.5,
   AIR_DRIFT_ACCEL: 1900, AIR_MAX_X: 1650,
-  SWING_PUMP: 1750, SWING_REEL_RATE: 1550,
+  SWING_PUMP: 1750, SWING_REEL_RATE: 2600,
   EDGE_ANTICIPATE_DIST: 180, EDGE_CREST_DIST: 65,
   EDGE_HOP_HOLD: 0.11, EDGE_HOP_MAX_RANGE: 3600,
   WRAP_COOLDOWN: 0.22, WALL_KICK_DIST: 135,
@@ -1500,7 +1500,16 @@ const CTRL_CFG = {
   WALL_HOLD_Z: 25,              /* and how close to the wall the wall lane holds him */
   WALL_GRAB_EXTRA: 38,          /* a hand-flown leap may grab a card slightly further out */
   WEB_REEL_HOLD: 0.14,          /* hold the pad longer than this and it reels */
-  SWING_REEL_HOLD: 3100         /* u/s of reel while the pad is held */
+  SWING_REEL_HOLD: 3200,        /* the slowest the zip is allowed to be, u/s */
+  SWING_REEL_HOLD_MAX: 12000,   /* and the fastest, for a long line from the floor */
+  /* THE WEB HAS TO REACH FROM THE FLOOR. Every card is 8,000 to 15,000 units up the wall from
+     where he starts, so a 7,200 unit cone from the ground finds nothing at all and the first
+     thing a new player does - stand there, aim, press web - did nothing. The reach is a property
+     of the shot, not of the rope, so it gets its own number. */
+  FLOOR_WEB_MAX: 17000,
+  /* A DROP IS NOT A DEAD END. Falling with the stick held gives the air a bias, so he can steer
+     into range of a card and fire; without it a free fall is a straight line to the floor. */
+  DRAFT_ACCEL: 2600, DRAFT_MAX: 1450, DRAFT_LIFT: 520
 };
 
 const ctrl = {
@@ -1710,6 +1719,13 @@ function ctrlPickDirectionalNode(dir2D, maxDist) {
   return ctrlPickWebNode(dir2D, maxDist);
 }
 
+/* HOW FAR THE WEB MAY LOOK. The cone is measured on the wall plane (x, y), so from the floor the
+   y term alone is the whole 6-8 thousand units of wall height. On the ground the shot is a zip
+   line up a building and it has to be allowed to be long; on the wall it stays a swing. */
+function webReach() {
+  return (spider.mode === 'walk' || spider.mode === 'jump') ? CTRL_CFG.FLOOR_WEB_MAX : SINGLE_WEB_MAX;
+}
+
 /* VERIFY BEFORE LAUNCH. A hop that needs 4600 u/s is not a hop, it is a teleport with an arc; a
    card between here and there is not a target, it is a wall. */
 function ctrlVerifyHop(from, targetNode) {
@@ -1866,14 +1882,19 @@ function ctrlCutWeb(withBoost) {
      applied, so they are the speed he actually has. */
   const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -3200, 3200);
   const vy = clamp(k.vyReal !== undefined ? k.vyReal : spider.vel.y, -2200, 3000);
+  /* THE FLING. A cut keeps the swing's PEAK speed, not the speed of the last frame - release at
+     the bottom of the arc and it throws you across the gap, release at the top and it does not
+     pretend you were still moving. Capped so a long floor zip cannot turn into a launch to orbit. */
+  const nowSpd = Math.hypot(vx, vy) || 1;
+  const fling = clamp(((k.peakV || 0) * 0.85) / nowSpd, 1, 2.2);
   if (withBoost) {
     ctrlLaunchFreeAir({ x: vx * 1.10, y: Math.max(vy + 900, 1250), z: 0 }, 'walljump', null, 'wall', 0.55);
     ctrlLog('SWING_CANCEL', 'boost launch');
   } else {
     /* an athletic open release, never a curled ball: rising cuts open into a pounce, falling
        cuts open into a starfish, and both are in the wall lane so a card can still catch him */
-    ctrlLaunchFreeAir({ x: vx * 1.05, y: Math.max(vy, -900), z: 0 }, vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
-    ctrlLog('WEB_RELEASE', 'freefall cut');
+    ctrlLaunchFreeAir({ x: vx * 1.05 * fling, y: Math.max(vy * fling, -900), z: 0 }, vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
+    ctrlLog('WEB_RELEASE', 'fling at ' + Math.round(Math.hypot(vx, vy) * fling) + ' u/s');
   }
 }
 
@@ -1912,11 +1933,14 @@ function ctrlExecuteJump() {
     const offFrontFace = grounded && spider.mode === 'perch' && u.z > 0.65 && stick.mag < 0.20;
 
     if (towardScreen || offFrontFace) {
+      /* THE LEAP HAS TO CARRY ENOUGH MOMENTUM TO SWING ON. He is not falling off a ledge, he is
+         throwing himself into the air to catch a line - so the launch is a shove, not a step off.
+         Enough that the first web has a swing in it, not so much that aiming becomes guesswork. */
       ctrlLaunchFreeAir({
-        x: spider.vel.x * 0.45 + stick.x * 520,
-        y: Math.max(520, spider.vel.y * 0.35 + 560),
-        z: 780
-      }, 'starfish', fromNode, 'freefall', 0.90);
+        x: spider.vel.x * 0.5 + stick.x * 820,
+        y: Math.max(620, spider.vel.y * 0.35 + 640),
+        z: 980
+      }, 'starfish', fromNode, 'freefall', 0.95);
       ctrlLog('FREE_FALL', towardScreen ? 'leaped at the camera' : 'pushed off the front face');
       return true;
     }
@@ -2000,7 +2024,7 @@ function ctrlReasonerTick(dt) {
     ctrl.coyoteT = Math.max(0, ctrl.coyoteT - dt);
   }
 
-  if (ctrl.r.mag > 0.22 && (spider.mode === 'jump' || spider.mode === 'silk')) spider.timeScale = 0.48;
+  if (ctrl.r.mag > 0.22 && (spider.mode === 'jump' || spider.mode === 'silk')) spider.timeScale = 0.62;
 
   /* TAP TO SHOOT, KEEP HOLDING TO REEL, LET GO TO KEEP SWINGING, TAP AGAIN TO CUT.
      The pad press already fired the web; all this has to add is the part that needs a clock.
@@ -2021,7 +2045,9 @@ function ctrlReasonerTick(dt) {
     ? { x: ctrl.r.x, y: -ctrl.r.y }
     : (stick.mag > 0.18 ? { x: stick.x, y: -stick.y }
       : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) });
-  R.webNode = (ctrlHumanActive() || ctrl.r.mag > 0.15) ? ctrlPickWebNode(webAim, SINGLE_WEB_MAX) : null;
+  R.webNode = (ctrlHumanActive() || ctrl.r.mag > 0.15)
+    ? ctrlPickWebNode(webAim, webReach())
+    : null;
   /* THE LEFT STICK'S HOP CONE IS A WALL CONE. If the thumb is pointing at the camera the jump is
      an air move, so there is nothing to hop ONTO and the cone must stay empty - otherwise the
      gold reticle promises a card that the lane choice is about to ignore. */
@@ -4580,7 +4606,19 @@ function step(dt, time) {
           const airLane = j.lane === 'freefall';
           const holdZ = frontLaneZ(airLane ? STAND + CTRL_CFG.FREEFALL_Z : CTRL_CFG.WALL_HOLD_Z);
           spider.vel.z += (holdZ - spider.pos.z) * (airLane ? 14 : 26) * sdt;
-          spider.vel.z *= Math.exp((airLane ? -5.0 : -8.5) * sdt);
+          spider.vel.z *= Math.exp((airLane ? -5.0 : -7.5) * sdt);
+        }
+        /* CATCHING A DRAFT. A spider falling is not a stone - the legs open and he rides the air,
+           which is what lets him steer into range of a card and fire on the way down. It is
+           strictly a FALL behaviour: it only pushes sideways and only ever brakes the drop to a
+           terminal speed, so it can never turn a jump into flight. */
+        if (j.freeAir && j.lane === 'freefall' && spider.vel.y < -120) {
+          const st = ctrlStickCombined();
+          if (st.mag > 0.14) {
+            spider.vel.x = clamp(spider.vel.x + st.x * CTRL_CFG.DRAFT_ACCEL * sdt, -CTRL_CFG.DRAFT_MAX - 400, CTRL_CFG.DRAFT_MAX + 400);
+            if (spider.vel.y < -CTRL_CFG.DRAFT_LIFT) spider.vel.y += CTRL_CFG.DRAFT_LIFT * 0.55 * sdt;
+            if (!j.draft) { j.draft = true; spawnAirRing(spider.pos, spider.up); }
+          }
         }
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt; spider.pos.z += spider.vel.z * sdt;
 
@@ -4719,7 +4757,16 @@ function step(dt, time) {
         const aim = k.aimPt || k.node;
         const toNode = V.norm(V.sub({ x: aim.x, y: aim.y, z: WALL_Z + BOX_HD + STAND + 40 }, spider.pos));
         if (V.len(spider.vel) < 600 || k.spunt) {
-          spider.vel = { x: k.launchUp.x * 220 + toNode.x * 920, y: Math.max(300, k.launchUp.y * 220 + toNode.y * 560), z: clamp(k.launchUp.z * 110, 20, 120) };
+          /* THE SHOT THROWS HIM AT THE CARD. This was a flat 920 u/s however long the line was, so
+             a shot from the floor - where the line is 15,000 units and the swing has all that
+             height still to fall through - started as a dead hang instead of a swing. The kick
+             now follows the line, within sane limits. */
+          const kick = clamp(k.len0 * 0.55, 900, 2400);
+          spider.vel = {
+            x: k.launchUp.x * kick * 0.25 + toNode.x * kick,
+            y: Math.max(300, k.launchUp.y * kick * 0.25 + toNode.y * kick * 0.75),
+            z: clamp(k.launchUp.z * 110, 20, 120)
+          };
         }
         k.len = V.dist(k.anchor, spider.pos);
       }
@@ -4903,14 +4950,17 @@ function step(dt, time) {
         if (k.len > floorLen) reel = Math.max(reel, Math.min(k.len - floorLen, 6000 * sdt));
         /* HOLD THE WEB PAD AND HE PULLS HIMSELF IN, crisply: a hold is a command, not the AI's
            default rate. Release and the rope stops reeling but stays attached, so you swing on. */
-        if (k.manualReel) reel = Math.max(reel, CTRL_CFG.SWING_REEL_HOLD * SP_S * sdt);
+        /* HOLD THE WEB PAD AND HE ZIPS IN. A fixed rate is wrong at both ends: 3,200 u/s is a
+           slow crawl on a 15,000 unit line from the floor and a lurch on a 900 unit line. The
+           rate follows the line, so a long shot is a zip and a short one is a pull. */
+        if (k.manualReel) reel = Math.max(reel, clamp(k.len * 3.0, CTRL_CFG.SWING_REEL_HOLD, CTRL_CFG.SWING_REEL_HOLD_MAX) * SP_S * sdt);
         /* AND THE LEFT STICK STEERS THE SWING: across pumps the pendulum, up and down reels or
            pays out. This is the only place a player touches the silk while it is live. */
         if (k.manual) {
           const st = ctrlStickCombined();
           if (st.mag > 0.10) {
             spider.vel.x += st.x * CTRL_CFG.SWING_PUMP * sdt;
-            k.len = clamp(k.len + st.y * CTRL_CFG.SWING_REEL_RATE * sdt, 140 * SP_S, SINGLE_WEB_MAX);
+            k.len = clamp(k.len + st.y * CTRL_CFG.SWING_REEL_RATE * sdt, 140 * SP_S, Math.max(SINGLE_WEB_MAX, k.len0 || 0));
           }
         }
         k.len = Math.max(95 * SP_S, k.len - reel);
@@ -4978,9 +5028,19 @@ function step(dt, time) {
         const xPrev = k._px === undefined ? spider.pos.x : k._px;
         k.vyReal = (spider.pos.y - yPrev) / mdt;
         k.vxReal = (spider.pos.x - xPrev) / mdt;
+        /* REMEMBER THE SWING'S PEAK. The velocity at the instant of a release is whatever the
+           last frame happened to be, and a release at the end of a zip or at the top of an arc is
+           a near-stop - which is how letting go of a full swing dropped him off a cliff he had
+           just flown across. The peak is what he actually earned, so the release spends it. */
+        k.peakV = Math.max(k.peakV || 0, Math.hypot(k.vxReal, k.vyReal));
         k._py = spider.pos.y; k._px = spider.pos.x;
         k.riseT = k.vyReal > 0 ? (k.riseT || 0) + dt : 0;
         const toA = V.sub(k.anchor, spider.pos), distA = V.len(toA);
+        /* THE BODY ANSWERS THE ARC. A swing that holds one attitude all the way through reads as
+           a model on a string; pitching nose-up on the rise and nose-down on the drop is the whole
+           of what makes a pendulum look like it has weight. Signs follow the munch pose, where a
+           negative pitch tips the mouth at the floor. */
+        wantEmotePitch += clamp(spider.vel.y / 9000, -0.30, 0.30) * clamp(Math.hypot(spider.vel.x, spider.vel.y) / 900, 0, 1);
         spider.up = V.norm(V.lerp(spider.up, { x: 0, y: 0, z: 1 }, Math.min(1, dt * 14)));
         if (distA > 220) {
           const xyLen = Math.hypot(toA.x, toA.y);
@@ -8150,7 +8210,7 @@ if (elWeb) {
       const aimNow = ctrl.r.mag > 0.15
         ? { x: ctrl.r.x, y: -ctrl.r.y }
         : { x: spider.fwd.x, y: Math.max(0.35, spider.fwd.y || 0.5) };
-      node = ctrlPickWebNode(aimNow, SINGLE_WEB_MAX);
+      node = ctrlPickWebNode(aimNow, webReach());
       if (node) ctrl.reasoner.webNode = node;
     }
     if (node) ctrlFireWeb(node);
