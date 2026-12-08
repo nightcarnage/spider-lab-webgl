@@ -63,7 +63,13 @@
          bottom:calc(clamp(164px, 42vmin, 236px) + 59px + env(safe-area-inset-bottom, 0px));
          max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
          font:11px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em;
-         color:#d8fff2;background:rgba(10,26,24,.92);border:1px solid rgba(125,255,207,.5);
+         /* IT IS A SPEECH BUBBLE, NOT A PANEL. At .92 the plate was nearly opaque and read as a
+            black slab laid over the wall; the card behind it was gone. It is glass like everything
+            else now - a .40 plate with a real blur - and the TEXT carries its own contrast, which
+            is the same trick the status line uses: a shadow costs no opacity. */
+         color:#d8fff2;background:rgba(10,26,24,.40);border:1px solid rgba(125,255,207,.34);
+         backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);
+         text-shadow:0 1px 2px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.65);
          padding:5px 14px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .22s}
   #toast.show{opacity:1}
   #err{display:none;position:fixed;inset:0 0 auto 0;background:#3a0d12;color:#ff9aa6;
@@ -357,11 +363,17 @@ if (!gl) throw new Error('WebGL 1 context unavailable');
 const toastEl = document.getElementById('toast');
 const statusEl = document.getElementById('status');
 let toastTimer = 0;
+/* THE TALK BOX SPEAKS IN THE ORACLE'S OWN VOICE, and the voice is built further down the file -
+   one AudioContext for the whole app, created on the first gesture. This is the hand-off:
+   showToast calls it if it exists, so nothing up here can reach an audio graph that has not been
+   built yet, and a toast that arrives before the graph is up is simply silent. */
+let toastVoice = null;
 
 function showToast(msg, dur = 2.1) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
   toastTimer = dur;
+  if (toastVoice) toastVoice(msg, dur);
 }
 
 /* ---------------- vector & math ---------------- */
@@ -3395,6 +3407,41 @@ function voiceReveal(text, from, to, pitch) {
     voiceBlip(letter, pitch, t + 0.0034 * slot++);
   }
 }
+
+/* ---- THE SAME VOICE, NOT DRIVEN BY A TYPEWRITER ----
+   The lesson reveals its text a character at a time and blips each one as it lands; a talk-box line
+   arrives whole, so its blips are laid out on a cadence instead. It is the same voiceBlip with the
+   same pitch jitter (lesson.voicePitch is 0.94-1.06), so the toast is the oracle clearing his
+   throat, not a UI chime - one blip per distinct letter, spaced to fill roughly the first half of
+   the line's life on screen so it finishes while the words are still up. */
+function voiceSay(text, pitch, dur) {
+  if (!VOICE.on || !text) return;
+  const ac = sfxReady();
+  if (!ac) return;
+  const t = ac.currentTime;
+  /* ONE VOICE AT A TIME. Two lines can land on the same frame - a plan and its result - and two
+     babbles overlapping reads as a stutter, while only the second one is even on screen. */
+  if (t - (VOICE.saidAt || -9) < 0.12) return;
+  const letters = [];
+  let prev = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    const letter = (c >= 97 && c <= 122) ? c - 97 : (c >= 65 && c <= 90) ? c - 65 : -1;
+    if (letter < 0 || letter === prev) continue;      /* digits and doubled letters are not syllables */
+    prev = letter;
+    letters.push(letter);
+  }
+  if (!letters.length) return;
+  const life = dur || 2.1;
+  /* A LONG LINE DOES NOT GET AN ENDLESS BABBLE: at most one blip per 50ms of its own life, and the
+     spacing is what fills the rest - 38-72ms is the range the lesson's typewriter lands in at 42-54
+     characters a second. */
+  const n = Math.min(letters.length, Math.max(4, Math.floor(life / 0.05)));
+  const step = clamp(life * 0.55 / n, 0.038, 0.072);
+  VOICE.saidAt = t;
+  for (let i = 0; i < n; i++) voiceBlip(letters[i], pitch, t + 0.006 + step * i);
+}
+toastVoice = (msg, dur) => voiceSay(msg, 0.94 + Math.random() * 0.12, dur);
 
 /* ---------------- sound effects ----------------
    Same AudioContext as the animalese voice: one graph, one gesture, one mute. Everything is
