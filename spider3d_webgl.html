@@ -7448,10 +7448,23 @@ function bakeNodeTextures() {
       ox.fillText(n.badge, bxx + 9, byy + bh * 0.5 + 1);
       subMaxW -= bw + 14;
     }
-    ox.font = '20px ui-monospace, monospace';
+    /* FIT BY SHRINKING BEFORE TRUNCATING. The sub was drawn at a fixed 20px and ellipsized when it
+       did not fit, so a line that was a little too long lost its last word. [gapLink] is the case:
+       "my I2C claim was bad arithmetic" measures 341 units at 20px against 352 of room here - it
+       fits, barely - and one device's monospace is a few percent wider than that and it ellipsized
+       into "...bad arith...". A fit that depends on the font is not a fit. The title has always
+       shrunk to make its width; the sub shrinks as far as 14px now and only ellipsizes if it still
+       cannot make it. */
+    subMaxW = Math.max(90, subMaxW);
+    let ss = 20;
+    ox.font = `${ss}px ui-monospace, monospace`;
+    while (ss > 14 && (n.sub || '') && ox.measureText(n.sub).width > subMaxW) {
+      ss -= 1;
+      ox.font = `${ss}px ui-monospace, monospace`;
+    }
     ox.textAlign = 'left';
     ox.fillStyle = 'rgba(150,205,190,0.80)';
-    ox.fillText(fit(n.sub, subMaxW), textX, flatBottom);
+    ox.fillText(fit(n.sub || '', subMaxW), textX, flatBottom);
     ox.restore();
 
     const tex = gl.createTexture();
