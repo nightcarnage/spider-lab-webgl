@@ -1579,6 +1579,8 @@ function ctrlInterruptAI() {
   spider.emote = null; spider.faceCam = null; spider.pendingJump = null;
   spider.walkGoal = null; spider.inspect = null; spider.faceStep = null;
   spider.perchTimer = 0;
+  spider.wallRun = null;
+  spider.roll = null;
   spider.actionTimer = Math.max(spider.actionTimer, 2.2);
   nextWanderTime = Math.max(nextWanderTime, timeNow + 2.2);
 }
@@ -1832,13 +1834,19 @@ function huntTick() {
      +star  (about cam.fwd) = clockwise on screen
 */
 const AIR_CFG = {
-  PITCH_ACCEL: 26, YAW_ACCEL: 20, ROLL_ACCEL: 30,
+  /* ACCELERATION IS A LATENCY NUMBER, not a taste one. At 26 rad/s^2 a pitch input took 0.44s to
+     reach its max rate, which is half a somersault of nothing happening after you moved the stick.
+     60 gets there in 0.19s, so the input bites when the thumb moves and the ceiling still caps the
+     spin at the same rate. */
+  PITCH_ACCEL: 60, YAW_ACCEL: 48, ROLL_ACCEL: 70,
   MAX_PITCH: 11.5, MAX_YAW: 10.5, MAX_ROLL: 14.5,
-  ANG_DAMP: 3.4,          /* per-axis damping when that axis has no input */
+  ANG_DAMP: 4.2,          /* per-axis damping when that axis has no input */
   STAR_SPIN_MAX: 15,      /* rad/s of the starburst */
   DODGE_DUR: 0.44, DODGE_HANG: 0.22,
   TUCK_TIGHT: 0.42, TUCK_OPEN: 1.04,
-  GLIDE_AFTER: 0.55       /* seconds of stunt before he settles into an air glide */
+  GLIDE_AFTER: 0.55,      /* seconds of stunt before he settles into an air glide */
+  PERFECT_HORIZ: 0.86,    /* release this level and the fling is at its best */
+  PERFECT_BONUS: 1.32
 };
 
 const airRig = {
@@ -2251,14 +2259,23 @@ function ctrlCutWeb(withBoost) {
      pretend you were still moving. Capped so a long floor zip cannot turn into a launch to orbit. */
   const nowSpd = Math.hypot(vx, vy) || 1;
   const fling = clamp(((k.peakV || 0) * 0.85) / nowSpd, 1, 2.2);
+  /* PERFECT RELEASE. A pendulum is fastest and FLATTEST at the bottom of its arc; release there and
+     the whole swing goes into the throw. Release while still climbing or dropping steeply and most
+     of it is going into the floor or the ceiling. This rewards timing without punishing a rough
+     release: the worst case is exactly the old behaviour. */
+  const horizFrac = Math.abs(vx) / nowSpd;
+  const perfect = horizFrac > AIR_CFG.PERFECT_HORIZ;
+  const timing = perfect ? AIR_CFG.PERFECT_BONUS
+    : lerp(1, AIR_CFG.PERFECT_BONUS, clamp((horizFrac - 0.45) / (AIR_CFG.PERFECT_HORIZ - 0.45), 0, 1));
+  const total = clamp(fling * timing, 1, 2.6);
   if (withBoost) {
-    ctrlLaunchFreeAir({ x: vx * 1.10, y: Math.max(vy + 900, 1250), z: 0 }, 'walljump', null, 'wall', 0.55);
-    ctrlLog('SWING_CANCEL', 'boost launch');
+    ctrlLaunchFreeAir({ x: vx * 1.10 * total, y: Math.max(vy * total + 900, 1250), z: 0 }, 'walljump', null, 'wall', 0.55);
+    ctrlLog('SWING_CANCEL', 'boost launch' + (perfect ? ' — perfect' : ''));
   } else {
     /* an athletic open release, never a curled ball: rising cuts open into a pounce, falling
        cuts open into a starfish, and both are in the wall lane so a card can still catch him */
-    ctrlLaunchFreeAir({ x: vx * 1.05 * fling, y: Math.max(vy * fling, -900), z: 0 }, vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
-    ctrlLog('WEB_RELEASE', 'fling at ' + Math.round(Math.hypot(vx, vy) * fling) + ' u/s');
+    ctrlLaunchFreeAir({ x: vx * 1.05 * total, y: Math.max(vy * total, -900), z: 0 }, vy > 400 ? 'pounce' : 'starfish', null, 'wall', 0.70);
+    ctrlLog(perfect ? 'PERFECT_RELEASE' : 'WEB_RELEASE', (perfect ? 'perfect fling at ' : 'fling at ') + Math.round(Math.hypot(vx, vy) * total) + ' u/s');
   }
 }
 
@@ -2277,6 +2294,10 @@ function landingRollTick(dt) {
   const r = spider.roll;
   if (!r) return;
   if (spider.emote || spider.mode !== 'perch' || !spider.perchNode) { spider.roll = null; return; }
+  /* THE HAND CAN TAKE IT BACK. A recovery that keeps playing while the player is already steering
+     is the worst of both worlds - it is not a cutscene and it is not control. Any real input ends
+     it on the spot and gives him back. */
+  if (ctrlIsInputDown()) { spider.roll = null; return; }
   r.t += dt;
   const u = clamp(r.t / r.dur, 0, 1);
   const dirT = V.sub(r.dir, V.mul(spider.up, V.dot(r.dir, spider.up)));
@@ -3498,6 +3519,13 @@ function latchOntoNode(node, hitPoint, hitNormal) {
   const hSpd = V.len(horiz);
   if (!spider.roll && !lesson.active && hSpd > 1500 && Math.abs(spider.up.y) > 0.5) {
     spider.roll = { t: 0, dur: 0.50, dir: V.norm(horiz), spd: Math.min(hSpd * 0.34, 900) };
+  }
+  /* A FAST CLING IS A WALL RUN, not a stop. Arriving on a face at speed with a grab keeps a share
+     of that speed along the surface, so a chain of clings reads as running the wall instead of
+     stopping on it and starting again. The hand cancels it (see ctrlInterruptAI). */
+  spider.wallRun = null;
+  if (wasCling && hSpd > 700) {
+    spider.wallRun = { t: 0, dur: 0.5, dir: V.norm(horiz), spd: Math.min(hSpd * 0.55, 1300) };
   }
 
   shakeNode(node, stomp ? 30 : 14);
@@ -5019,6 +5047,11 @@ function step(dt, time) {
         spider.vel = { x: (j.to.x - j.from.x) / T, y: (j.to.y - j.from.y + 0.5 * GRAVITY * T * T) / T, z: (j.to.z - j.from.z) / T };
         const vLaunch = V.len(spider.vel);
         if (vLaunch > 5200) spider.vel = V.mul(spider.vel, 5200 / vLaunch);
+        /* THE MACHINES FLY THE SAME RIG AS THE HAND. AI jumps used to fall back to the old Euler
+           style curves, which is why an AI flight and a player flight looked like two different
+           characters sharing a body. Every launch - route, slingshot, spring, lesson - now enters
+           the same integrator with the same launch-angle classification. */
+        if (!airRig.active) airRigEnter(spider.up, spider.fwd, spider.vel, { style: j.style, lane: 'wall', airDur: j.airDur });
         if (j.style === 'spring') {
           spider.vel.y += 780;
           const dyS = j.to.y - spider.pos.y, vyS = spider.vel.y;
@@ -5160,6 +5193,9 @@ function step(dt, time) {
               } else {
                 spider.pos = V.add(hit.point, V.mul(hit.normal, STAND + 4));
                 spider.up = hit.normal; spider.vel = { x: 0, y: 0, z: 0 };
+                /* the body is pinned to the face for 80ms, so the integrator has nothing to do -
+                   hand the frame back to the Euler path rather than freezing the last rig frame */
+                airRigReset();
                 j.wallStick = 0.08; j.wallNormal = V.copy(hit.normal);
                 shakeNode(n, 10); spawnCrumbs(hit.point, hit.normal, GROUP_COL[n.group] || '#7dffcf', 5);
                 landed = true; break;
@@ -5666,7 +5702,17 @@ function step(dt, time) {
     }
 
     if (spider.mode === 'perch') {
-      if (spider.faceCam) {
+      if (spider.wallRun) {
+        /* WALL RUN. A fast cling keeps a share of its speed and spends it ALONG the face, so a chain
+           of clings reads as running the wall instead of stopping on it and starting again. The
+           hand cancels it on any input (ctrlInterruptAI), so it can never fight the player. */
+        const w = spider.wallRun;
+        w.t += dt;
+        const dirT = V.sub(w.dir, V.mul(bb.u, V.dot(w.dir, bb.u)));
+        if (V.len(dirT) > 1e-3) spider.fwd = rotateInPlane(bb.f, V.norm(dirT), bb.u, 16 * dt);
+        wantSpeed = w.spd * (1 - smooth(clamp(w.t / w.dur, 0, 1)));
+        if (w.t >= w.dur) spider.wallRun = null;
+      } else if (spider.faceCam) {
         /* TURN TO THE CAMERA, THEN POSE. The turn is a rotate-in-plane about the surface normal,
            so it looks like a spider pivoting on its feet instead of a linear snap; the emote
            fires the moment the front is within two degrees, or after 1.1s if the surface makes

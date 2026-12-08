@@ -303,6 +303,34 @@ WEBGL_RULES = [
         'wrong way, and it is the one thing that reads as a glitch in an otherwise clean recovery.',
     ),
     (
+        'the hand cancels the landing roll',
+        'if (ctrlIsInputDown()) { spider.roll = null; return; }',
+        None,
+        'a recovery that keeps playing while the player is already steering is neither a cutscene '
+        'nor control.',
+    ),
+    (
+        'the machines fly the same aerial rig as the hand',
+        'if (!airRig.active) airRigEnter(spider.up, spider.fwd, spider.vel, { style: j.style, lane: \'wall\', airDur: j.airDur });',
+        None,
+        'AI jumps used to fall back to the old Euler style curves, so an AI flight and a player '
+        'flight looked like two different characters sharing a body.',
+    ),
+    (
+        'a flat release is the best fling',
+        'const timing = perfect ? AIR_CFG.PERFECT_BONUS',
+        None,
+        'a pendulum is fastest and flattest at the bottom of its arc; releasing there is the throw, '
+        'releasing steeply is most of the speed going into the floor.',
+    ),
+    (
+        'a pinned body hands the frame back to the Euler path',
+        'airRigReset();\n                j.wallStick = 0.08;',
+        None,
+        'while the body is pinned to a face the integrator has nothing to do, and leaving the rig '
+        'live freezes the last frame of the stunt for the length of the stick.',
+    ),
+    (
         'the landing roll publishes an angle instead of writing the channel',
         'wantEmoteRoll += landingRollWant();',
         'spider.emoteRoll = smooth(u) * Math.PI * 2;',
