@@ -1029,6 +1029,10 @@ const EMOTES = [
   { id: 'disco',      label: 'disco fever',       dur: 2.60, face: 'flat' },
   { id: 'cossack',    label: 'kazotsky kick',     dur: 2.40, face: 'flat' },
   { id: 'crabrave',   label: 'crab rave',         dur: 3.84, face: 'flat' },
+  /* THE MAGNUM OPUS. Fourteen and a half seconds: the hat goes on, twelve bars of cakewalk with a
+     gold cane, a twirl, and a bow. It is the only pose in the table long enough to need its own
+     band, which is why it also carries a lyric - see HMB_LEAD and the 'song' kind in sfxEmote. */
+  { id: 'hellomybaby', label: 'hello ma baby',    dur: 14.60, face: 'flat' },
   { id: 'handstand', label: 'handstand',       dur: 2.4, face: 'flat' },
   { id: 'cartwheel', label: 'cartwheel',       dur: 1.8 },
   { id: 'kipup',     label: 'kip-up',          dur: 1.7 },
@@ -1106,6 +1110,10 @@ const CUTE_IDLES = [
 const cute = { id: null, t: 0, dur: 1, nextAt: 0 };
 
 const HAT = { R: 31, BR: 64, H: 80 };
+/* THE CANE. Gold shaft, a corkscrew of his own green wound up it, hooked handle. It is a prop with
+   no physics: the number drives A (the grip) and B (the tip) every frame and pushCane3 draws the
+   rod between them, so planting, tapping and twirling are all just two points moving. */
+const cane = { on: false, A: { x: 0, y: 0, z: 0 }, B: { x: 0, y: 0, z: 0 }, spin: 0 };
 const hat = {
   state: 'off', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
   u: { x: 0, y: 1, z: 0 }, f: { x: 0, y: 0, z: 1 }, ang: 0, angVel: 0, life: 0, tip: 0
@@ -1389,7 +1397,7 @@ function hipWorld(leg, bb, bc) {
 function playEmote(id, announce = false, afterFace = false) {
   const def = EMOTES.find(e => e.id === id);
   if (!def) return false;
-  if (spider.mode !== 'perch') {
+  if (spider.mode !== 'perch' && spider.mode !== 'walk') {
     spider.queuedEmote = true; spider.queuedEmoteId = def.id;
     if (announce) showToast('emote queued for landing…');
     return false;
@@ -1412,6 +1420,7 @@ function playEmote(id, announce = false, afterFace = false) {
     }
   }
   spider.emote = { id: def.id, label: def.label, stage: 'climb', t: 0, dur: def.dur, sparked: false, baseFwd: { x: 0, y: 0, z: 1 } };
+  cane.on = false;                 /* every number starts without the cane; the cakewalk brings it out */
   spider.speed = 0; spider.perchAction = 'munch';
   if (announce) showToast('oracle emote: ' + def.label);
   return true;
@@ -1439,6 +1448,16 @@ function cameraFacingDir(bb) {
 }
 
 function poseForCamera(id) {
+  /* THE FLOOR IS A STAGE TOO. This used to require a card, so on the ground every pose was queued
+     "for landing" and never happened - the one place you can actually see him from every side was
+     the one place he would not dance. The floor needs no turning stage here: the emote's own 'turn'
+     stage pivots him to the camera, and it works on any surface, so it goes straight there. */
+  if (spider.mode === 'walk') {
+    if (spider.emote) return false;
+    spider.emote = null;
+    spider.speed = 0; spider.target = null;
+    return playEmote(id || null, true, true);
+  }
   if (spider.mode !== 'perch' || !spider.perchNode) {
     spider.queuedEmote = true; spider.queuedEmoteId = id || null;
     showToast('emote queued for landing…');
@@ -3707,6 +3726,9 @@ const EMOTE_KIND = {
   /* DANCES: happy chirps on the beat */
   ymca: 'dance', robot: 'dance', disco: 'dance', cossack: 'dance', crabrave: 'dance',
   shuffle: 'dance', floss: 'dance', moonwalk: 'dance', bboy: 'dance',
+  /* THE NUMBER IS A SONG, not a dance loop: it carries a lyric, so it gets its own kind and its
+     sound is the melody rather than a chirp on the beat. */
+  hellomybaby: 'song',
   /* THE DRUM SOLO IS NOT IN THIS TABLE ON PURPOSE: its sound is the beat itself, struck on the
      card by the legs that are doing the striking - see the drummer block in MODE: EMOTES. A canned
      pattern laid under a visible one is two drummers in the same room. */
@@ -3724,6 +3746,33 @@ const EMOTE_KIND = {
    is why it reads as HAPPY rather than merely high. */
 const EMOTE_CHIRP = [1.00, 1.12, 1.26, 1.50, 1.68, 1.50, 1.26, 1.12];
 const SFX_EMOTE = { last: -99 };
+
+/* ================================ HELLO MA BABY - THE CADENCE ================================
+   Animalese is one blip per character, so a lyric sung in it is one blip per SYLLABLE. What makes
+   it a tune rather than a beep is which syllable lands on which beat and how high it sits, so this
+   is a lead sheet: [syllable, beat, length in beats, semitones above the tonic]. The words are
+   Howard and Emerson's, 1899, public domain - the tune here is not a transcription of their
+   original setting, it is written in the same rag idiom (tonic on the downbeats, a chromatic ninth
+   on "rag" and "kiss", the long note on "gal" and "fire") so it reads as that song without quoting
+   a recording of it.
+
+   100 BPM in 2/4: a beat is 0.6 s, a bar is 1.2 s. Twelve bars = 14.4 s, which is the number's
+   length - the dance block steps on these same beats. */
+const HMB_BEAT = 0.6;
+const HMB_LEAD = [
+  /* "Hello ma baby" */
+  ['hel', 0.0, 0.5, 0], ['lo', 0.5, 0.5, 0], ['ma', 1.0, 0.5, 4], ['ba', 1.5, 0.5, 7], ['by', 2.0, 1.0, 4],
+  /* "hello ma honey" */
+  ['hel', 3.0, 0.5, 0], ['lo', 3.5, 0.5, 0], ['ma', 4.0, 0.5, 4], ['hon', 4.5, 0.5, 7], ['ey', 5.0, 1.0, 4],
+  /* "hello ma ragtime gal" */
+  ['hel', 6.0, 0.5, 0], ['lo', 6.5, 0.5, 0], ['ma', 7.0, 0.5, 4], ['rag', 7.5, 0.5, 9], ['time', 8.0, 0.5, 7], ['gal', 8.5, 1.5, 4],
+  /* "Send me a kiss by wire" */
+  ['send', 10.0, 0.5, 5], ['me', 10.5, 0.5, 5], ['a', 11.0, 0.5, 7], ['kiss', 11.5, 0.5, 9], ['by', 12.0, 0.5, 7], ['wire', 12.5, 1.5, 4],
+  /* "baby my heart's on fire" */
+  ['ba', 14.0, 0.5, 5], ['by', 14.5, 0.5, 9], ['my', 15.0, 0.5, 7], ['hearts', 15.5, 0.5, 9], ['on', 16.0, 0.5, 7], ['fire', 16.5, 2.0, 4],
+  /* the tag he holds while he twirls it */
+  ['ool', 19.0, 0.5, 7], ['gal', 19.5, 1.5, 12]
+];
 
 /* the off-beat: a bright tick, the tambourine in a two-piece band */
 function sfxTickAt(ac, t, g) {
@@ -3792,6 +3841,27 @@ function sfxEmote(id, dur) {
   const t = ac.currentTime + 0.005;
   const life = clamp(dur || 1.8, 0.5, 4.2);
 
+  if (kind === 'song') {
+    /* ONE BLIP PER SYLLABLE, ON THE LEAD SHEET'S OWN BEATS. The pitch is the interval as a rate -
+       a semitone is 2^(1/12) - so the contour is the melody rather than a random walk up a
+       pentatonic, which is the difference between singing and chirping. The letter index comes
+       from the syllable's first letter, so "hel" and "hon" are different vowels, the way animalese
+       makes every character its own shape. */
+    const beats = Math.max(1, dur || 14.4) / HMB_BEAT;
+    for (const [syl, at, len, semi] of HMB_LEAD) {
+      if (at >= beats) break;
+      const ch = syl.toLowerCase().charCodeAt(0) - 97;
+      voiceBlip(ch >= 0 ? ch % 26 : 2, Math.pow(2, semi / 12) * 1.12, t + at * HMB_BEAT);
+    }
+    /* THE STRUT UNDER IT: a soft kick on the downbeat of each bar, a tick on the off-beat, so the
+       number has a floor to dance on and the chirps sit in front of it. */
+    const bars = Math.floor((dur || 14.4) / (HMB_BEAT * 2));
+    for (let i = 0; i < bars; i++) {
+      sfxDrumAt(ac, t + i * HMB_BEAT * 2, 0.34, 0.86);
+      sfxTickAt(ac, t + i * HMB_BEAT * 2 + HMB_BEAT, 0.62);
+    }
+    return 0;
+  }
   if (kind === 'dance') {
     /* one chirp per beat, the beat length coming from the dance's own duration so a crab rave
        does not chirp at the same rate as a shuffle */
@@ -5410,6 +5480,9 @@ function step(dt, time) {
        walk left him - the pose then plays at the wall. It hands over to 'turn' instead, which
        is bounded by its own 0.6 s. */
     if (em.stage === 'climb' && em.stageT > 3.2) { em.stage = 'turn'; em.turnT = 0; }
+    /* ON THE FLOOR THERE IS NO CARD TO WALK TO THE MIDDLE OF, so the staging walk is skipped
+       outright - otherwise every floor dance opened with three seconds of standing still. */
+    if (em.stage === 'climb' && !(spider.mode === 'perch' && spider.perchNode)) { em.stage = 'turn'; em.turnT = 0; }
     if (em.stage === 'climb' && spider.mode === 'perch' && spider.perchNode) {
       const node = spider.perchNode;
       /* the stage point is the centre of the DRAWN top wall, not of the box */
@@ -5630,6 +5703,82 @@ function step(dt, time) {
           spawnCrumbs(em.basePos, spider.up, 'rgba(255,214,120,0.98)', 12);
         }
         wantJaw = 0.35 + 0.35 * Math.abs(Math.sin(em.drumPhase));
+      }
+      else if (em.id === 'hellomybaby') {
+        /* HELLO MA BABY - THE CAKEWALK, ON TWO FEET. Michigan J. Frog's number is a BIPED's number:
+           he stands up, turns side-on to the house, and struts with his cane. Eight legs doing a
+           spider shuffle would be a different act, so for twelve bars the back pair becomes a pair
+           of LEGS, the other six become arms, and the body pitches up onto them. That is what the
+           frog does, and it is the only way the kick-walk reads.
+
+             beat = 0.6s (100 BPM, 2/4). Twelve bars, and the lyric in HMB_LEAD sings on these
+             same beats, so the steps and the syllables cannot drift apart.
+
+             0.00-0.04  the hat goes on, with a tip
+             0.04-0.14  he stands UP and turns to PROFILE (kick-walk is a side-on step)
+             0.14-0.80  the kick-walk: the two legs take turns high-stepping, cane tapped on the beat
+             0.80-0.92  the cane twirl, two turns by the handle
+             0.92-1.00  the bow, and back down onto all eight */
+        const BEAT = 0.6;
+        const beat = em.t / BEAT, bi = Math.floor(beat), bf = beat - bi;
+        const accent = Math.max(0, Math.sin(Math.PI * bf));
+        const bow = smooth(clamp((u - 0.92) / 0.08, 0, 1));
+        /* THE STAND. Up fast, down at the end, and the whole number is graded by it. */
+        const stand = smooth(clamp((u - 0.04) / 0.10, 0, 1)) * (1 - smooth(clamp((u - 0.90) / 0.08, 0, 1)));
+        em.stand = stand;
+        if (!em.hatOn) { em.hatOn = true; hatWear(); showToast('tk-tk — my magnum opus', 2.4); }
+        /* NOSE UP, ONTO TWO FEET. +pi/2 takes the body's own forward from horizontal to vertical;
+           the anchor rises with it so the stance pair is carrying him rather than folding under. */
+        wantEmotePitch = (Math.PI * 0.5 * stand) - 0.55 * bow;
+        wantEmoteRoll = Math.sin(beat * Math.PI) * 0.07 * stand;
+        wantButtYaw = Math.sin(beat * Math.PI) * BUTT_YAW_ROM * 0.8 * stand;
+        hopU = ((30 + 10 * accent) * stand) * SP_S;
+        wantJaw = 0.16 + 0.34 * accent;
+        /* TURN SIDE-ON. The staging already pointed him at the camera; a cakewalk is played in
+           profile, so the flat facing is rotated onto the lateral axis of the view. */
+        const surfU = V.norm(spider.up);
+        let flatF = V.sub(spider.fwd, V.mul(surfU, V.dot(spider.fwd, surfU)));
+        if (V.len(flatF) > 1e-3 && stand > 0.35) {
+          const cur = V.norm(flatF);
+          const toEye = V.sub(cam.eye, bodyCenter());
+          let prof = V.cross(surfU, toEye);
+          if (V.len(prof) > 1e-3) {
+            prof = V.norm(prof);
+            if (V.dot(prof, em.baseFwd || cur) < 0) prof = V.mul(prof, -1);
+            if (V.dot(cur, prof) < 0.999) spider.fwd = rotateInPlane(cur, prof, surfU, 6.5 * dt);
+          }
+        }
+        /* THE CANE IS BUILT IN THE PLANE THE CAMERA SEES. He is pitched upright and turned
+           side-on, so the body's own axes are pointing across the view: expressing the prop from
+           bb.f or bb.u put the rod through his own silhouette. imgR is screen-horizontal on his
+           surface and imgF is toward the camera, so a cane built from those is drawn where the
+           audience is looking. */
+        const bbH = bodyBasis(), bcH = bodyCenter();
+        const camR = V.sub(cam.right, V.mul(surfU, V.dot(cam.right, surfU)));
+        const imgR = V.len(camR) > 1e-3 ? V.norm(camR) : V.norm(V.cross(surfU, bbH.r));
+        const imgF = V.norm(V.cross(surfU, imgR));
+        const faceSgn = V.dot(spider.fwd, imgR) >= 0 ? 1 : -1;
+        const travel = V.mul(imgR, faceSgn);
+        const ground = V.add(em.basePos, V.mul(surfU, -STAND));
+        /* up beside his shoulder, ferrule on the floor just ahead of it */
+        const grip = V.add(ground, V.add(V.mul(surfU, (176 + 8 * accent) * stand),
+          V.add(V.mul(imgR, 118 * SP_S), V.mul(travel, 4 * SP_S))));
+        let tipPt;
+        if (u < 0.80) {
+          /* planted beside him and tapped on the beat */
+          const lift = 38 * accent;
+          tipPt = V.add(ground, V.add(V.mul(imgR, 126 * SP_S),
+            V.add(V.mul(travel, 46 * SP_S), V.mul(surfU, (6 + lift) * SP_S))));
+        } else if (u < 0.92) {
+          /* TWIRL: two turns about the grip, in the camera's plane */
+          const a = ((u - 0.80) / 0.12) * Math.PI * 4;
+          tipPt = V.add(grip, V.add(V.mul(travel, Math.cos(a) * 170 * SP_S),
+            V.add(V.mul(surfU, Math.sin(a) * 170 * SP_S), V.mul(imgR, 30 * SP_S))));
+        } else {
+          tipPt = V.add(grip, V.add(V.mul(travel, 196 * SP_S), V.mul(imgR, -30 * SP_S)));
+        }
+        cane.A = grip; cane.B = tipPt; cane.on = true;
+        cane.spin += dt * 5.5;
       }
       else if (em.id === 'faketrip') {
         /* DRAMATIC FAKE-OUT: trips onto his back, twitches dead-bug style, kips up smugly. */
@@ -5964,6 +6113,7 @@ function step(dt, time) {
         if (em.usedFlip || em.id === 'backflip') spider.jumpFlipAngle = 0;
         if (em.usedSpin) { spider.spinAngle = 0; spider.spinAxis = null; }
         if (em.pose) delete em.pose; delete em.footLocal; seatAllFeet();
+        cane.on = false;          /* the props come off with the costume that wore them */
       }
     }
   }
@@ -7867,6 +8017,16 @@ function pushHat3() {
   const bb = bodyBasis();
   let c, U, F;
   if (hat.state === 'worn' || hat.state === 'tipped') {
+    if (cane.on) {
+      /* UPRIGHT AND ON HIS HEAD. For the cakewalk he is standing on the back pair with his body
+         vertical, so the dorsal anchor is horizontal and would park the hat out in mid-air beside
+         him. On his head, along world up, is where a vaudeville hat belongs. */
+      const upW = V.norm(spider.up);
+      c = V.add(mouthWorld(), V.mul(upW, 26 * SP_S));
+      U = upW;
+      const f0 = V.sub(spider.fwd, V.mul(U, V.dot(spider.fwd, U)));
+      F = V.len(f0) > 1e-3 ? V.norm(f0) : V.norm(V.cross(U, bb.r));
+    } else {
     c = hatAnchorWorld();
     /* THE HAT RIDES THE BODY. Its axis is his dorsal axis and its facing is his
        forward flattened into that plane, so it pitches, rolls and spins with him.
@@ -7881,6 +8041,7 @@ function pushHat3() {
       U = V.norm(rotAxis(U, r, -hat.tip * 1.05));
       F = V.norm(rotAxis(F, r, -hat.tip * 1.05));
       c = V.add(c, V.mul(U, hat.tip * 12 * SP_S));
+    }
     }
   } else { c = hat.pos; U = hat.u; F = hat.f; }
   const R = HAT.R * SP_S, BR = HAT.BR * SP_S, HH = HAT.H * SP_S, BAND = 11 * SP_S;
@@ -7913,6 +8074,55 @@ function pushHat3() {
     pushMeshTri(radial(R, a0, BAND), radial(R, a0, HH), radial(R, a1, HH), feltFill, [1.0, 0.80, 0.38, 0.09], feltStroke);
     pushMeshTri(radial(R, a0, BAND), radial(R, a1, HH), radial(R, a1, BAND), feltFill, [1.0, 0.80, 0.38, 0.09], feltStroke);
     pushMeshTri(V.add(c, V.mul(U, HH)), radial(R, a0, HH), radial(R, a1, HH), feltFill, [1.0, 0.80, 0.38, 0.09], feltStroke);
+  }
+}
+
+function pushCane3() {
+  if (!cane.on) return;
+  const A = cane.A, B = cane.B;
+  /* THE SHAFT RUNS PAST THE HAND. cane.A is the grip and cane.B the ferrule; the handle end is
+     another 62 units above the grip, so the cane is longer than his reach and he holds it a third
+     of the way down, which is how a cane is actually carried. */
+  const rawAxis = V.sub(B, A);
+  const L0 = V.len(rawAxis);
+  if (L0 < 40) return;
+  const U0 = V.mul(rawAxis, 1 / L0);
+  const top = V.add(A, V.mul(U0, -62 * SP_S));
+  const axis = V.sub(B, top);
+  const L = V.len(axis);
+  const U = V.mul(axis, 1 / L);
+  const A2 = top;
+  const ref = Math.abs(U.y) > 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+  const E1 = V.norm(V.cross(U, ref)), E2 = V.norm(V.cross(U, E1));
+  const R = 8 * SP_S;
+  const ring = (t, a, rad) => V.add(V.add(A2, V.mul(U, L * t)),
+    V.add(V.mul(E1, Math.cos(a) * rad), V.mul(E2, Math.sin(a) * rad)));
+  /* GOLD, the same family as the hat band, so the two props read as one outfit */
+  const gold = [1.0, 0.80, 0.34, 0.99];
+  const goldEdge = [1.0, 0.90, 0.55, 0.18];
+  const goldStroke = [1.0, 0.92, 0.62, 0.80];
+  const N = 6;
+  for (let i = 0; i < N; i++) {
+    const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
+    pushMeshTri(ring(0, a0, R), ring(1, a0, R), ring(1, a1, R), gold, goldEdge, goldStroke);
+    pushMeshTri(ring(0, a0, R), ring(1, a1, R), ring(0, a1, R), gold, goldEdge, goldStroke);
+  }
+  /* THE CROOK. Two short facets bending the top of the shaft over, which is what makes it read as
+     a walking cane rather than a stick. */
+  const crookEnd = V.add(A2, V.add(V.mul(E1, 34 * SP_S), V.mul(U, -26 * SP_S)));
+  const crookMid = V.add(A2, V.add(V.mul(E1, 30 * SP_S), V.mul(U, 4 * SP_S)));
+  pushBone3(A2, crookMid, 9 * SP_S, 9 * SP_S, 2.0, 2.0, 'rgba(255,232,150,0.9)');
+  pushBone3(crookMid, crookEnd, 9 * SP_S, 7 * SP_S, 2.0, 1.6, 'rgba(255,232,150,0.9)');
+  /* THE CORKSCREW. His own green, wound 3.2 times up the shaft. Two parallel lines a couple of
+     units apart, because one 1px line at distance disappears and the stripe has to survive the
+     follow shot - it is the thing that makes the cane HIS. */
+  const bodyGreen = [0.227, 0.769, 0.424, 0.98];
+  const TURNS = 3.2, STEPS = 30;
+  for (let i = 0; i < STEPS; i++) {
+    const t0 = i / STEPS, t1 = (i + 1) / STEPS;
+    const a0 = cane.spin + t0 * TURNS * Math.PI * 2, a1 = cane.spin + t1 * TURNS * Math.PI * 2;
+    pushLine3(ring(0.06 + t0 * 0.88, a0, R * 1.12), ring(0.06 + t1 * 0.88, a1, R * 1.12), bodyGreen);
+    pushLine3(ring(0.06 + t0 * 0.88, a0, R * 1.55), ring(0.06 + t1 * 0.88, a1, R * 1.55), bodyGreen);
   }
 }
 
@@ -7954,6 +8164,48 @@ function emoteFootOverride(leg, bb, bc, legScale) {
   if (!em || em.stage !== 'perform') return null;
   const u = clamp(em.t / em.dur, 0, 1), env = Math.sin(Math.PI * u);
 
+  if (em.id === 'hellomybaby') {
+    /* TWO FEET AND SIX ARMS. The stand is graded so he rises onto the back pair over the first
+       tenth of the number and folds back down for the bow; before that the normal eight-legged
+       stance owns the feet. The STANCE IS BUILT IN SURFACE SPACE (ground point, in-plane forward,
+       in-plane lateral) because the body is pitched upright and a foot expressed in that pitched
+       basis would be driven into the card under him. */
+    const BEAT = 0.6, beat = em.t / BEAT, bi = Math.floor(beat), bf = beat - bi;
+    const stand = smooth(clamp((u - 0.04) / 0.10, 0, 1)) * (1 - smooth(clamp((u - 0.90) / 0.08, 0, 1)));
+    if (stand < 0.03) return null;
+    const surfU = V.norm(spider.up);
+    /* THE POSE IS DRAWN IN THE CAMERA'S PLANE. He is upright and side-on, so his own axes cross
+       the view; fanned along them the six arms stacked on top of each other and the whole thing
+       read as a knot of green lines. imgR is screen-horizontal on his surface, imgF toward the
+       house - a chorus line of arms spreads along imgR, which is where an audience can see it. */
+    const camR = V.sub(cam.right, V.mul(surfU, V.dot(cam.right, surfU)));
+    const imgR = V.len(camR) > 1e-3 ? V.norm(camR) : V.norm(V.cross(surfU, bb.r));
+    const imgF = V.norm(V.cross(surfU, imgR));
+    const faceSgn = V.dot(spider.fwd, imgR) >= 0 ? 1 : -1;
+    const travel = V.mul(imgR, faceSgn);
+    const ground = V.add(em.basePos || spider.pos, V.mul(surfU, -STAND));
+    if (leg.k === 3) {
+      /* THE LEGS. He is side-on, so both are under him and they read as one column; the kick swings
+         one forward along the image and up, which IS the kick-walk. Same 0.6s beat as the lyric. */
+      const mine = (leg.side > 0) ? (bi % 2 === 0) : (bi % 2 === 1);
+      const kick = mine ? Math.sin(Math.PI * clamp(bf / 0.72, 0, 1)) : 0;
+      const back = mine ? 0 : 10 * Math.sin(Math.PI * clamp(bf / 0.72, 0, 1));
+      const foot = V.add(ground, V.add(V.mul(travel, (2 + 136 * kick - back) * legScale),
+        V.add(V.mul(imgR, leg.side * 16 * legScale),
+              V.mul(surfU, (46 + 96 * kick) * legScale * stand))));
+      return { foot: V.lerp(leg.foot, foot, stand * env), up: surfU };
+    }
+    /* THE ARMS. Three pairs, fanned out and up in the image: front pair highest and widest, rear
+       pair lowest, all near full reach so each leg is a straight line instead of a fold. */
+    const wave = Math.sin(Math.PI * bf);
+    const pair = leg.k;
+    const up0 = (206 - 24 * pair) * legScale;
+    const out0 = (96 + 26 * pair) * legScale;
+    const arm = V.add(bc, V.add(V.mul(bb.f, (up0 + 22 * wave * legScale) * stand),
+      V.add(V.mul(imgR, leg.side * out0),
+            V.mul(imgF, (18 + 16 * wave) * legScale))));
+    return { foot: V.lerp(leg.foot, arm, stand * env * 0.92), up: bb.u };
+  }
   if (em.id === 'wave' && leg.k === 0 && leg.side === 1) {
     const wave = Math.sin(em.t * 16) * 65 * legScale * env;
     const p = V.add(bc, V.add(V.mul(bb.f, (130 + Math.cos(em.t * 16) * 18) * legScale), V.add(V.mul(bb.r, 110 * legScale + wave), V.mul(bb.u, 130 * legScale * env))));
@@ -9519,6 +9771,7 @@ function render(time) {
 
   buildWebsAndRings3();
   pushHat3();
+  pushCane3();
   buildSpider3();
   pushBodyStrobe3();
 
@@ -11203,6 +11456,9 @@ window.__cuteState = () => ({ id: cute.id, t: +cute.t.toFixed(2), next: +(cute.n
 window.__voice = () => ({ on: VOICE.on, running: !!VOICE.ctx, state: VOICE.ctx ? VOICE.ctx.state : null, blips: VOICE.blips });
 window.__hat = () => ({ state: hat.state, tip: +hat.tip.toFixed(2), ang: +hat.ang.toFixed(1), pos: [+hat.pos.x.toFixed(0), +hat.pos.y.toFixed(0), +hat.pos.z.toFixed(0)] });
 window.__hatWear = () => { hatWear(); return window.__hat(); };
+window.__cane = () => ({ on: cane.on, a: [+cane.A.x.toFixed(0), +cane.A.y.toFixed(0), +cane.A.z.toFixed(0)],
+  b: [+cane.B.x.toFixed(0), +cane.B.y.toFixed(0), +cane.B.z.toFixed(0)],
+  len: +V.dist(cane.A, cane.B).toFixed(0), spin: +cane.spin.toFixed(1) });
 window.__hatThrow = () => { hatThrow(); return window.__hat(); };
 window.__leap = (dx = 0, dy = 0, targetId = null) => {
   if (!spider.perchNode) return null; const n = spider.perchNode;
