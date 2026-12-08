@@ -1,0 +1,13 @@
+{
+  "name": "wire crawler — spider oracle",
+  "short_name": "oracle",
+  "description": "A procedural spider that crawls a graph of cards, runs real physics tricks and talks about the ports it lives in.",
+  "start_url": "./spider3d_webgl.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone", "browser"],
+  "orientation": "any",
+  "background_color": "#04060a",
+  "theme_color": "#04060a",
+  "categories": ["games", "entertainment"]
+}

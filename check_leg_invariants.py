@@ -481,6 +481,23 @@ WEBGL_RULES = [
         'be watched from behind while the facing code looked correct. Measured after the fix: '
         '37 of 37 emotes start within 0.92 of dead-on the camera, most above 0.98.',
     ),
+    (
+        'the mobile layout is sized in dvh, not vh',
+        'height:100dvh',
+        'height:100vh',
+        'on Android Chrome 100vh is the height with the toolbar RETIRED, so the bottom of the '
+        'scene sits off-screen for as long as the bar is up. dvh is the height actually on '
+        'screen and it tracks the bar coming and going.',
+    ),
+    (
+        'the toolbar pixels are reclaimed on a real gesture',
+        "canvas.addEventListener('pointerdown', ask, { passive: true });",
+        None,
+        'Android Chrome ignores a programmatic scroll on load, so the Fullscreen API is the only '
+        'way to hide the browser UI - and it only fires from a user gesture. One attempt, then '
+        'the listener is removed: iOS Safari has no element fullscreen and must not be asked '
+        'again on every tap.',
+    ),
 ]
 
 CANVAS_RULES = [
