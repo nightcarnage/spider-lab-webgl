@@ -2221,6 +2221,19 @@ function computeIdealFoothold(leg, bb, leadVec) {
        code and a continuous normal, so a foot past the edge now curls over the bevel. */
     let hit = closestPointOnNode(node, rawWorld);
     if (V.dist(hit.point, hip) > REACH * 0.88) hit = closestPointOnNode(node, V.lerp(spider.pos, rawWorld, 0.70));
+    /* A FOOT MAY NOT PLANT ON A FACE HE IS NOT STANDING ON.
+       The SDF answers with the nearest point on the whole pill, so a front foot that reaches a
+       little past the lip comes back with a point on the FRONT wall - normal +Z - while the body
+       is on the TOP wall with normal +Y. Measured during the lesson: five of the eight feet were
+       on faces 37 to 78 degrees from the one he was standing on. The FOOT is then legally on the
+       surface and the BONE is not: nothing in the renderer bends a limb round a corner, so the
+       straight knee-to-toe segment cuts through the card, which is exactly what reads as "he is
+       clipping through the node" for most of a lesson. Pull the probe back toward him until it
+       lands on the perch face. Same shape as the reach fallback above, and still one SDF answer
+       per try, which is arithmetic - cheaper than solving the IK twice. */
+    for (let k = 0; k < 4 && V.dot(hit.normal, spider.up) < 0.72; k++) {
+      hit = closestPointOnNode(node, V.lerp(spider.pos, rawWorld, 0.82 - 0.18 * k));
+    }
     return { pos: hit.point, n: hit.normal };
   }
   return { pos: { x: rawWorld.x, y: FLOOR_Y, z: rawWorld.z }, n: { x: 0, y: 1, z: 0 } };
@@ -5715,13 +5728,21 @@ function buildSpider3() {
        through, so this pushes exactly the feet that are inside the card back onto its
        surface and leaves the ones hanging into open air completely alone. */
     const card = spider.perchNode;
-    if (card && spider.emote && spider.emote.stage === 'perform') {
+    /* THE CARD PUSH-OUT IS NOT AN EMOTE FEATURE. It ran only while an emote was in its perform
+       stage, so every OTHER body-space pose - the entire lesson talk gesture, the polish, the
+       hat scratch, the cute tap - drove its feet wherever it liked and the floor promised below
+       was simply not there. That is the whole of "most of his lesson he is clipping through the
+       node": the lesson is the one pose that runs for a minute at a time and it was the one pose
+       with no clamp. The thing that needs the floor is the OVERRIDE, not the emote. */
+    if (card && (emPose || (spider.emote && spider.emote.stage === 'perform'))) {
       const hit = closestPointOnNode(card, foot);
       if (hit.dist < 0) {
         const pen = -hit.dist;
         if (pen > FOOT_PROBE.pen) {
-          FOOT_PROBE.pen = pen; FOOT_PROBE.id = spider.emote.id;
-          FOOT_PROBE.u = +(spider.emote.t / spider.emote.dur).toFixed(2);
+          FOOT_PROBE.pen = pen;
+          FOOT_PROBE.id = spider.emote ? spider.emote.id
+            : (spider.talkAmt > 0.02 ? 'lesson talk' : 'pose');
+          FOOT_PROBE.u = spider.emote ? +(spider.emote.t / spider.emote.dur).toFixed(2) : -1;
           FOOT_PROBE.k = leg.k; FOOT_PROBE.side = leg.side;
         }
         foot = V.add(hit.point, V.mul(hit.normal, FOOT_MIN_CLEAR));

@@ -91,6 +91,25 @@ WEBGL_RULES = [
         'draws a line the way the Canvas build does instead of shading a surface.',
     ),
     (
+        'the card push-out runs for every pose override, not only for an emote',
+        '(emPose || (spider.emote && spider.emote.stage ===',
+        None,
+        'it was gated on an emote being in its perform stage, so the lesson talk gesture - '
+        'the one pose that runs for a minute at a time - had no floor at all, along with the '
+        'polish, the hat scratch and the cute tap. The thing that needs the floor is the '
+        'override, not the emote.',
+    ),
+    (
+        'a planted foot stays on the face he is standing on',
+        'V.dot(hit.normal, spider.up) < 0.72',
+        None,
+        'the SDF answers with the nearest point on the whole pill, so a front foot past the '
+        'lip came back on the FRONT wall while the body stood on the TOP wall. Measured in '
+        'the lesson: five of eight feet were 37 to 78 degrees off. The toe was legally on '
+        'the surface and the straight knee-to-toe bone cut the corner of the card, which '
+        'reads as the whole spider being inside the node.',
+    ),
+    (
         'a landing activates the card it lands on',
         'node.glow = Math.max(node.glow || 0',
         None,
