@@ -1640,8 +1640,7 @@ const CTRL_CFG = {
   WALK_SPEED: 240, SPRINT_SPEED: 520,
   PERCH_TURN_RATE: 10.5, FLOOR_TURN_RATE: 11.5,
   AIR_DRIFT_ACCEL: 1900, AIR_MAX_X: 1650,
-  SWING_PUMP: 2900, SWING_REEL_RATE: 2600,
-  EDGE_ANTICIPATE_DIST: 180, EDGE_CREST_DIST: 65,
+  SWING_PUMP: 2900, SWING_REEL_RATE: 2600,  EDGE_ANTICIPATE_DIST: 180, EDGE_CREST_DIST: 65,
   EDGE_HOP_HOLD: 0.11, EDGE_HOP_MAX_RANGE: 3600,
   WRAP_COOLDOWN: 0.22, WALL_KICK_DIST: 135,
   /* THE TWO LANES. A jump is either a WALL move or an AIR move, and which one it is is decided
@@ -1665,6 +1664,32 @@ const CTRL_CFG = {
   /* A DROP IS NOT A DEAD END. Falling with the stick held gives the air a bias, so he can steer
      into range of a card and fire; without it a free fall is a straight line to the floor. */
   DRAFT_ACCEL: 2600, DRAFT_MAX: 1450, DRAFT_LIFT: 520
+};
+
+/* ---- THE SWING'S TIME DOMAIN ----
+   A pendulum's period is T = 2*pi*sqrt(L/g), so with one gravity constant a 1,000-unit web and a
+   12,000-unit web swing at completely different cadences - 3.5 seconds against 12 - and no single
+   tuning of the button can ever feel right on both. The fix is to stop deriving the rhythm from
+   the rope length: pick a target period, let it grow SUB-LINEARLY with the rope (Stevens' power
+   law), and derive the gravity the pendulum needs to hit it. Short webs stay snappy, a floor shot
+   still feels grand, and the thumb learns one rhythm.
+
+   Real physics also cancels mass out of the motion - a weightless spider and a heavy kid swing
+   identically - so "heavy" has to be faked. M (k.arcMass) is a virtual charge in [1, MASS_MAX]
+   that is spent as EXTRA GRAVITATIONAL mass on the downswing and EXTRA INERTIAL mass on the
+   upswing. Because Mg/Mi is larger going down than going up, the work done over a full cycle is
+   strictly positive: charging M turns gravity itself into an engine until the energy governor
+   catches it. That is what makes a pumped swing feel like it is being fed. */
+const SWING_FUN = {
+  L_REF: 2400, T_REF: 2.6, ALPHA: 0.35,   /* period T(r) = T_REF * (r/L_REF)^ALPHA */
+  V_CAP: 5800, E_ANGLE: 1.45,             /* terminal speed and the point the arc gets greedy */
+  MASS_MAX: 2.15, C_DROP: 0.60, C_HANG: 0.36,
+  SIGMA_THETA: 0.65,                      /* how wide the bottom-of-arc sweet spot is */
+  K_DRIVE: 2.4, K_PARAM: 2.8,             /* dead-start kick, then the Coriolis surge */
+  COIL_GAIN: 3.6,                         /* apex pre-load discharge */
+  MASS_BUILD: 2.6, MASS_DECAY: 0.62,
+  ZETA_0: 0.30, ZETA_V: 1.35, ZETA_E: 2.2,
+  WHIP_ETA: 0.38                          /* radial fall energy redirected tangentially */
 };
 
 const ctrl = {
@@ -2456,8 +2481,8 @@ function ctrlCutWeb(withBoost) {
      has just been told to stop - which is why letting go dropped him like a stone. k.vxReal and
      k.vyReal are measured from POSITIONS after the constraint and the reel have both been
      applied, so they are the speed he actually has. */
-  const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -3200, 3200);
-  const vy = clamp(k.vyReal !== undefined ? k.vyReal : spider.vel.y, -2200, 3000);
+  const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -SWING_FUN.V_CAP, SWING_FUN.V_CAP);
+  const vy = clamp(k.vyReal !== undefined ? k.vyReal : spider.vel.y, -3000, 4400);
   /* THE FLING. A cut keeps the swing's PEAK speed, not the speed of the last frame - release at
      the bottom of the arc and it throws you across the gap, release at the top and it does not
      pretend you were still moving. Capped so a long floor zip cannot turn into a launch to orbit. */
@@ -2477,7 +2502,7 @@ function ctrlCutWeb(withBoost) {
      one that merely looks like a swing. The ceiling moves from 2.6 to 3.0 to leave room for it,
      and it composes with the timing bonus instead of replacing it. Gravity never sees this number,
      so a free fall is still a spider drifting down. */
-  const surge = clamp(k.arcMass || 1, 1, 2.2);
+  const surge = Math.sqrt(clamp(k.arcMass || 1, 1, SWING_FUN.MASS_MAX));
   const totalBoosted = clamp(total * surge, 1, 3.0);
   if (withBoost) {
     ctrlLaunchFreeAir({ x: vx * 1.10 * totalBoosted, y: Math.max(vy * totalBoosted + 900, 1250), z: 0 }, 'walljump', null, 'wall', 0.55);
@@ -5795,26 +5820,7 @@ function step(dt, time) {
       let latched = false;
       const hasMoreHops = k.chain.length > 0;
       const swingPlaneZ = WALL_Z + BOX_HD + STAND + (hasMoreHops ? 70 : 32);
-      /* WHICH WAY TO PUSH. The rope gives the tangent and the stroke decides which way along it to
-         go. The old version gated the pump on the body already moving (speed > 80) because a
-         tangent-along-travel is undefined at rest - so a spider HANGING STILL could never start
-         swinging, which is the one case the control had to work. Measured complaint: sitting at
-         rest, the swing did nothing. Now the tie is broken by the stick, or by the direction the
-         tube was swiped, and gravity does the rest. */
-      const pumpDir = (wantX) => {
-        const rx = spider.pos.x - k.anchor.x, ry = spider.pos.y - k.anchor.y;
-        const rl = Math.hypot(rx, ry) || 1;
-        let tx = -ry / rl, ty = rx / rl;
-        const spd2 = Math.hypot(spider.vel.x, spider.vel.y);
-        const sign = spd2 > 90
-          ? (Math.sign(spider.vel.x * tx + spider.vel.y * ty) || 1)
-          : (Math.sign(wantX * tx) || (wantX ? Math.sign(wantX) : 1));
-        if (sign < 0) { tx = -tx; ty = -ty; }
-        return { tx, ty, spd: spd2 };
-      };
-
       for (let s = 0; s < SUBS; s++) {
-        spider.vel.y -= GRAVITY * sdt;
         const toAnchor = V.sub(k.anchor, spider.pos), distA = V.len(toAnchor) || 1, dirA = V.mul(toAnchor, 1 / distA);
         const reelFactor = (k.t < 0.08 && !hasMoreHops) ? 0.45 : 1.0;
         const floorLen = Math.max(140 * SP_S, k.anchor.y - (FLOOR_Y + BODY_RAD + 240));
@@ -5836,27 +5842,12 @@ function step(dt, time) {
            slow crawl on a 15,000 unit line from the floor and a lurch on a 900 unit line. The
            rate follows the line, so a long shot is a zip and a short one is a pull. */
         if (k.manualReel) reel = Math.max(reel, clamp(k.len * 3.0, CTRL_CFG.SWING_REEL_HOLD, CTRL_CFG.SWING_REEL_HOLD_MAX) * SP_S * sdt);
-        /* AND THE LEFT STICK STEERS THE SWING: across pumps the pendulum, up and down reels or
-           pays out. This is the only place a player touches the silk while it is live. */
+        /* AND THE LEFT STICK STEERS THE SWING: up and down reels or pays out. The sideways pump is
+           no longer its own term - it feeds rawSwipe in the polar solver below, so the stick and
+           the tube drive the same equation instead of two different ones. */
         if (k.manual) {
           const st = ctrlStickCombined();
           if (st.mag > 0.10) {
-            /* A CHILD ON A SWING DOES NOT FIGHT IT, AND DOES NOT SHOVE IT SIDEWAYS EITHER. A
-               horizontal push at the bottom of an arc is RADIAL, and the rope constraint deletes
-               every radial component - which is exactly why oscillating the stick measured WORSE
-               than doing nothing (hands-off peak 1,263 against 713 while oscillating). Energy only
-               goes in TANGENTIALLY, so |st.x| is the size of the stroke and the pendulum itself
-               supplies the direction: any left-right rhythm builds the arc, and the game does the
-               timing a thumb cannot. */
-            const d = pumpDir(st.x);
-            /* AND IT TAPERS AT THE SWING'S OWN CEILING. Without this a steady rhythm adds energy
-               for ever - measured at 19,823 u/s from four swipes a second - because there is no
-               drag term strong enough to balance a pump that never stops pushing. The pendulum
-               tops out near the same 3,200 the rest of the swing code already treats as its
-               limit, and the approach is smooth rather than a wall. */
-            const mag = Math.abs(st.x) * CTRL_CFG.SWING_PUMP * clamp(1 - d.spd / 3200, 0, 1);
-            spider.vel.x += d.tx * mag * sdt;
-            spider.vel.y += d.ty * mag * sdt;
             /* A ZIP OWNS THE ROPE. Pushing the stick while the pad is held used to PAY OUT, which
                fought the reel the same thumb was asking for — so a zip with any stick input went
                nowhere, and the harder you pushed the slower it got. While reeling, or while a cling
@@ -5880,23 +5871,82 @@ function step(dt, time) {
           const tDir = V.norm(tang), pump = (k.manual ? 0.20 : 1) * (hasMoreHops ? 820 : 580) * (0.12 + 0.88 * arriveT);
           spider.vel.x += tDir.x * pump * sdt; spider.vel.y += tDir.y * pump * sdt;
         }
-        /* THE TUBE'S PUMP, applied the same way the stick's is: along the direction of travel, so
-           it can only ever ADD to the arc, and scaled by the surge a fast swipe earned. Outside the
-           goal-tangent test above, because the pump must not switch itself off when he happens to
-           be passing under the anchor. */
-        /* THE SURGE IS A FUNCTION OF TIME, NOT AN EVENT. Its size comes from the stroke rate, but
-           it ATTACKS over 90ms and REPAYS over 1.4s - so a fast swipe lends him mass for as long as
-           the stroke lasts and a little after, which is what "heavier for that duration" means. It
-           is owned here, once per frame, rather than in the pointer handler: an event only fires
-           when the finger moves, so a held-still thumb would have kept whatever mass it last had. */
-        if (k.arcPump > 1) {
-          const d = pumpDir(arcDrag.dirX || 1);
-          const mag = k.arcPump * (k.arcMass || 1) * clamp(1 - d.spd / 3200, 0, 1);
-          spider.vel.x += d.tx * mag * sdt;
-          spider.vel.y += d.ty * mag * sdt;
-          k.arcPump *= Math.exp(-0.9 * sdt);
+        /* ---- THE PENDULUM, SOLVED IN POLAR ----
+           Everything the swing does is ONE angular acceleration, mapped back into x and y. Position
+           is decomposed against the rope: rHat points out along it, tHat is +theta. */
+        const rx = spider.pos.x - k.anchor.x, ry = spider.pos.y - k.anchor.y;
+        const rLen = Math.max(140, Math.hypot(rx, ry));
+        const sinT = rx / rLen, cosT = -ry / rLen;
+        const theta = Math.atan2(rx, -ry);
+        const rHatX = sinT, rHatY = -cosT;
+        const tHatX = cosT, tHatY = sinT;
+        const vt = spider.vel.x * tHatX + spider.vel.y * tHatY;
+        const omega = vt / rLen;
+        /* 1. TIME DOMAIN. Real gravity makes T grow as sqrt(L) and no gravity makes it constant;
+               ALPHA sits between them, so a short web is quick and a floor shot is grand without
+               ever taking the twelve seconds the raw pendulum would. */
+        const Tnat = SWING_FUN.T_REF * Math.pow(rLen / SWING_FUN.L_REF, SWING_FUN.ALPHA);
+        const omega0 = (Math.PI * 2) / Math.max(0.6, Tnat);
+        /* 2. TAUTNESS. Only a taut rope is a pendulum; slack is ordinary falling. */
+        const taut = smooth(clamp((rLen - (k.len - 90)) / 90, 0, 1));
+        const downswing = (sinT * omega) < 0;
+        /* 3. ONE SIGNED COMMAND. The tube's rate and swipe direction plus the stick's sideways
+               stroke, so both controls drive the same equation. */
+        const st2 = k.manual ? ctrlStickCombined() : { x: 0, y: 0, mag: 0 };
+        const rawSwipe = (k.arcPump > 1 ? (k.arcPump / 2200) * (arcDrag.dirX || 1) : 0)
+                       + (Math.abs(st2.x) > 0.10 ? st2.x * 0.85 : 0);
+        const uAbs = clamp(Math.abs(rawSwipe), 0, 1.8);
+        /* 4. THE BOTTOM IS WHERE THE PUSH COUNTS - a child kicks through the trough and coasts
+               through the peaks, and the kernel is that shape. */
+        const W = 0.25 + 0.75 * Math.exp(-(theta * theta) / (2 * SWING_FUN.SIGMA_THETA * SWING_FUN.SIGMA_THETA));
+        /* 5. VIRTUAL MASS. Charges on a resonant stroke, leaks away otherwise. */
+        let M = clamp(k.arcMass || 1, 1, SWING_FUN.MASS_MAX);
+        const inPhase = (Math.abs(omega) < 0.08) || (rawSwipe * omega > 0);
+        if (uAbs > 0.05 && inPhase) M += SWING_FUN.MASS_BUILD * uAbs * W * (SWING_FUN.MASS_MAX - M) * sdt;
+        else M -= SWING_FUN.MASS_DECAY * (M - 1) * sdt;
+        M = clamp(M, 1, SWING_FUN.MASS_MAX);
+        k.arcMass = M;
+        /* 6. THE MASS HACK. Heavy going down, floaty coming up, so the cycle's work is positive -
+               charging M turns gravity into an engine until the governor catches it. */
+        const Mg = downswing ? (1 + SWING_FUN.C_DROP * (M - 1)) : 1;
+        const Mi = downswing ? 1 : (1 + SWING_FUN.C_HANG * (M - 1));
+        const aTanGrav = -rLen * omega0 * omega0 * (Mg / Mi) * sinT;
+        /* 7. DRIVE + CORIOLIS, GATED BY SPEED AND ENERGY. */
+        const E = 0.5 * Math.pow(omega / omega0, 2) + (1 - cosT);
+        const pumpGate = clamp(1 - Math.pow(Math.abs(vt) / SWING_FUN.V_CAP, 2), 0, 1)
+                       * clamp(1 - E / SWING_FUN.E_ANGLE, 0, 1);
+        let aTanPump = 0;
+        k.coil = (k.coil || 0) * Math.exp(-2.8 * sdt);
+        if (uAbs > 0.05) {
+          if (!inPhase && !downswing && Math.abs(theta) > 0.35) {
+            /* REVERSING EARLY NEAR THE APEX IS LEANING BACK, NOT FIGHTING - coil it. */
+            k.coil = clamp(k.coil + uAbs * 1.4 * sdt, 0, 1.2);
+          } else {
+            const dir = Math.abs(omega) > 0.08 ? Math.sign(omega) : (Math.sign(rawSwipe) || 1);
+            aTanPump = dir * rLen * (SWING_FUN.K_DRIVE * uAbs + SWING_FUN.K_PARAM * uAbs * Math.abs(omega) * W)
+                     * pumpGate * (0.75 + 0.25 * M);
+          }
         }
-        /* the surge is integrated per frame in dialTick, not per event - see there */
+        /* AND THE COIL FIRES THE INSTANT HE TIPS INTO THE DOWNSWING. */
+        if (downswing && k.coil > 0.02) {
+          const fire = k.coil * Math.min(1, sdt * 10);
+          k.coil -= fire;
+          aTanPump += (Math.sign(omega) || -Math.sign(sinT) || 1) * rLen * SWING_FUN.COIL_GAIN * fire * pumpGate;
+        }
+        /* 8. THE GOVERNOR. Nearly free below 70% of the cap, quartic and firm near it, plus a
+               penalty for swinging further than the arc is allowed to go. */
+        const speedRatio = Math.abs(vt) / SWING_FUN.V_CAP;
+        const excessE = Math.max(0, E / SWING_FUN.E_ANGLE - 1);
+        const zeta = SWING_FUN.ZETA_0 / M
+                   + SWING_FUN.ZETA_V * Math.pow(speedRatio, 4)
+                   + SWING_FUN.ZETA_E * excessE * excessE;
+        const aTanTotal = aTanGrav + aTanPump - zeta * vt;
+        const aRadTotal = GRAVITY * cosT;      /* keeps a high arc from collapsing inward */
+        const axPend = aTanTotal * tHatX + aRadTotal * rHatX;
+        const ayPend = aTanTotal * tHatY + aRadTotal * rHatY;
+        spider.vel.x += lerp(0, axPend, taut) * sdt;
+        spider.vel.y += lerp(-GRAVITY, ayPend, taut) * sdt;
+        if (k.arcPump > 1) k.arcPump *= Math.exp(-2.2 * sdt);
         spider.vel.z += (swingPlaneZ - spider.pos.z) * 18 * sdt; spider.vel.z *= Math.exp(-5.5 * sdt);
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt; spider.pos.z += spider.vel.z * sdt;
 
@@ -5905,7 +5955,23 @@ function step(dt, time) {
           const nOut = V.mul(rVec, 1 / rDist);
           spider.pos = V.add(k.anchor, V.mul(nOut, k.len));
           const vOut = V.dot(spider.vel, nOut);
-          if (vOut > 0) { if (vOut > 260) k.twang = Math.min(1, vOut / 1400); spider.vel = V.sub(spider.vel, V.mul(nOut, vOut)); }
+          if (vOut > 0) {
+            if (vOut > 260) k.twang = Math.min(1, vOut / 1400);
+            spider.vel = V.sub(spider.vel, V.mul(nOut, vOut));
+            /* SLACK TO TAUT IS A WHIP, NOT A BRICK WALL. The constraint used to delete every
+               outward unit of fall speed, so catching a long drop dead-stopped him. A share of
+               that radial energy goes into the tangent instead, and the swing carries it. */
+            if (vOut > 180) {
+              const txW = -nOut.y, tyW = nOut.x;
+              const vtNow = spider.vel.x * txW + spider.vel.y * tyW;
+              const whipDir = Math.abs(vtNow) > 40 ? Math.sign(vtNow)
+                            : (arcDrag.dirX || Math.sign(spider.fwd.x) || 1);
+              const vtTarget = Math.min(SWING_FUN.V_CAP, Math.hypot(vtNow, vOut * Math.sqrt(SWING_FUN.WHIP_ETA)));
+              const dVt = (vtTarget - Math.abs(vtNow)) * whipDir;
+              spider.vel.x += txW * dVt;
+              spider.vel.y += tyW * dVt;
+            }
+          }
         }
         if (k.twang > 0) k.twang = Math.max(0, k.twang - sdt * 2.2);
         /* AND ON EVERY SWING, NOT JUST THE LAST ONE. This used to run only when the chain was
@@ -5920,8 +5986,8 @@ function step(dt, time) {
           const vRad = V.dot(spider.vel, nR), vTan = V.sub(spider.vel, V.mul(nR, vRad));
           spider.vel = V.sub(spider.vel, V.mul(vTan, 1 - Math.exp(-8.0 * (1 - arriveT) * sdt)));
         }
-        const drag = Math.exp(-0.24 * sdt);
-        spider.vel.x *= drag; spider.vel.y *= drag;
+        /* the old flat drag is gone: the governor's zeta term does that job, and does it in a
+           way that leaves low-speed swings alone instead of bleeding them evenly */
 
         const destNode = k.landNode || k.node;
         for (const n of graph.nodes) {
@@ -9306,18 +9372,11 @@ function dialTick(dt) {
         sits wherever that finger is, and when the finger lifts it walks back to the left cap. The
         colour carries the stroke rate instead, so a fast pull reads bright and a lazy one dim -
         that is the whole feedback loop for "faster thumb, more momentum". */
-  /* 1b. THE SURGE, INTEGRATED IN TIME. The stroke rate is decayed when the thumb goes quiet (no
-        pointermove arrives for 90ms) and then the mass attacks fast and repays slowly, so the
-        boost lasts for the DURATION of the stroke and a beat after - a held-still finger stops
-        earning it instead of banking the last value. */
+  /* 1b. THE STROKE RATE DECAYS WHEN THE THUMB GOES QUIET. The virtual mass itself is integrated
+        in the swing substep, where theta is known - this only keeps the input rate honest so a
+        held-still finger stops feeding it. */
   if (arcDrag.id === null || performance.now() - arcDrag.t > 90) {
     arcDrag.rate *= Math.exp(-frameDt / (arcDrag.id === null ? 0.16 : 0.10));
-  }
-  if (spider.silk) {
-    const kk = spider.silk;
-    const target = 1 + clamp(arcDrag.rate * 0.42, 0, 1.2);
-    const tau = target > (kk.arcMass || 1) ? 0.09 : 1.4;
-    kk.arcMass = (kk.arcMass || 1) + (target - (kk.arcMass || 1)) * Math.min(1, frameDt / tau);
   }
   if (swingArc) {
     if (arcDrag.id === null && dialCache.thumb > 0.002) {

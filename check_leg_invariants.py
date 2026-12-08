@@ -347,9 +347,11 @@ WEBGL_RULES = [
     ),
     (
         'the cut velocity is measured, not the constrained one',
-        'const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -3200, 3200);',        None,
+        'const vx = clamp(k.vxReal !== undefined ? k.vxReal : spider.vel.x, -SWING_FUN.V_CAP, SWING_FUN.V_CAP);',        None,
         'the rope hinge removes the outward component on the frame it is applied, so spider.vel '
-        'at the moment of a cut is the velocity of a body that has just been told to stop.',
+        'at the moment of a cut is the velocity of a body that has just been told to stop. The '
+        'clamp follows SWING_FUN.V_CAP now: it used to be a flat 3,200, which silently threw away '
+        'half the momentum of a pumped swing and made a big arc release feel smaller than it was.',
     ),
     (
         'the AI does not steer the face while a thumb is down',
