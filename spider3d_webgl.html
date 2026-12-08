@@ -577,7 +577,13 @@ function closestPointOnBox(node, p) {
   return { point: { x: cx + px, y: cy + py, z: cz + pz }, normal: { x: nx, y: ny, z: nz }, dist: -pen, inside: true };
 }
 
-function shakeNode(node, amp = 12) { node.shake = { t: 0, amp, ang: Math.random() * Math.PI * 2 }; }
+function shakeNode(node, amp = 12) {
+  node.shake = { t: 0, amp, ang: Math.random() * Math.PI * 2 };
+  /* EVERY SHAKE IS A HIT. Landings, stomps, drum beats and emote touchdowns all come through
+     here with an amplitude, so one hook covers all of them and the loudness follows the mass
+     that hit the card: amp/34 turns a drum beat (3.2) into a tick and a slam (30) into a thud. */
+  sfxImpact(clamp(amp / 34, 0.10, 1));
+}
 
 /* THE WALL IS ONE PIECE OF SILK. A slam does not only shake the card it lands on: the
    blow travels outward, arriving later on the cards further away, and each card lights
@@ -1382,11 +1388,13 @@ function maybeTripNodeRun(node, reason, prob = 0.25) {
   }
   if (matchIdx >= 0) {
     fire.scen = matchIdx; fire.hop = 0; fire.wait = 0.05; fire.hot[node.id] = timeNow + 1.6;
+    sfxGlitch();
     showToast(`oops! ${reason} [${node.id}] → tripped "${graph.scen[matchIdx].label}"!`, 2.5);
   } else {
     fire.hot[node.id] = timeNow + 1.6;
     const outs = adjOut[node.id] || [];
     for (const dst of outs) { fire.pulses.push({ a: node.id, b: dst, t: 0, dur: 0.65 }); fire.hot[dst] = timeNow + 1.4; }
+    sfxGlitch();
     showToast(`oops! ${reason} [${node.id}] → sparked ${outs.length || 1} edge(s)!`, 2.2);
   }
 }
@@ -1571,6 +1579,112 @@ function voiceReveal(text, from, to, pitch) {
     if (i > from && (text.charCodeAt(i - 1) | 32) === (c | 32)) continue;
     voiceBlip(letter, pitch, t + 0.0034 * slot++);
   }
+}
+
+/* ---------------- sound effects ----------------
+   Same AudioContext as the animalese voice: one graph, one gesture, one mute. Everything is
+   synthesised, because the interesting part of a card impact is not the hit, it is the PANEL -
+   a pitched-down sine for the body landing plus a low-passed noise crack for the sheet metal.
+   The zap is a sawtooth whose frequency falls in hard steps with a bright contact tick, and the
+   glitch is the noise buffer chopped into sample-and-hold stutters under a falling square. */
+const SFX = { noise: null, seenShot: -10, lastImpact: -99, lastZap: -99, lastGlitch: -99, played: 0, armed: false };
+
+function sfxReady() {
+  /* NO CONTEXT BEFORE A GESTURE. Opening one on load just trips Chrome's autoplay warning and
+     leaves it suspended; the impact that happens during world build is not worth a console
+     complaint, so the first tap or key arms the whole sound layer. */
+  if (!VOICE.ctx) { if (!SFX.armed) return null; voiceInit(); }
+  if (!VOICE.ctx || !VOICE.on) return null;
+  if (VOICE.ctx.state === 'suspended') { const p = VOICE.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+  return VOICE.ctx;
+}
+function sfxNoiseBuffer(ac) {
+  if (SFX.noise && SFX.noise.sampleRate === ac.sampleRate) return SFX.noise;
+  const n = Math.floor(ac.sampleRate * 1.0);
+  const buf = ac.createBuffer(1, n, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  SFX.noise = buf;
+  return buf;
+}
+/* s in 0..1: the mass of the thing that hit the card. */
+function sfxImpact(s) {
+  const ac = sfxReady(); if (!ac) return;
+  if (timeNow - SFX.lastImpact < 0.055) return;
+  SFX.lastImpact = timeNow; SFX.played++;
+  const k = clamp(s, 0.08, 1), t = ac.currentTime + 0.002;
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(150 * (0.85 + 0.3 * k), t);
+  o.frequency.exponentialRampToValueAtTime(36, t + 0.26);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.85 * k, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.30);
+  o.connect(g); g.connect(VOICE.master); o.start(t); o.stop(t + 0.32);
+
+  const n = ac.createBufferSource(); n.buffer = sfxNoiseBuffer(ac);
+  const nf = ac.createBiquadFilter(); nf.type = 'lowpass';
+  nf.frequency.setValueAtTime(1600, t);
+  nf.frequency.exponentialRampToValueAtTime(220, t + 0.09);
+  const ng = ac.createGain();
+  ng.gain.setValueAtTime(0.30 * k, t);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.10);
+  n.connect(nf); nf.connect(ng); ng.connect(VOICE.master);
+  n.start(t); n.stop(t + 0.12);
+}
+/* the web leaving the spinneret: a discharge, so the pitch falls in steps rather than gliding. */
+function sfxZap(s) {
+  const ac = sfxReady(); if (!ac) return;
+  if (timeNow - SFX.lastZap < 0.12) return;
+  SFX.lastZap = timeNow; SFX.played++;
+  const k = clamp(s, 0.1, 1), t = ac.currentTime + 0.002;
+  const o = ac.createOscillator(); o.type = 'sawtooth';
+  const steps = [2200, 1500, 900, 520];
+  for (let i = 0; i < steps.length; i++) o.frequency.setValueAtTime(steps[i] * (0.9 + 0.2 * Math.random()), t + i * 0.028);
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2;
+  bp.frequency.setValueAtTime(1800, t);
+  bp.frequency.exponentialRampToValueAtTime(600, t + 0.14);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.42 * k, t + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+  o.connect(bp); bp.connect(g); g.connect(VOICE.master); o.start(t); o.stop(t + 0.18);
+
+  const n = ac.createBufferSource(); n.buffer = sfxNoiseBuffer(ac);
+  const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2400;
+  const ng = ac.createGain();
+  ng.gain.setValueAtTime(0.34 * k, t);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  n.connect(hp); hp.connect(ng); ng.connect(VOICE.master); n.start(t); n.stop(t + 0.06);
+}
+/* a gate trip: the card is running the wrong scenario, so it sounds like a fault, not a hit. */
+function sfxGlitch() {
+  const ac = sfxReady(); if (!ac) return;
+  if (timeNow - SFX.lastGlitch < 0.9) return;
+  SFX.lastGlitch = timeNow; SFX.played++;
+  const t = ac.currentTime + 0.002;
+  const n = ac.createBufferSource(); n.buffer = sfxNoiseBuffer(ac); n.loop = true;
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6;
+  const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t);
+  let tt = t;
+  for (let i = 0; i < 7; i++) {
+    const dur = 0.018 + Math.random() * 0.03;
+    bp.frequency.setValueAtTime(400 + Math.random() * 3600, tt);
+    g.gain.setValueAtTime(0.30, tt);
+    g.gain.setValueAtTime(0.0001, tt + dur);
+    tt += dur + 0.012 + Math.random() * 0.02;
+  }
+  n.connect(bp); bp.connect(g); g.connect(VOICE.master);
+  n.start(t); n.stop(tt + 0.02);
+
+  const o = ac.createOscillator(); o.type = 'square';
+  o.frequency.setValueAtTime(220, t);
+  o.frequency.exponentialRampToValueAtTime(60, tt);
+  const og = ac.createGain();
+  og.gain.setValueAtTime(0.0001, t);
+  og.gain.exponentialRampToValueAtTime(0.14, t + 0.01);
+  og.gain.exponentialRampToValueAtTime(0.0001, tt);
+  o.connect(og); og.connect(VOICE.master); o.start(t); o.stop(tt + 0.02);
 }
 
 const lesson = {
@@ -6622,6 +6736,14 @@ function frame(now) {
   if (spider.hitStop > 0) spider.hitStop = Math.max(0, spider.hitStop - rawDt);
   const simDt = spider.hitStop > 0 ? 0 : rawDt * (spider.timeScale || 1);
   if (simDt > 0) { timeNow += simDt; step(simDt, timeNow); }
+  /* THE WEB LEAVING THE SPINNERET. Six different moves stamp spider.lastWebShot when they fire
+     a line, so this watches the stamp instead of editing all six - and the -10 resets some of
+     them write are ignored because only a stamp within the last 0.4 s counts as a shot. */
+  if (spider.lastWebShot !== SFX.seenShot) {
+    const fresh = Math.abs(timeNow - spider.lastWebShot) < 0.4;
+    SFX.seenShot = spider.lastWebShot;
+    if (fresh) sfxZap(0.85);
+  }
   cam.update(rawDt, timeNow);
   render(timeNow);
   adaptQuality(dtMs);
@@ -7185,6 +7307,17 @@ window.__forceMood = (m) => { if (MOOD_WEIGHTS[m]) { brainSetMood(m); brainInten
 window.__slingshot = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startSlingshot(n) : false; };
 window.__dash = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startDash(n) : false; };
 window.__emoteById = (id) => playEmote(id, true);
+/* AUDIO NEEDS ONE GESTURE. voiceInit() only ever ran when the lesson started, so in free play
+   the context was never created and every impact was silent. This arms it on the first tap. */
+window.addEventListener('pointerdown', () => { SFX.armed = true; sfxReady(); }, { once: true });
+window.addEventListener('keydown', () => { SFX.armed = true; sfxReady(); }, { once: true });
+window.__sfx = (what) => {
+  if (what === 'impact') sfxImpact(0.9);
+  else if (what === 'zap') { SFX.lastZap = -99; sfxZap(0.9); }
+  else if (what === 'glitch') { SFX.lastGlitch = -99; sfxGlitch(); }
+  return { ctx: !!VOICE.ctx, state: VOICE.ctx ? VOICE.ctx.state : null, on: VOICE.on,
+           played: SFX.played, lastImpact: +SFX.lastImpact.toFixed(2), lastZap: +SFX.lastZap.toFixed(2), lastGlitch: +SFX.lastGlitch.toFixed(2) };
+};
 /* IS HE FACING ME? +1 means his front is dead on the camera, -1 means the opposite. */
 window.__audience = () => {
   const bb = bodyBasis(), bc = bodyCenter();

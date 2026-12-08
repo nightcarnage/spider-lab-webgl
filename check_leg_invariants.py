@@ -501,6 +501,30 @@ WEBGL_RULES = [
         'attempt was marked spent before the request resolved, so one rejected promise killed '
         'fullscreen for the session. It now tries three times and reports the failure.',
     ),
+    (
+        'a card impact is heard, from the shake that already exists',
+        'sfxImpact(clamp(amp / 34, 0.10, 1));',
+        None,
+        'every landing, stomp, drum beat and emote touchdown already calls shakeNode with an '
+        'amplitude, so the impact sounds come from one hook and the loudness follows the mass '
+        'that hit the card.',
+    ),
+    (
+        'the web shot zaps and a tripped gate sounds like a fault',
+        'if (fresh) sfxZap(0.85);',
+        None,
+        'six different moves stamp spider.lastWebShot, so the zap watches the stamp instead of '
+        'editing all six call sites, and the -10 resets they write are skipped because only a '
+        'stamp inside 0.4s counts as a shot.',
+    ),
+    (
+        'nothing opens an AudioContext before a gesture',
+        'if (!VOICE.ctx) { if (!SFX.armed) return null; voiceInit(); }',
+        None,
+        'opening one on load trips Chrome autoplay policy, logs a warning and leaves the context '
+        'suspended, so every impact during world build is silent anyway. The first tap or key '
+        'arms the whole sound layer.',
+    ),
 ]
 
 CANVAS_RULES = [
