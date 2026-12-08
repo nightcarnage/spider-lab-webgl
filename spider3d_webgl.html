@@ -2414,7 +2414,24 @@ function ctrlExecuteJump() {
   const R = ctrl.reasoner;
 
   /* 1. on a line: cut it with a boost, which is the jump-cancel */
-  if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) { ctrlCutWeb(true); return true; }
+  if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
+    const k = spider.silk;
+    /* THE FIRST TAP OFF A LONG LINE PULLS, THE SECOND LETS GO. Cutting an 11,000 unit shot from
+       the floor on the first tap is a death sentence: the rope is the only thing holding him up,
+       so a player who taps jump to HELP gets dropped onto the floor and reads it as the game
+       ignoring them. Near the card a tap is still the release-fling, because that is the whole
+       point of a swing. Far from it, the first tap is a real kick on the reel and the second,
+       deliberate tap is the way off - so nothing is ever taken away, it just stops being a trap. */
+    if (k.manual && k.len > 3000 && !k.kicked) {
+      k.kicked = true;
+      k.kick = 0.55;
+      spawnAirRing(spider.pos, V.norm(V.sub(k.anchor, spider.pos)));
+      ctrlLog('REEL_KICK', 'pulled in, not released (' + Math.round(k.len) + ' out)');
+      return true;
+    }
+    ctrlCutWeb(true);
+    return true;
+  }
 
   /* 1b. hanging under a card: push off the underside and drop. This had no case at all, so a
      jump while hanging did nothing - the one state where the player has no other way out. */
@@ -5558,6 +5575,13 @@ function step(dt, time) {
            it is the one reel that stops the rope dragging him through the ground. */
         let reel = k.manual ? 0 : k.reelBase * reelFactor * sdt;
         if (k.len > floorLen) reel = Math.max(reel, Math.min(k.len - floorLen, 6000 * sdt));
+        /* THE KICK FROM A TAP. A tap on the jump button far out on a hand-flown line asks to be
+           pulled in, not released - so the reel gets a burst that scales with the line, the same
+           way the hold does, and the line stays attached. */
+        if (k.kick > 0) {
+          k.kick = Math.max(0, k.kick - sdt);
+          reel = Math.max(reel, clamp(k.len * 4.5, 4000, 16000) * sdt);
+        }
         /* HOLD THE WEB PAD AND HE PULLS HIMSELF IN, crisply: a hold is a command, not the AI's
            default rate. Release and the rope stops reeling but stays attached, so you swing on. */
         /* HOLD THE WEB PAD AND HE ZIPS IN. A fixed rate is wrong at both ends: 3,200 u/s is a
