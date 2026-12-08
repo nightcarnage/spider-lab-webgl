@@ -1727,6 +1727,8 @@ const SWING_FUN = {
   SLIDE_HANDICAP: 1.00,                   /* ... and this scales the whole slider, for tuning */
   SLIDE_RATE_REF: 3.0,                    /* tubes per second that count as one full-speed stroke */
   SLIDE_RATE_BOOST: 0.90,                 /* ... and what that stroke is worth on top: 1.9x */
+  SLIDE_E: 1.30,                          /* the energy ceiling the slider may open to, x E_ANGLE */
+  SLIDE_V: 1.30,                          /* ... and the speed taper, x V_CAP */
   U_ABS_MAX: 2.6,                         /* headroom for the boost, above the 1.8 a still thumb gives */
   THETA_MAX: 1.75,                        /* the swing arc the phase dot is scaled to (~100deg) */
   WINDOW_RAD: 0.845,                      /* |theta| inside this is where the push kernel > 0.6 */
@@ -6006,6 +6008,12 @@ function step(dt, time) {
                are holding it, so the same gesture was a different swing every time. */
         const slideQ = clamp(k.slide || 0, 0, 1);
         const slideBoost = clamp(k.slideBoost || 1, 1, 2.5);
+        /* THE SLIDER OPENS THE GOVERNOR, NOT JUST THE DRIVE. Pushing harder into a gate that closes
+           at the same place every time bought almost nothing: the drive was throttled 3.8x across
+           the slider and the arc only moved 76deg -> 98deg. So the two ceilings the gate is made of
+           move with the slider as well - the energy the arc is allowed to hold and the speed the
+           taper starts at - and the top of the tube now reaches past what a resting thumb can. */
+        const slideEff = clamp(slideQ * slideBoost, 0, 1);
         /* 4. THE BOTTOM IS WHERE THE PUSH COUNTS - a child kicks through the trough and coasts
                through the peaks, and the kernel is that shape. */
         const W = 0.25 + 0.75 * Math.exp(-(theta * theta) / (2 * SWING_FUN.SIGMA_THETA * SWING_FUN.SIGMA_THETA));
@@ -6034,8 +6042,10 @@ function step(dt, time) {
         /* A WOUND LINE IS ALLOWED A BIGGER ARC. The governor's energy ceiling is what stops a
            swing growing, and while winding he is meant to keep growing - so the ceiling opens with
            the cock instead of cutting it off at the same place a thumbs-only swing does. */
-        const eCap = SWING_FUN.E_ANGLE * (k.windup ? SWING_FUN.WINDUP_E : 1);
-        const pumpGate = clamp(1 - Math.pow(Math.abs(vt) / SWING_FUN.V_CAP, 2), 0, 1)
+        const eCap = SWING_FUN.E_ANGLE * (k.windup ? SWING_FUN.WINDUP_E : 1)
+                   * (1 + (SWING_FUN.SLIDE_E - 1) * slideEff);
+        const vCap = SWING_FUN.V_CAP * (1 + (SWING_FUN.SLIDE_V - 1) * slideEff);
+        const pumpGate = clamp(1 - Math.pow(Math.abs(vt) / vCap, 2), 0, 1)
                        * clamp(1 - E / eCap, 0, 1);
         let aTanPump = 0;
         k.coil = (k.coil || 0) * Math.exp(-2.8 * sdt);
@@ -6057,7 +6067,7 @@ function step(dt, time) {
         }
         /* 8. THE GOVERNOR. Nearly free below 70% of the cap, quartic and firm near it, plus a
                penalty for swinging further than the arc is allowed to go. */
-        const speedRatio = Math.abs(vt) / SWING_FUN.V_CAP;
+        const speedRatio = Math.abs(vt) / vCap;
         const excessE = Math.max(0, E / eCap - 1);
         const zeta = SWING_FUN.ZETA_0 / M
                    + SWING_FUN.ZETA_V * Math.pow(speedRatio, 4)
