@@ -864,11 +864,14 @@ function closestPointOnBox(node, p) {
   return { point: { x: cx + px, y: cy + py, z: cz + pz }, normal: { x: nx, y: ny, z: nz }, dist: -pen, inside: true };
 }
 
-function shakeNode(node, amp = 12) {
+function shakeNode(node, amp = 12, silent = false) {
   node.shake = { t: 0, amp, ang: Math.random() * Math.PI * 2 };
   /* EVERY SHAKE IS A HIT, and the AMPLITUDE decides which one. Above 26 is a slam big enough to
      ring the card - the neo stomp and the hardest landings - so it gets the heavy voice with the
-     panel ring; everything else is the plain thud, scaled by the mass that hit. */
+     panel ring; everything else is the plain thud, scaled by the mass that hit. SILENT is for the
+     one caller that makes its own noise: the drum solo strikes the card with a leg, and a leg on a
+     drum is a drum, not a body landing on sheet metal. */
+  if (silent) return;
   if (amp >= 26) sfxStomp(); else sfxImpact(clamp(amp / 34, 0.10, 1));
 }
 
@@ -3607,6 +3610,134 @@ function sfxStomp() {
   n.connect(nf); nf.connect(ng); ng.connect(VOICE.master); n.start(t); n.stop(t + 0.2);
 }
 
+/* ---------------- WHAT A POSE SOUNDS LIKE ----------------
+   Every emote used to be silent unless it happened to end in a card hit, so the dances played as
+   mime. Each pose is given a VOICE now, and the voice is the same animalese organ that says the
+   words - the chirps are voiceBlip pitched up into the bird range - so the creature speaking and
+   the creature dancing are audibly one creature. The KIND is chosen by what the pose IS, never by
+   a mood roll, and a dance gets a beat under it, because chirps without a metronome are just a
+   beeping toy. */
+const EMOTE_KIND = {
+  /* DANCES: happy chirps on the beat */
+  ymca: 'dance', robot: 'dance', disco: 'dance', cossack: 'dance', crabrave: 'dance',
+  shuffle: 'dance', floss: 'dance', moonwalk: 'dance', bboy: 'dance',
+  /* THE DRUM SOLO IS NOT IN THIS TABLE ON PURPOSE: its sound is the beat itself, struck on the
+     card by the legs that are doing the striking - see the drummer block in MODE: EMOTES. A canned
+     pattern laid under a visible one is two drummers in the same room. */
+  /* TRICKS: a whoosh off the card, then the thump when the arc comes down */
+  backflip: 'trick', layoutflip: 'trick', fulltwist: 'trick', toetouch: 'trick', pikejump: 'trick',
+  herkie: 'trick', amflip: 'trick', catflip: 'trick', cartwheel: 'trick', kipup: 'trick', handstand: 'trick',
+  /* THE ONES THAT ARE SHOWING OFF AT YOU say a short thing */
+  wave: 'chirp', taunt: 'chirp', threat: 'chirp', prophecy: 'chirp', victory: 'chirp', spinfeint: 'chirp',
+  /* fidgeting is a tick, not a tune */
+  monocle: 'tick', pluck: 'tick', groom: 'tick', yarn: 'tick', invpend: 'tick', situp: 'tick', edgerope: 'tick',
+  /* and the sad ones go down, not up */
+  sulk: 'sad', shiver: 'sad', faketrip: 'sad'
+};
+/* A PENTATONIC WALK, UP AND BACK DOWN. It is the interval set a nursery tune is built from, which
+   is why it reads as HAPPY rather than merely high. */
+const EMOTE_CHIRP = [1.00, 1.12, 1.26, 1.50, 1.68, 1.50, 1.26, 1.12];
+const SFX_EMOTE = { last: -99 };
+
+/* the off-beat: a bright tick, the tambourine in a two-piece band */
+function sfxTickAt(ac, t, g) {
+  const n = ac.createBufferSource(); n.buffer = sfxNoiseBuffer(ac);
+  const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2600;
+  const ng = ac.createGain();
+  ng.gain.setValueAtTime(0.11 * g, t);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+  n.connect(hp); hp.connect(ng); ng.connect(VOICE.master); n.start(t); n.stop(t + 0.05);
+}
+/* the whoosh of a body leaving the card: noise swept up through a band-pass */
+function sfxWhooshAt(ac, t) {
+  const n = ac.createBufferSource(); n.buffer = sfxNoiseBuffer(ac);
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2.2;
+  bp.frequency.setValueAtTime(420, t);
+  bp.frequency.exponentialRampToValueAtTime(2400, t + 0.22);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.17, t + 0.05);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+  n.connect(bp); bp.connect(g); g.connect(VOICE.master); n.start(t); n.stop(t + 0.28);
+}
+/* one drum hit: a sine dropping into the floor with a low-passed crack over it. TONE moves the
+   head between a floor tom and a rack tom, which is what stops eight legs sounding like one leg. */
+function sfxDrumAt(ac, t, g, tone) {
+  const k = clamp(tone === undefined ? 1 : tone, 0.4, 1.7);
+  const o = ac.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(150 * k * (0.9 + Math.random() * 0.2), t);
+  o.frequency.exponentialRampToValueAtTime(58 * k, t + 0.14);
+  const og = ac.createGain();
+  og.gain.setValueAtTime(0.0001, t);
+  og.gain.exponentialRampToValueAtTime(0.30 * g, t + 0.006);
+  og.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+  o.connect(og); og.connect(VOICE.master); o.start(t); o.stop(t + 0.2);
+  const n = ac.createBufferSource(); n.buffer = sfxNoiseBuffer(ac);
+  const nf = ac.createBiquadFilter(); nf.type = 'lowpass'; nf.frequency.value = 1400;
+  const ng = ac.createGain();
+  ng.gain.setValueAtTime(0.16 * g, t);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+  n.connect(nf); nf.connect(ng); ng.connect(VOICE.master); n.start(t); n.stop(t + 0.09);
+}
+/* the crash that ends the solo: a floor tom under a bright noise wash that dies away slowly */
+function sfxCrashAt(ac, t) {
+  sfxDrumAt(ac, t, 1.35, 0.72);
+  const n = ac.createBufferSource(); n.buffer = sfxNoiseBuffer(ac);
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.1;
+  bp.frequency.setValueAtTime(5200, t);
+  bp.frequency.exponentialRampToValueAtTime(1800, t + 0.45);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.22, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+  n.connect(bp); bp.connect(g); g.connect(VOICE.master); n.start(t); n.stop(t + 0.6);
+}
+
+/* Fire the pose's sound. Returns the moment (seconds into the performance) at which a trick comes
+   back down, so the caller can land the thump on the arc instead of guessing with a timer. */
+function sfxEmote(id, dur) {
+  const kind = EMOTE_KIND[id];
+  if (!kind) return 0;
+  const ac = sfxReady(); if (!ac) return 0;
+  /* one pose at a time - emotes cannot overlap, but a queued one can start on the same tick as
+     another finished, and two dances phasing against each other is noise, not music */
+  if (timeNow - SFX_EMOTE.last < 0.20) return 0;
+  SFX_EMOTE.last = timeNow; SFX.played++;
+  const t = ac.currentTime + 0.005;
+  const life = clamp(dur || 1.8, 0.5, 4.2);
+
+  if (kind === 'dance') {
+    /* one chirp per beat, the beat length coming from the dance's own duration so a crab rave
+       does not chirp at the same rate as a shuffle */
+    const step = life > 2.6 ? 0.26 : 0.21;
+    const n = clamp(Math.round((life - 0.2) / step), 3, 14);
+    for (let i = 0; i < n; i++) {
+      voiceBlip((i * 7 + 3) % 26, 1.42 * EMOTE_CHIRP[i % EMOTE_CHIRP.length], t + step * i);
+      if (i % 2 === 1) sfxTickAt(ac, t + step * i + step * 0.5, 1);
+    }
+    return 0;
+  }
+  if (kind === 'trick') {
+    sfxWhooshAt(ac, t);
+    return clamp(life * 0.55, 0.22, 0.9);   /* the stick stage, roughly where the arc lands */
+  }
+  if (kind === 'chirp') {
+    const p = 1.30 + Math.random() * 0.16;
+    voiceBlip(2, p, t);
+    voiceBlip(7, p * 1.26, t + 0.10);
+    voiceBlip(4, p * 1.12, t + 0.21);
+    return 0;
+  }
+  if (kind === 'sad') {
+    voiceBlip(11, 0.62, t);
+    voiceBlip(6, 0.52, t + 0.24);
+    return 0;
+  }
+  sfxTickAt(ac, t, 1.0);
+  sfxTickAt(ac, t + 0.11, 0.72);
+  return 0;
+}
+
 const lesson = {
   active: false, i: 0, phase: 'travel', t: 0, arriveT: 0, retryT: 0,
   node: null, text: '', shown: 0, act: 0, gateT: -1, gateRows: 0,
@@ -5161,9 +5292,16 @@ function step(dt, time) {
       if (alignedT || em.turnT > 0.6) {
         seatAllFeet();
         em.stage = 'perform'; em.t = 0; em.baseFwd = V.copy(spider.fwd); em.basePos = V.copy(spider.pos);
+        /* AND NOW HE MAKES A NOISE. The sound belongs to the moment the show starts, not to the
+           walk up to the stage - this is where the audience is looking. A trick hands back the
+           moment its arc comes down, which the perform tick spends on the landing thump. */
+        em.sfxLandU = sfxEmote(em.id, em.dur) || 0;
       }
     } else {
       em.t += dt;
+      /* THE THUMP ARRIVES WHEN THE ARC DOES, not on a wall clock: em.t is the performance's own
+         clock, so a trick that hangs longer than its duration still lands in time. */
+      if (em.sfxLandU && em.t >= em.sfxLandU) { em.sfxLandU = 0; sfxImpact(0.42); }
       const u = clamp(em.t / em.dur, 0, 1), env = Math.sin(Math.PI * u);
       if (!em.basePos) em.basePos = V.copy(spider.pos);
       let hopU = 0, hopF = 0, hopR = 0, rawSpin = 0, rawAxis = null, rawFlip = null, rigidRoll = false;
@@ -5301,7 +5439,11 @@ function step(dt, time) {
         wantJaw = 0.45;
       }
       else if (em.id === 'drummer') {
-        /* EIGHT-LEG DRUM SOLO: an accelerating beat on the card, then a four-leg crash. */
+        /* EIGHT-LEG DRUM SOLO: an accelerating beat on the card, then a four-leg crash. THE BEAT IS
+           THE SOUND - each strike lands on the card, so it is voiced here, with the hit's own
+           pitch and gain following the beat instead of a canned pattern laid underneath a visible
+           one. TONE climbs as the solo accelerates, so the run reads as the same drum being hit
+           harder rather than eight separate toms. */
         const rate = 14 + 26 * u;
         em.drumPhase = (em.drumPhase || 0) + rate * dt;
         wantEmotePitch = -0.32 * env;
@@ -5310,12 +5452,17 @@ function step(dt, time) {
         const beatIdx = Math.floor(em.drumPhase / Math.PI);
         if (beatIdx !== em.lastBeat && u < 0.84) {
           em.lastBeat = beatIdx;
-          if (spider.perchNode) shakeNode(spider.perchNode, 3.2);
+          /* the shake is silent: a leg on a drum is a drum, not a body hitting sheet metal */
+          if (spider.perchNode) shakeNode(spider.perchNode, 3.2, true);
+          const acD = sfxReady();
+          if (acD) sfxDrumAt(acD, acD.currentTime + 0.004, 0.62 + 0.45 * u, 1.28 - 0.42 * u);
           spawnCrumbs(V.add(em.basePos, V.mul(spider.fwd, 95 * SP_S)), spider.up, 'rgba(125,255,207,0.9)', 2);
         }
         if (!em.crashed && u > 0.86) {
           em.crashed = true;
-          if (spider.perchNode) shakeNode(spider.perchNode, 14);
+          if (spider.perchNode) shakeNode(spider.perchNode, 14, true);
+          const acC = sfxReady();
+          if (acC) sfxCrashAt(acC, acC.currentTime + 0.004);
           spawnAirRing(em.basePos, spider.up);
           spawnCrumbs(em.basePos, spider.up, 'rgba(255,214,120,0.98)', 12);
         }
