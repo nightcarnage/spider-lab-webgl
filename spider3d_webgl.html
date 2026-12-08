@@ -3480,11 +3480,25 @@ function computeIdealFoothold(leg, bb, leadVec) {
 }
 
 function isFootViolating(leg, bb) {
+  const grounded = spider.mode === 'perch' || spider.mode === 'walk';
   const sameFace = V.dot(leg.footN, bb.u) > 0.55;
   const rel = V.sub(leg.foot, spider.pos), lx = V.dot(rel, bb.f), lz = V.dot(rel, bb.r);
   const atIdeal = V.dist(leg.foot, leg.ideal) < 6;
-  if (lz * leg.side < REST_R * (sameFace ? 0.16 : 0.04)) return true;
-  if (sameFace && !atIdeal && Math.abs(wrap(Math.atan2(lz, lx) - leg.phi)) > WEDGE_HALF * 1.7) return true;
+  /* THE MIDLINE AND WEDGE RULES ARE PERCH RULES. Both say "a leg standing on a card may not put
+     its foot here" - and aloft there is no card, so the aerial rig crosses the midline on purpose
+     (a tuck IS a tuck) and bends well outside the stance wedge. Applying them in the air made the
+     diagnostic report four violations for a somersault that looked right, which is worse than
+     having no diagnostic at all: it buries the one case that really is wrong. */
+  if (grounded) {
+    if (lz * leg.side < REST_R * (sameFace ? 0.16 : 0.04)) return true;
+    if (sameFace && !atIdeal && Math.abs(wrap(Math.atan2(lz, lx) - leg.phi)) > WEDGE_HALF * 1.7) return true;
+  }
+  /* ALIVE IN THE AIR, THE ONLY THING THAT IS STILL WRONG IS TWO FEET IN ONE PLACE. A foot on the
+     far side of the body is not a fault up there - a splay, a star fan and a landing reach all
+     put legs across the midline on purpose - so the placement rules above stop at the ground and
+     the crowding rule below carries on. (An earlier version of this comment tried to keep a
+     zero-tolerance crossing rule in the air; measurement showed 4-5 legs "crossed" in poses that
+     look correct, because legs really do reach across once there is no card to stand on.) */
   const minSep = REST_R * 0.24;
   for (const other of spider.legs) {
     if (other === leg || other.side !== leg.side || other.stepT < 1) continue;
@@ -8356,7 +8370,11 @@ function drawLessonBubbleHUD() {
 
 function drawDebugOverlayHUD() {
   if (!debugDraw) return;
-  const bb = baseBasis(); let viol = 0, off = 0; const flags = [];
+  /* THE LEGS ARE POSED AGAINST bodyBasis(), SO THEY HAVE TO BE MEASURED AGAINST IT TOO. This read
+     baseBasis(), which is built from spider.up and spider.fwd - and in flight the rig owns the
+     frame, so the two disagree by however far the body has rotated. The overlay was therefore
+     reporting feet on the wrong side of a body that had turned, which is not a pose fault. */
+  const bb = bodyBasis(); let viol = 0, off = 0; const flags = [];
   for (const leg of spider.legs) {
     const bad = isFootViolating(leg, bb); if (bad) viol++;
     let surfD = 0;
@@ -9657,7 +9675,8 @@ window.__basis = () => {
   return { f: [+bb.f.x.toFixed(3), +bb.f.y.toFixed(3), +bb.f.z.toFixed(3)], u: [+bb.u.x.toFixed(3), +bb.u.y.toFixed(3), +bb.u.z.toFixed(3)], r: [+bb.r.x.toFixed(3), +bb.r.y.toFixed(3), +bb.r.z.toFixed(3)], spin: +spider.spinAngle.toFixed(3), flip: +spider.jumpFlipAngle.toFixed(3), camFwd: [+cam.fwd.x.toFixed(3), +cam.fwd.y.toFixed(3), +cam.fwd.z.toFixed(3)] };
 };
 window.__diag = () => {
-  const bb = baseBasis(), bc = bodyCenter(); let viol = 0, nan = 0, offSurf = 0, stepCount = 0;
+  /* same frame the legs were posed in - see drawDebugOverlayHUD */
+  const bb = bodyBasis(), bc = bodyCenter(); let viol = 0, nan = 0, offSurf = 0, stepCount = 0;
   const legs = [], bySide = { 1: [], '-1': [] };
   for (const leg of spider.legs) {
     const bad = isFootViolating(leg, bb); if (bad) viol++;
@@ -9667,7 +9686,7 @@ window.__diag = () => {
     if (spider.mode === 'perch' && spider.perchNode) { sd = Math.round(closestPointOnNode(spider.perchNode, leg.foot).dist); if (sd > 6) offSurf++; }
     const rel = V.sub(leg.foot, bc), ang = Math.atan2(V.dot(rel, bb.r), V.dot(rel, bb.f));
     bySide[leg.side].push({ k: leg.k, ang });
-    legs.push({ i: leg.i, side: leg.side, k: leg.k, bad, sd, stepT: +leg.stepT.toFixed(2) });
+    legs.push({ i: leg.i, side: leg.side, k: leg.k, bad, sd, stepT: +leg.stepT.toFixed(2), lat: +(V.dot(rel, bb.r) * leg.side).toFixed(1) });
   }
   let orderFlips = 0;
   for (const s of [1, -1]) {
