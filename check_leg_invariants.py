@@ -472,6 +472,15 @@ WEBGL_RULES = [
         'and every foot measured from that anchor - into the card. The knees bend instead: '
         'spider.landSquash compresses the body about its centre. This was 11.9 units inside.',
     ),
+    (
+        'the audience turn happens AFTER the staging walk',
+        "seatAllFeet(); em.stage = 'turn'; em.turnT = 0; em.basePos = V.copy(spider.pos);",
+        None,
+        'the staging walk re-aims spider.fwd along the direction of travel every frame, so a '
+        'turn performed before it is thrown away by it. That is how an entire repertoire could '
+        'be watched from behind while the facing code looked correct. Measured after the fix: '
+        '37 of 37 emotes start within 0.92 of dead-on the camera, most above 0.98.',
+    ),
 ]
 
 CANVAS_RULES = [

@@ -977,7 +977,7 @@ function hipWorld(leg, bb, bc) {
   };
 }
 
-function playEmote(id, announce = false) {
+function playEmote(id, announce = false, afterFace = false) {
   const def = EMOTES.find(e => e.id === id);
   if (!def) return false;
   if (spider.mode !== 'perch') {
@@ -986,6 +986,22 @@ function playEmote(id, announce = false) {
     return false;
   }
   if (spider.emote) return false;
+  /* EVERY POSE IS PLAYED TO THE AUDIENCE, NOT TO THE WALL.
+     Only the pose button used to turn him first; the AI and the console hook went straight to
+     the staging code below. Most of these poses are built on bb.f, so "front" is whatever he
+     happened to land pointing at - which is how a whole run of tricks can be watched from
+     behind. He now pivots to face the camera on the surface normal first, then plays. */
+  if (!afterFace && spider.perchNode) {
+    const bb0 = baseBasis(), want = cameraFacingDir(bb0);
+    const cur = V.sub(bb0.f, V.mul(bb0.u, V.dot(bb0.f, bb0.u)));
+    const dot = V.len(cur) > 1e-3 ? V.dot(V.norm(cur), want) : 1;
+    if (dot < 0.985) {
+      spider.faceCam = { id: def.id, t: 0 };
+      spider.perchAction = 'munch'; spider.speed = 0;
+      if (announce) showToast('turning to face you…');
+      return true;
+    }
+  }
   spider.emote = { id: def.id, label: def.label, stage: 'climb', t: 0, dur: def.dur, sparked: false, baseFwd: { x: 0, y: 0, z: 1 } };
   spider.speed = 0; spider.perchAction = 'munch';
   if (announce) showToast('oracle emote: ' + def.label);
@@ -1270,6 +1286,9 @@ function brainChoosePerchAction(node) {
 
 function brainTick(dt) {
   if (lesson.active) return;
+  /* A TOUR HOLDS THE FLOOR. __allEmotes() plays the whole repertoire on one node; the brain
+     used to keep planning routes over the top of it and carrying him off mid-pose. */
+  if (spider.tour) return;
   if (timeNow > brain.moodUntil) {
     const moods = ['curious', 'showoff', 'lazy', 'hungry'];
     let m = moods[(Math.random() * moods.length) | 0];
@@ -2909,14 +2928,22 @@ function step(dt, time) {
   /* ---- MODE: EMOTES ---- */
   else if (spider.emote && (spider.mode === 'walk' || spider.mode === 'perch')) {
     const em = spider.emote; em.stageT = (em.stageT || 0) + dt;
-    if (em.stage !== 'perform' && em.stageT > 3.2) { em.stage = 'perform'; em.t = 0; em.baseFwd = V.copy(spider.fwd); seatAllFeet(); }
+    /* THE TIMEOUT MUST NOT SKIP THE AUDIENCE TURN. This used to jump a stalled staging
+       straight to 'perform', which is exactly the case where he is still facing wherever the
+       walk left him - the pose then plays at the wall. It hands over to 'turn' instead, which
+       is bounded by its own 0.6 s. */
+    if (em.stage === 'climb' && em.stageT > 3.2) { em.stage = 'turn'; em.turnT = 0; }
     if (em.stage === 'climb' && spider.mode === 'perch' && spider.perchNode) {
       const node = spider.perchNode;
       const stagePt = { x: node.x, y: node.y + node.h * 0.5 + STAND, z: WALL_Z };
       const toStage = V.sub(stagePt, spider.pos), dist = V.len(toStage);
       if (dist < 42 && spider.up.y > 0.82) {
         spider.pos = V.copy(stagePt); spider.up = { x: 0, y: 1, z: 0 }; spider.speed = 0; spider.vel = { x: 0, y: 0, z: 0 };
-        seatAllFeet(); em.stage = 'perform'; em.t = 0; em.baseFwd = V.copy(spider.fwd); em.basePos = V.copy(spider.pos);
+        /* THE TURN COMES AFTER THE WALK, NOT BEFORE IT. The staging walk re-aims spider.fwd
+           along the direction of travel every frame, so a turn performed first is thrown away
+           by the walk - which is why a pose could be watched from behind no matter what asked
+           for it. The 'turn' stage owns the audience alignment now. */
+        seatAllFeet(); em.stage = 'turn'; em.turnT = 0; em.basePos = V.copy(spider.pos);
       } else {
         const bb = baseBasis(), tang = V.sub(toStage, V.mul(bb.u, V.dot(toStage, bb.u)));
         if (V.len(tang) > 1) spider.fwd = rotateInPlane(bb.f, V.norm(tang), bb.u, PERCH_TURN * 1.4 * dt);
@@ -2931,10 +2958,22 @@ function step(dt, time) {
         updateGait(dt, time, baseBasis(), moveVel, false);
       }
     } else if (em.stage === 'turn') {
+      /* PIVOT TO THE AUDIENCE, ON THE SPOT. Rotating in the surface plane reads as a spider
+         turning on its feet rather than a snap; it gives up after 0.6 s if the surface makes
+         the camera direction unreachable (a pose played straight down the normal). */
       spider.up = V.norm(V.lerp(spider.up, { x: 0, y: 1, z: 0 }, Math.min(1, dt * 14)));
       spider.speed = 0; spider.vel = { x: 0, y: 0, z: 0 };
-      updateGait(dt, time, baseBasis(), spider.vel, false); seatAllFeet();
-      em.stage = 'perform'; em.t = 0; em.baseFwd = V.copy(spider.fwd); em.basePos = V.copy(spider.pos);
+      em.turnT = (em.turnT || 0) + dt;
+      const bbT = baseBasis(), wantT = cameraFacingDir(bbT);
+      const curT = V.sub(bbT.f, V.mul(bbT.u, V.dot(bbT.f, bbT.u)));
+      const curTN = V.len(curT) > 1e-3 ? V.norm(curT) : wantT;
+      const alignedT = V.dot(curTN, wantT) > 0.985;
+      if (!alignedT) spider.fwd = rotateInPlane(bbT.f, wantT, bbT.u, PERCH_TURN * 2.4 * dt);
+      updateGait(dt, time, baseBasis(), spider.vel, false);
+      if (alignedT || em.turnT > 0.6) {
+        seatAllFeet();
+        em.stage = 'perform'; em.t = 0; em.baseFwd = V.copy(spider.fwd); em.basePos = V.copy(spider.pos);
+      }
     } else {
       em.t += dt;
       const u = clamp(em.t / em.dur, 0, 1), env = Math.sin(Math.PI * u);
@@ -3964,7 +4003,9 @@ function step(dt, time) {
         if (aligned || spider.faceCam.t > 1.1) {
           const id = spider.faceCam.id || brainPickEmote(node);
           spider.faceCam = null;
-          playEmote(id, true);
+          /* afterFace: he has already turned, or run out of time trying - either way the pose
+             must start now instead of asking for another turn and looping forever */
+          playEmote(id, true, true);
         }
       } else if (spider.perchAction === 'toTop') {
         const hh = node.h * 0.5, jx = (lesson.jitter && lesson.jitter.dx) || 0;
@@ -7021,6 +7062,50 @@ window.__forceMood = (m) => { if (MOOD_WEIGHTS[m]) { brainSetMood(m); brainInten
 window.__slingshot = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startSlingshot(n) : false; };
 window.__dash = (id = null) => { const n = id ? nodeById[id] : pickNextNode(spider.perchNode); return n ? startDash(n) : false; };
 window.__emoteById = (id) => playEmote(id, true);
+/* IS HE FACING ME? +1 means his front is dead on the camera, -1 means the opposite. */
+window.__audience = () => {
+  const bb = bodyBasis(), bc = bodyCenter();
+  const to = V.sub(cam.eye, bc);
+  const t = V.sub(to, V.mul(bb.u, V.dot(to, bb.u)));
+  const f = V.sub(bb.f, V.mul(bb.u, V.dot(bb.f, bb.u)));
+  if (V.len(t) < 1e-3 || V.len(f) < 1e-3) return 1;
+  return +V.dot(V.norm(f), V.norm(t)).toFixed(3);
+};
+/* PLAY THE WHOLE REPERTOIRE ON ONE NODE, IN ONE CALL. Holds the brain, re-parks him if a
+   pose or the AI has taken him off the card, and reports the facing dot at the first
+   perform frame of every emote so "does he face the audience" is a number, not a feeling. */
+window.__allEmotes = async (nodeId) => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const ids = EMOTES.map(e => e.id);
+  spider.tour = true;
+  const rows = [];
+  try {
+    for (const id of ids) {
+      if (spider.mode !== 'perch' || !spider.perchNode) {
+        const nid = nodeId || (spider.perchNode && spider.perchNode.id) || (graph.nodes[0] && graph.nodes[0].id);
+        window.__place(nid, 'top');
+        let g = 0; while (spider.mode !== 'perch' && g++ < 320) await sleep(18);
+      }
+      spider.actionTimer = 1e9; spider.perchTimer = 1e9; spider.perchAction = 'munch';
+      /* WAIT FOR THE FLOOR. playEmote refuses while a pose or a turn is still running, and a
+         refused call is invisible - it just never produces an emote, which is what made half
+         of a tour report nothing. */
+      let w = 0; while (w++ < 700 && (spider.emote || spider.faceCam)) await sleep(16);
+      playEmote(id, false);
+      let g = 0, seen = false, first = null, done = false;
+      while (g++ < 1600) {
+        const em = spider.emote;
+        if (em && em.id === id) {
+          if (em.stage === 'perform' && !seen) { seen = true; first = window.__audience(); }
+        } else if (seen || (!spider.faceCam && g > 8)) { done = true; break; }
+        await sleep(18);
+      }
+      rows.push({ id, facing: first, done });
+      if (done) await sleep(120);
+    }
+  } finally { spider.tour = false; }
+  return rows;
+};
 window.__footProbe = (cmd) => {
   if (cmd === 'reset') { FOOT_PROBE.pen = 0; FOOT_PROBE.id = null; FOOT_PROBE.u = -1; FOOT_PROBE.k = -1; FOOT_PROBE.side = 0; }
   return { pen: +FOOT_PROBE.pen.toFixed(1), id: FOOT_PROBE.id, u: FOOT_PROBE.u, k: FOOT_PROBE.k, side: FOOT_PROBE.side };
