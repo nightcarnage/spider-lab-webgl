@@ -18,9 +18,19 @@
             -webkit-user-select:none;user-select:none}
   #glc{display:block;position:fixed;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
   #hud{display:block;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
-  #status{position:fixed;left:14px;top:54px;z-index:5;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
+  #status{position:fixed;left:50%;transform:translateX(-50%);
+          top:calc(68px + env(safe-area-inset-top, 0px));z-index:5;
+          max-width:min(1100px, 92vw);text-align:center;
+          font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
           color:#8fffd9;background:rgba(6,14,16,.80);border:1px solid rgba(110,240,196,.28);
-          padding:5px 10px;border-radius:6px;pointer-events:none;letter-spacing:.05em}
+          padding:5px 12px;border-radius:6px;pointer-events:none;letter-spacing:.05em;
+          backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
+          /* CENTRED UNDER THE BAR, AND TWO LINES AT MOST. A lesson beat is a sentence, not a
+             paragraph, and it has to leave the scene room: it wraps once and clamps after that,
+             so a long "how the power button works · [keyscan]" cannot turn into a wall of text
+             across the middle of the shot. */
+          display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+          overflow:hidden;overflow-wrap:anywhere}
   #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(26px + env(safe-area-inset-bottom, 0px));z-index:8;
          font:11px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em;
          color:#d8fff2;background:rgba(10,26,24,.92);border:1px solid rgba(125,255,207,.5);
@@ -38,8 +48,7 @@
   #bar button:hover{background:rgba(18,38,34,.96);border-color:rgba(150,255,220,.8)}
   #bar button.on{background:rgba(30,70,60,.95);border-color:rgba(160,255,225,.9);color:#d8fff2}
   @media (max-width: 700px), (orientation: portrait) {
-    #status{left:50%;transform:translateX(-50%);top:60px;max-width:92vw;text-align:center;
-            font-size:10px;white-space:normal;line-height:1.35}
+    #status{top:calc(60px + env(safe-area-inset-top, 0px));max-width:94vw;font-size:10px}
     #bar{padding:6px 8px;gap:7px}
     #bar button{padding:6px 11px}
   }
@@ -6566,6 +6575,11 @@ let qualityScale = 1, perfAcc = 0, perfN = 0;
 
 function resize() {
   W = window.innerWidth; H = window.innerHeight;
+  /* THE STATUS CHIP SITS UNDER THE BAR, WHATEVER THE BAR'S HEIGHT IS. The bar's padding and font
+     change at the phone breakpoint and its buttons can wrap on a narrow screen, so a fixed
+     offset puts a long lesson beat on top of the buttons. Measure the bar and place the chip. */
+  const barEl = document.getElementById('bar'), stEl = document.getElementById('status');
+  if (barEl && stEl) stEl.style.top = Math.round(barEl.getBoundingClientRect().bottom + 10) + 'px';
   const cap = Math.min(window.devicePixelRatio || 1, 2);
   DPR = clamp(cap * qualityScale, 0.7, 2);
   canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
