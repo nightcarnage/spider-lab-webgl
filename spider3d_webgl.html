@@ -105,13 +105,7 @@
           left:calc(6px + env(safe-area-inset-left,0px));
           bottom:calc(6px + env(safe-area-inset-bottom,0px));
           width:clamp(164px, 42vmin, 236px);height:clamp(164px, 42vmin, 236px);
-          touch-action:none;-webkit-user-select:none;user-select:none;
-          /* GLASS, NOT AN OUTLINE - AND ONLY UNDER THE DIAL. The disc stops at the bezel (66%) so
-             the swing capsule sits OUTSIDE it on the scene, which is the arrangement in the design;
-             a disc filling the whole box put the tube on top of the instrument. */
-          border-radius:50%;
-          background:radial-gradient(closest-side,
-              rgba(7,34,31,.58) 0 60%, rgba(6,24,24,.40) 61% 65%, transparent 66.5%)}
+          touch-action:none;-webkit-user-select:none;user-select:none}
   #dial-l .ring{position:absolute;inset:0;border-radius:50%;pointer-events:none}
   #dial-ticks{background:repeating-conic-gradient(from -90deg,
       rgba(132,246,214,.55) 0deg 1.15deg, transparent 1.15deg 7.5deg);
@@ -122,12 +116,12 @@
   #dial-rings{background:
       radial-gradient(closest-side, transparent 0 42%, rgba(120,246,210,.30) 42.5% 44%, transparent 44.5%),
       radial-gradient(closest-side, transparent 0 63.4%, rgba(120,246,210,.62) 64% 65.6%, transparent 66.2%)}
+  /* NO FOG. The blurred glass disc and the soft glow washed the whole cluster out; this is hard
+     edges and flat translucent fills, so it stays crisp at any scale. */
   #dial-core{background:radial-gradient(closest-side,
-      rgba(160,255,226,.55) 0 12%, rgba(60,220,170,.20) 13% 22%, transparent 23%);
-      box-shadow:0 0 26px rgba(60,220,170,.22)}
-  #dial-core::after{content:'';position:absolute;left:50%;top:50%;width:36px;height:36px;
-      margin:-18px 0 0 -18px;border-radius:50%;border:1.6px solid rgba(160,255,228,.75);
-      box-shadow:0 0 16px rgba(80,240,190,.55) inset}
+      rgba(170,255,232,.72) 0 11%, rgba(52,206,158,.30) 12% 26%, transparent 27%)}
+  #dial-core::after{content:'';position:absolute;left:50%;top:50%;width:34%;height:34%;
+      margin:-17% 0 0 -17%;border-radius:50%;border:1.6px solid rgba(176,255,236,.88)}
   #dial-chev{position:absolute;left:50%;bottom:27%;transform:translateX(-50%);
       font:700 clamp(11px,2.7vmin,15px) ui-monospace,SFMono-Regular,Consolas,monospace;line-height:1;
       color:rgba(130,255,215,.50);pointer-events:none}
@@ -139,55 +133,50 @@
   #move-arrow.on{opacity:1}
   #move-arrow line{stroke:rgba(150,255,225,.55);stroke-width:2.2;stroke-linecap:round}
   #move-arrow path{fill:rgba(160,255,230,.92);stroke:rgba(210,255,240,.85);stroke-width:.7}
-  /* THE SWING IS A HOLLOW CAPSULE, NOT A LINE ON THE RIM. Three strokes on the same path make a
-     tube: a wide bright rim, a slightly narrower dark core on top of it so only the two edges stay
-     lit, and the fill running inside that core. It sits at r=82 of a 200 box - OUTSIDE the dial's
-     66% bezel - and wraps from about 9 o'clock through 6 to 3, which is the shape in the design. */
-  #arc-rim{fill:none;stroke:rgba(126,246,220,.60);stroke-width:21;stroke-linecap:round}
-  #arc-core{fill:none;stroke:rgba(6,26,30,.62);stroke-width:15.5;stroke-linecap:round}
-  #arc-fill{fill:none;stroke:#54e6bd;stroke-width:13;stroke-linecap:round}
-  #arc-perfect{fill:rgba(255,209,102,.85)}
-  #arc-puck{fill:#c8fff0}
-  /* the label rides the tube's centre line, so it reads as part of the instrument */
-  #arc-label{fill:rgba(190,255,236,.78);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
-      font-weight:600;text-transform:lowercase}
-  /* AT REST THE INSTRUMENT IS STILL THERE; going live brightens the rim rather than switching the
-     whole overlay on. */
-  #swing-arc{opacity:.55;transition:opacity .18s}
+  /* THE SWING IS A CAPSULE FROM 10:00 TO 3:00 - about two thirds of a circle, open at the top-right.
+     Three hard strokes on one path make the tube: a bright rim, a dark core over it so only the two
+     edges stay lit, and the fill inside that core. No blur, no glow. The hit path is the same curve
+     stroked transparent and wide, so the tube itself is the control. */
+  #arc-rim{fill:none;stroke:rgba(126,246,220,.95);stroke-width:18;stroke-linecap:round}
+  #arc-core{fill:none;stroke:rgba(10,38,38,.62);stroke-width:13;stroke-linecap:round}
+  #arc-fill{fill:none;stroke:#4ef0c0;stroke-width:10.5;stroke-linecap:round}
+  #arc-hit{fill:none;stroke:transparent;stroke-width:30;stroke-linecap:round;pointer-events:stroke;cursor:grab}
+  #arc-perfect{fill:rgba(255,214,110,.95)}
+  #arc-puck{fill:#e6fffa}
+  /* the label has to survive the fill running under it, so it carries its own dark outline */
+  #arc-label{fill:#eafff7;stroke:rgba(2,14,16,.85);stroke-width:2.6;paint-order:stroke;
+      font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:600;
+      text-transform:lowercase;pointer-events:none}
+  #swing-arc{opacity:.80;transition:opacity .16s}
   #swing-arc.live{opacity:1}
-  #swing-arc.live #arc-rim{stroke:rgba(150,255,232,.72)}
-  #swing-arc.perfect #arc-fill{stroke:#ffd166}
-  #swing-arc.perfect #arc-puck{fill:#fff0c2}
-  /* the input surface is the whole face of the dial */
-  #dial-l #stick-l{position:absolute;inset:0;width:auto;height:auto;margin:0;
-      border:0;background:none;border-radius:50%}
-  #dial-l #stick-l i{width:26px;height:26px;margin:-13px 0 0 -13px;
-      background:radial-gradient(closest-side,#dbfff3,rgba(120,255,215,.55));
-      box-shadow:0 0 16px rgba(90,240,190,.7)}
-  /* THE WEB PILL, AT TEN O'CLOCK INSIDE THE DIAL'S OWN REACH. Same element, same handlers - it is
-     the thumb's distance that changed, not the verb. It has to sit ABOVE the dial's own input
-     surface (the stick is z 7), or a real tap lands on the stick and only a synthetic one lands
-     on the button. Geometry is in PERCENT of the dial so the pill-to-dial ratio is the same at
-     every screen size - the fixed 94px pill was over half the dial on a phone and clipped. */
-  #pad-web{position:absolute;z-index:9;left:5%;top:6%;
-      display:flex;align-items:center;justify-content:center;gap:.4em;
-      width:50%;height:17.5%;border-radius:999px;padding:0 .4em 0 .66em;margin:0;
-      font:600 clamp(10px,2.5vmin,13px) ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.12em;
-      color:#c9ffee;background:rgba(10,34,30,.55);border:1.5px solid rgba(120,240,205,.55);
-      backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
-      box-shadow:0 0 16px rgba(60,220,170,.18);cursor:pointer;
+  #dial-l.arc-drag #arc-rim{stroke:rgba(190,255,238,1)}
+  #dial-l.arc-drag #arc-hit{cursor:grabbing}
+  #swing-arc.perfect #arc-fill{stroke:#ffd98f}
+  #swing-arc.perfect #arc-puck{fill:#fff3d0}
+  /* THE JOYSTICK IS A REAL CIRCLE WITH A REAL EDGE. It used to be an invisible surface filling the
+     box, so the touch area had no relationship to anything drawn. 66% of the box matches the drawn
+     bezel exactly, and the web pill sits ABOVE its top edge - not on the ring. */
+  #dial-l #stick-l{position:absolute;z-index:7;left:17%;top:17%;width:66%;height:66%;
+      margin:0;border:1.6px solid rgba(128,246,214,.62);border-radius:50%;
+      background:rgba(4,20,18,.34);backdrop-filter:none;-webkit-backdrop-filter:none}
+  #dial-l #stick-l.on{border-color:rgba(190,255,235,.95);background:rgba(10,44,36,.45)}
+  #dial-l #stick-l i{width:17%;height:17%;margin:-8.5% 0 0 -8.5%;
+      background:rgba(206,255,240,.95);box-shadow:none}
+  /* THE WEB PILL SITS ABOVE THE JOYSTICK'S EDGE, SHORT AND HARD-EDGED. It used to be a long blurred
+     capsule lying across the ring, which read as fog over the control. 40% x 13.5% of the dial, its
+     bottom at 15.5% so it clears the joystick bezel (17%) entirely. */
+  #pad-web{position:absolute;z-index:9;left:3%;top:2%;
+      display:flex;align-items:center;justify-content:center;gap:.34em;
+      width:40%;height:13.5%;border-radius:999px;padding:0 .5em;margin:0;
+      font:600 clamp(9px,2.3vmin,12px) ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.10em;
+      color:#d8fff2;background:rgba(8,32,28,.88);border:1.6px solid rgba(126,246,214,.72);
+      box-shadow:none;cursor:pointer;
       /* the dial is pointer-events:none so its decorations cannot eat a steer; the pill has to opt
          back in or it is decorative - which a real click proved and a synthetic one could not. */
       pointer-events:auto;
-      -webkit-user-select:none;user-select:none;text-shadow:0 1px 2px rgba(0,0,0,.95)}
-  #pad-web::before{content:'';width:1.05em;height:1.05em;border-radius:50%;flex:0 0 auto;
-      border:1px solid rgba(150,255,225,.65);
-      background:
-        linear-gradient(45deg, transparent 46%, rgba(150,255,225,.6) 46% 54%, transparent 54%),
-        linear-gradient(-45deg, transparent 46%, rgba(150,255,225,.6) 46% 54%, transparent 54%),
-        linear-gradient(0deg, transparent 47%, rgba(150,255,225,.45) 47% 53%, transparent 53%)}
-  #pad-web.down{background:rgba(34,84,68,.78);border-color:rgba(190,255,235,.98);
-      box-shadow:0 0 22px rgba(90,240,200,.42)}
+      -webkit-user-select:none;user-select:none}
+  #pad-web.down{background:rgba(30,104,86,.95);border-color:rgba(198,255,238,1)}
+  #pad-web .webicon{width:1.15em;height:1.15em;flex:0 0 auto;display:block;color:rgba(186,255,236,.95)}
   #pad-jump{right:calc(22px + env(safe-area-inset-right,0px));
             bottom:calc(134px + env(safe-area-inset-bottom,0px));
             line-height:1.18;text-align:center}
@@ -235,8 +224,9 @@
     <path id="arc-rim" d=""/>
     <path id="arc-core" d=""/>
     <path id="arc-fill" d=""/>
+    <path id="arc-hit" d=""/>
     <circle id="arc-perfect" r="3" cx="100" cy="182"/>
-    <text id="arc-label" font-size="10" letter-spacing="2.6"><textPath href="#arc-rim" startOffset="21%">swing</textPath></text>
+    <text id="arc-label" font-size="10" letter-spacing="2.6"><textPath href="#arc-rim" startOffset="26%">swing</textPath></text>
     <circle id="arc-puck" r="6" cx="100" cy="182"/>
   </svg>
   <svg viewBox="0 0 200 200" aria-hidden="true">
@@ -246,7 +236,15 @@
     </g>
   </svg>
   <div id="stick-l" class="stick"><i></i></div>
-  <button id="pad-web" aria-label="shoot, cut or reel a web">web</button>
+  <button id="pad-web" aria-label="shoot, cut or reel a web">
+    <svg class="webicon" viewBox="0 0 24 24" aria-hidden="true">
+      <g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M12 2.6V21.4M2.6 12H21.4M5.4 5.4l13.2 13.2M18.6 5.4L5.4 18.6"/>
+        <path d="M12 6.2a5.8 5.8 0 0 1 5.8 5.8"/>
+        <path d="M12 9.4a2.6 2.6 0 0 1 2.6 2.6"/>
+      </g>
+    </svg>web
+  </button>
 </div>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
 <div id="stick-r" class="stick"><i></i></div>
@@ -5811,6 +5809,14 @@ function step(dt, time) {
              fifth of its authority: enough to stop a dead swing, not enough to overrule a thumb. */
           const tDir = V.norm(tang), pump = (k.manual ? 0.20 : 1) * (hasMoreHops ? 820 : 580) * (0.12 + 0.88 * arriveT);
           spider.vel.x += tDir.x * pump * sdt; spider.vel.y += tDir.y * pump * sdt;
+          /* THE TUBE'S PUMP. A drag along the swing capsule is momentum, applied tangentially by
+             the same maths the autopilot uses - so it can never fight the rope, and it decays the
+             moment the finger stops, which is what makes it read as a stroke rather than a throttle. */
+          if (k.arcPump > 1) {
+            spider.vel.x += tDir.x * k.arcPump * sdt;
+            spider.vel.y += tDir.y * k.arcPump * sdt;
+            k.arcPump *= Math.exp(-0.9 * sdt);
+          }
         }
         spider.vel.z += (swingPlaneZ - spider.pos.z) * 18 * sdt; spider.vel.z *= Math.exp(-5.5 * sdt);
         spider.pos.x += spider.vel.x * sdt; spider.pos.y += spider.vel.y * sdt; spider.pos.z += spider.vel.z * sdt;
@@ -9107,12 +9113,12 @@ const arcPuck = document.getElementById('arc-puck');
 const arcRim = document.getElementById('arc-rim');
 const arcCore = document.getElementById('arc-core');
 const arcPerfect = document.getElementById('arc-perfect');
-/* THE CAPSULE IS BUILD FROM THE CIRCLE, NOT DRAWN BY HAND. r=82 of a 200 box puts the tube outside
-   the dial's 66% bezel; the sweep runs from just above 9 o'clock, through 6, to just below 3, which
-   is the arc in the design. Angles here are screen angles (0 = right, 90 = DOWN), so decreasing the
-   angle walks the bottom half - and because the span is under 180 degrees there is only one arc that
-   can satisfy the endpoints, which is the trap the first version fell into. */
-const DIAL_C = 100, ARC_R = 82, ARC_A0 = 175, ARC_A1 = 5, ARC_SPAN = ARC_A0 - ARC_A1;
+/* THE CAPSULE RUNS FROM 10 O'CLOCK TO 3 O'CLOCK. In screen angles that is 210deg -> 0deg,
+   sweeping DOWN the left side, around the bottom, and up to the right - two hundred and ten
+   degrees of one circle at r=82 of a 200 box, OUTSIDE the joystick's 66% bezel. The span is over
+   half a turn, so the arc has to declare large-arc=1: with a span under 180 two different arcs fit
+   the same endpoints, which is the trap the first version fell into. */
+const DIAL_C = 100, ARC_R = 82, ARC_A0 = 210, ARC_A1 = 0, ARC_SPAN = ARC_A0 - ARC_A1;
 function dialPt(r, deg) {
   const a = deg * Math.PI / 180;
   return { x: DIAL_C + Math.cos(a) * r, y: DIAL_C + Math.sin(a) * r };
@@ -9120,17 +9126,67 @@ function dialPt(r, deg) {
 function arcPath(a0, a1) {
   if (Math.abs(a0 - a1) < 0.25) a1 = a0 - 0.25;
   const p0 = dialPt(ARC_R, a0), p1 = dialPt(ARC_R, a1);
+  const large = Math.abs(a0 - a1) > 180 ? 1 : 0;
   return 'M ' + p0.x.toFixed(2) + ' ' + p0.y.toFixed(2) +
-         ' A ' + ARC_R + ' ' + ARC_R + ' 0 0 0 ' + p1.x.toFixed(2) + ' ' + p1.y.toFixed(2);
+         ' A ' + ARC_R + ' ' + ARC_R + ' 0 ' + large + ' 0 ' + p1.x.toFixed(2) + ' ' + p1.y.toFixed(2);
 }
 const ARC_FULL = arcPath(ARC_A0, ARC_A1);
 if (arcRim) arcRim.setAttribute('d', ARC_FULL);
 if (arcCore) arcCore.setAttribute('d', ARC_FULL);
+const arcHit = document.getElementById('arc-hit');
+if (arcHit) arcHit.setAttribute('d', ARC_FULL);
 if (arcFill) arcFill.setAttribute('d', arcPath(ARC_A0, ARC_A0));
 if (arcPerfect) {
   const pf = dialPt(ARC_R, ARC_A0 - ARC_SPAN * AIR_CFG.PERFECT_HORIZ);
   arcPerfect.setAttribute('cx', pf.x.toFixed(1));
   arcPerfect.setAttribute('cy', pf.y.toFixed(1));
+}
+
+/* ---- THE SWING TUBE IS THE PUMP ----
+   Dragging along the capsule adds momentum to a live swing. The joystick could already pump a
+   pendulum, but it is a thumb on a 2D pad: the up/down component keeps slipping in, each slip
+   bleeds the arc, and the swing dies while you fight it. This is one-dimensional - the only
+   information is which way along the tube the finger moved - so it cannot introduce a vertical
+   error, and every stroke in either direction is momentum. It is the same verb as a real swing:
+   keep pulling, and the arc gets bigger. */
+const arcDrag = { id: null, last: 0 };
+function arcQ(px, py) {
+  if (!dialEl) return 0;
+  const r = dialEl.getBoundingClientRect();
+  let deg = Math.atan2(py - (r.top + r.height / 2), px - (r.left + r.width / 2)) * 180 / Math.PI;
+  if (deg < 0) deg += 360;
+  return clamp((ARC_A0 - deg) / ARC_SPAN, 0, 1);
+}
+if (arcHit && dialEl) {
+  arcHit.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    if (lesson.active) return;
+    ctrlInterruptAI();
+    try { arcHit.setPointerCapture(e.pointerId); } catch (err) { }
+    arcDrag.id = e.pointerId;
+    arcDrag.last = arcQ(e.clientX, e.clientY);
+    dialEl.classList.add('arc-drag');
+    if (spider.mode === 'silk' && spider.silk) spider.silk.arcPump = (spider.silk.arcPump || 0) + 900;
+  });
+  arcHit.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== arcDrag.id) return;
+    e.stopPropagation();
+    const q = arcQ(e.clientX, e.clientY);
+    const dq = q - arcDrag.last;
+    arcDrag.last = q;
+    if (!(spider.mode === 'silk' && spider.silk)) return;
+    const k = spider.silk;
+    /* |dq| per event is small, so this is deliberately generous: a normal drag across a third of
+       the tube at 60Hz should saturate in a few frames, not creep. */
+    k.arcPump = clamp((k.arcPump || 0) + Math.abs(dq) * 26000, 0, 4200);
+  });
+  const arcEnd = (e) => {
+    if (e.pointerId !== arcDrag.id) return;
+    arcDrag.id = null;
+    dialEl.classList.remove('arc-drag');
+  };
+  arcHit.addEventListener('pointerup', arcEnd);
+  arcHit.addEventListener('pointercancel', arcEnd);
 }
 const dialCache = { ang: null, q: -1, live: null, glow: -1 };
 function dialTick() {
