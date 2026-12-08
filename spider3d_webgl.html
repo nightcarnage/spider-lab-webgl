@@ -1704,6 +1704,9 @@ const CTRL_CFG = {
   WALL_GRAB_EXTRA: 38,          /* a hand-flown leap may grab a card slightly further out */
   CLING_REACH: 600,             /* on a line, this close to the card is a CLING, not a reel */
   CLING_ARM: 6.0,               /* how long an armed cling waits for a card to cross the path */
+  SWING_GRAB_NOW: 340,          /* on a line: a card this far past the body is one the press takes */
+  SWING_GRAB_LOOK: 1400,        /* and this far ahead is close enough to wait for the crossing */
+  SWING_GRAB_ARM: 0.55,         /* the shortest a waiting grab stays open, seconds */
   SWING_REEL_HOLD: 3200,        /* the slowest the zip is allowed to be, u/s */
   SWING_REEL_HOLD_MAX: 12000,   /* and the fastest, for a long line from the floor */
   /* THE WEB HAS TO REACH FROM THE FLOOR. Every card is 8,000 to 15,000 units up the wall from
@@ -2795,6 +2798,31 @@ function clingIntercept() {
   return null;
 }
 
+/* ---- A CARD CROSSED ON A LINE IS A CARD HE CAN CATCH ----
+   The reel only ever ends on the card the line is anchored to, so a swing that passed over any
+   other card had no way to take it: the press either reeled to the anchor or let go, and the card
+   he was crossing went by with the button in his thumb. A swing is a body moving through the wall
+   plane, so the grab asks the question an intercept asks - which face is close to me, and am I
+   heading into it. NEEDFACE is what separates the two questions: the press may only TAKE a face he
+   could stand on, but "is one coming" is a question about distance and has to be answered before
+   the face is under him, or the press that came early would be answered with a release. */
+function swingGrabNode(range, needFace) {
+  let best = null, bd = 1e9;
+  const sp = Math.hypot(spider.vel.x, spider.vel.y);
+  for (const n of graph.nodes) {
+    const hit = closestPointOnNode(n, spider.pos);
+    if (hit.dist > range) continue;
+    if (needFace && !landingFaceOk(n, hit.point, hit.normal)) continue;
+    /* A CARD BEHIND HIM IS THE ONE HE JUST LEFT. How far along his travel the card's CENTRE sits
+       says it plainly - and the centre rather than the nearest point, because the nearest point
+       on a face he is crossing sits a lane's depth behind him in z and would read as "behind"
+       on every frame of a perfectly good grab. */
+    if (sp > 60 && ((n.x - spider.pos.x) * spider.vel.x + (n.y - spider.pos.y) * spider.vel.y) / sp < -90) continue;
+    if (hit.dist < bd) { bd = hit.dist; best = { node: n, point: hit.point, normal: hit.normal, dist: hit.dist }; }
+  }
+  return best;
+}
+
 function ctrlCling() {
   const st = clingIntercept();
   if (!st || !spider.jump) return false;
@@ -2831,6 +2859,33 @@ function ctrlExecuteJump() {
   /* 1. on a line: cling, reel, or let go - in that order of nearness */
   if (spider.mode === 'silk' && spider.silk && !webReleased(spider.silk)) {
     const k = spider.silk;
+    /* A CARD HE IS CROSSING IS A LANDING HE CAN TAKE. The reel only ever ends on the anchor, so a
+       swing that passed over another card used to have no way to take it - the press reeled or
+       let go, and the card went by underneath. The press takes the card his body is over; and if
+       it came a little early, it WAITS instead of letting go, because letting go is the one thing
+       that makes the crossing impossible. With nothing coming at all it falls through to the
+       reel-and-release chain below, which is what the button has always meant in open air. */
+    if (k.phase === 'swing') {
+      const g = swingGrabNode(STAND + CTRL_CFG.SWING_GRAB_NOW, true);
+      if (g) {
+        k.cling = true;
+        k.clingVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
+        spawnAirRing(spider.pos, g.normal);
+        latchOntoNode(g.node, g.point, g.normal);
+        ctrlLog('CLING_PASS', 'took [' + g.node.id + '] off the line at ' + Math.round(g.dist));
+        return true;
+      }
+      /* HOW LONG TO WAIT IS HOW LONG THE CARD IS AWAY - a fixed window is a frame or two of swing
+         at the top of the arc and a fifth of the swing near the bottom. */
+      const near = swingGrabNode(STAND + CTRL_CFG.SWING_GRAB_LOOK, false);
+      if (near) {
+        const spd = Math.max(600, Math.hypot(spider.vel.x, spider.vel.y));
+        k.grabArm = clamp(near.dist / spd + 0.2, CTRL_CFG.SWING_GRAB_ARM, 1.2);
+        showToast('cling — the card across his path', 0.9);
+        ctrlLog('CLING_SWING_ARM', '[' + near.node.id + '] is ' + Math.round(near.dist) + ' out');
+        return true;
+      }
+    }
     const dn = k.landNode || k.node;
     const surfaceDist = dn ? closestPointOnNode(dn, spider.pos).dist : 1e9;
     /* CLOSE ENOUGH TO GRAB IS A GRAB. Reeling a line all the way in parks him at the anchor, which
@@ -6240,7 +6295,22 @@ function step(dt, time) {
            way that leaves low-speed swings alone instead of bleeding them evenly */
 
         const destNode = k.landNode || k.node;
+        /* A PRESS THAT CAME A MOMENT EARLY KEEPS ASKING. grabArm is set by the cling press and
+           counts down, so the next frames run the same grab test the press ran - a press that
+           landed one frame short of the card still takes it. */
+        if ((k.grabArm || 0) > 0) {
+          k.grabArm = Math.max(0, k.grabArm - sdt);
+          const g = swingGrabNode(STAND + CTRL_CFG.SWING_GRAB_NOW, true);
+          if (g) {
+            k.cling = true;
+            k.clingVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
+            spawnAirRing(spider.pos, g.normal);
+            ctrlLog('CLING_PASS', 'took [' + g.node.id + '] off the line at ' + Math.round(g.dist));
+            latchOntoNode(g.node, g.point, g.normal); latched = true;
+          }
+        }
         for (const n of graph.nodes) {
+          if (latched) break;
           if (Math.abs(spider.pos.x - n.x) > n.w * 0.5 + STAND + 45) continue;
           if (Math.abs(spider.pos.y - n.y) > n.h * 0.5 + STAND + 45) continue;
           const hit = closestPointOnNode(n, spider.pos);
