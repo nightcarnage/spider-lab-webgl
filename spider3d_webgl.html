@@ -186,6 +186,20 @@
   #arc-core{fill:none;stroke:rgba(10,38,38,.62);stroke-width:13;stroke-linecap:round}
   #arc-fill{fill:none;stroke:#4ef0c0;stroke-width:10.5;stroke-linecap:round}
   #arc-hit{fill:none;stroke:transparent;stroke-width:30;stroke-linecap:round;pointer-events:stroke;cursor:grab}
+  /* ---- THE GRIP ON THE TUBE ----
+     The tube was the only thing to hit and it is 30 viewBox units wide - 26 CSS px on a 175px dial,
+     and it is drawn as a thin capsule, so the hit area and the thing the eye aims at were both
+     thin at the exact moment a thumb is least able to look. The top end of the arc is now a round
+     knob: the stroke keeps the weight it should be drawn at and the press has somewhere it cannot
+     miss.
+     IT SITS OUTSIDE THE WALK RING, NOT ON THE TUBE'S CENTRE LINE. At the arc's own radius the knob's
+     inner edge landed on the walk stick's circle - 82 - 16 = 66, which is exactly the stick ring's
+     radius - so the two controls shared a rim and a thumb could not tell them apart. Pushed out to
+     88 the inner edge is 72 and there is a clear 6 units of air between the swing and the walk. */
+  #arc-knob{fill:rgba(10,38,38,.34);stroke:rgba(126,246,220,.95);stroke-width:1.7;
+            pointer-events:all;cursor:grab;-webkit-tap-highlight-color:transparent}
+  #dial-l.arc-drag #arc-knob{stroke:rgba(190,255,238,1);fill:rgba(16,58,48,.55)}
+  #swing-arc.live #arc-knob{fill:rgba(20,70,58,.42)}
   #arc-perfect{fill:rgba(255,214,110,.95)}
   #arc-puck{fill:#e6fffa}
   /* THE GOLD LANE IS WHERE A PUSH PAYS, AND THE DOT IS WHERE HE IS. The tube could say how fast
@@ -368,6 +382,7 @@
     <path id="arc-hot" d=""/>
     <path id="arc-fill" d=""/>
     <path id="arc-hit" d=""/>
+    <circle id="arc-knob" r="16" cx="0" cy="0"/>
     <circle id="arc-perfect" r="3" cx="100" cy="182"/>
     <text id="arc-label" font-size="10" letter-spacing="2.6"><textPath href="#arc-rim" startOffset="26%">swing</textPath></text>
     <circle id="arc-puck" r="6" cx="100" cy="182"/>
@@ -2979,6 +2994,50 @@ function clingIntercept() {
   return null;
 }
 
+/* ---- NOTHING TO INTERCEPT? THEN REACH WHERE THE THUMB POINTS ----
+   clingIntercept is a BALLOT ON A TRAJECTORY: it samples the path he is going to fly and takes the
+   first card that path crosses. Hanging off a short wound-up reel there is no trajectory - he is
+   not going anywhere - so the ballot came back empty and the press died in silence. That is the
+   "hanging near two nodes with no momentum, cling does nothing" bug, and it is why only SHORT lines
+   showed it: a long line is always swinging fast enough to have a path to vote on, which is why a
+   long one slingshots properly.
+   When the ballot is empty the press is answered with a REACH instead: the best card within
+   CLING_SELECT whose direction agrees with the walk stick. Two nodes in range is the point of it -
+   the thumb picks between them, up the wall or down it, left or right. */
+const CLING_SELECT = 1100;
+function clingWishDir() {
+  const st = ctrlStickCombined();
+  let vx = 0, vy = 0;
+  if (st.mag > 0.18) {
+    /* the camera's own axes flattened onto the wall plane, because that is where the cards are and
+       that is what "up the wall" means to the person holding the phone */
+    vx = cam.right.x * st.x + cam.up.x * (-st.y);
+    vy = cam.right.y * st.x + cam.up.y * (-st.y);
+  }
+  if (Math.hypot(vx, vy) < 0.12) return { x: 0, y: 1, z: 0 };   /* a resting thumb reaches UP the wall */
+  return V.norm({ x: vx, y: vy, z: 0 });
+}
+function clingDirectionalReach(range) {
+  const R2 = range || CLING_SELECT;
+  const dir = clingWishDir();
+  let best = null, bestScore = -1e9;
+  for (const n of graph.nodes) {
+    const hit = closestPointOnNode(n, spider.pos);
+    if (hit.dist > R2) continue;
+    if (!landingFaceOk(n, hit.point, hit.normal)) continue;
+    const dx = hit.point.x - spider.pos.x, dy = hit.point.y - spider.pos.y;
+    const dl = Math.hypot(dx, dy);
+    if (dl < 1) continue;
+    const align = (dx / dl) * dir.x + (dy / dl) * dir.y;
+    if (align < 0.30) continue;                 /* behind the thumb is not what he was asked for */
+    /* closest-first, then best-aligned: a card he is nearly touching beats a far one dead ahead,
+       but between two he can reach the one the thumb points at wins, which is the whole request */
+    const score = align * 0.55 + (1 - hit.dist / R2) * 0.45;
+    if (score > bestScore) { bestScore = score; best = { node: n, point: hit.point, normal: hit.normal, dist: hit.dist, align }; }
+  }
+  return best;
+}
+
 /* ---- A CARD CROSSED ON A LINE IS A CARD HE CAN CATCH ----
    The reel only ever ends on the card the line is anchored to, so a swing that passed over any
    other card had no way to take it: the press either reeled to the anchor or let go, and the card
@@ -3005,8 +3064,16 @@ function swingGrabNode(range, needFace) {
 }
 
 function ctrlCling() {
-  const st = clingIntercept();
-  if (!st || !spider.jump) return false;
+  let st = clingIntercept();
+  if (!spider.jump) return false;
+  /* THE TRAJECTORY BALLOT CAN COME BACK EMPTY, and an empty ballot is not "no". A dead hang on a
+     short line has no path to vote on; the press is answered by reaching where the thumb points. */
+  if (!st) {
+    const reach = clingDirectionalReach();
+    if (!reach) return false;
+    st = { node: reach.node, point: reach.point, normal: reach.normal, t: 0.1, dxy: 0 };
+    ctrlLog('CLING_REACH', 'no path to ballot - reaching [' + reach.node.id + '] at ' + Math.round(reach.dist));
+  }
   const j = spider.jump;
   const preVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
   /* THE WALL LANE IS WHAT CLOSES THE DEPTH. Flipping the lane is the whole action: the hold pulls
@@ -3090,6 +3157,22 @@ function ctrlExecuteJump() {
       spawnAirRing(spider.pos, V.norm(V.sub(k.anchor, spider.pos)));
       ctrlLog('REEL_KICK', 'pulled in, not released (' + Math.round(k.len) + ' out)');
       return true;
+    }
+    /* A SHORT LINE ENDS HERE, AND IT USED TO END WITH THE WEB CUT. A wound-up reel has no momentum
+       to ballot and no anchor worth reeling to, so a press with two cards a body's length away took
+       the one thing the player did not ask for - it let go. It reaches instead: the card in the
+       direction of the walk stick, which is exactly what "bind to the direction the player is
+       pointing" means when there is nothing moving to bind to. */
+    {
+      const reach = clingDirectionalReach();
+      if (reach) {
+        k.cling = true;
+        k.clingVel = { x: spider.vel.x, y: spider.vel.y, z: spider.vel.z };
+        spawnAirRing(spider.pos, reach.normal);
+        latchOntoNode(reach.node, reach.point, reach.normal);
+        ctrlLog('CLING_REACH_LINE', 'reached [' + reach.node.id + '] at ' + Math.round(reach.dist));
+        return true;
+      }
     }
     ctrlCutWeb(true);
     return true;
@@ -5830,20 +5913,36 @@ function step(dt, time) {
         const hipStand = REACH * 0.62;
         const plie = 26 * Math.pow(Math.abs(Math.sin(beat * Math.PI)), 1.55) * accent;
         hopU = ((hipStand - STAND) * stand) * SP_S - plie * SP_S * stand;
-        /* THE WALK IS A REAL DISPLACEMENT. One sine lobe per leg of the trip: it leaves at zero
-           speed, peaks at exactly half a node, and comes back to zero speed at the same place it
-           started, so "and back" needs no second control and he is never off his mark when the next
-           beat starts. The walk itself is presented through hopR, which is the lateral channel - so
-           spider.pos is still his mark and nothing downstream has to know he moved. */
+        /* THE WALK IS A REAL DISPLACEMENT, AND IT IS BOUNDED BY WHAT HE IS STANDING ON. One sine
+           lobe per leg of the trip: it leaves at zero speed, peaks at exactly the stage's half
+           width, and comes back to zero speed at the same place it started, so "and back" needs no
+           second control and he is never off his mark when the next beat starts. The walk itself is
+           presented through hopR, which is the lateral channel - so spider.pos is still his mark and
+           nothing downstream has to know he moved.
+           HALF A NODE IS ONLY RIGHT ON THE FLOOR. A card is 1024 wide and the drawn surface inside
+           that is narrower still, so a 512 stride played on a node took him off the edge and left
+           him walking on nothing - he neither fell nor stopped, because an emote drives his feet and
+           his position directly and nothing in it asks the ground where it is. The stride is now
+           measured against the card he is actually standing on, along the direction he is about to
+           walk, with his own stance subtracted so the last step still lands on the card. On the
+           floor there is no card and it stays at half a node. */
         const HALF_NODE = NODE_W * 0.5;
+        const bSideW = V.norm(V.cross(spider.fwd, spider.up));
+        let stageAmp = HALF_NODE;
+        if (spider.perchNode) {
+          const dims = nodeSurfDims(spider.perchNode);
+          /* the support of the card's drawn footprint in the walking direction: a top face spans
+             a in x and dd in z, so the mixture of the two is how much card there is under him */
+          const halfCard = Math.abs(bSideW.x) * dims.a + Math.abs(bSideW.z) * dims.dd;
+          stageAmp = clamp(halfCard - 150 * SP_S, 110, HALF_NODE);
+        }
         const lobe = (a, b) => { const p = (u - a) / (b - a); return (p > 0 && p < 1) ? Math.sin(Math.PI * p) : 0; };
         const lobeV = (a, b) => { const p = (u - a) / (b - a); return (p > 0 && p < 1) ? Math.abs(Math.cos(Math.PI * p)) : 0; };
-        const stageX = HALF_NODE * (lobe(R0, R1) - lobe(L0, L1));
+        const stageX = stageAmp * (lobe(R0, R1) - lobe(L0, L1));
         em.stageX = stageX;
         hopR = stageX - 40 * Math.tanh(2.1 * Math.sin(beat * Math.PI)) * stand * SP_S;
         /* the foot rig needs the same displacement, or the feet stay on the mark and the legs
            stretch out behind him - em.latR is where the stage has moved to, in world space */
-        const bSideW = V.norm(V.cross(spider.fwd, spider.up));
         em.latR = V.mul(bSideW, stageX);
         /* a stepping clock that only runs while there is ground to cover */
         const walking = (u > R0 && u < L1);
@@ -10792,6 +10891,15 @@ if (arcRim) arcRim.setAttribute('d', ARC_FULL);
 if (arcCore) arcCore.setAttribute('d', ARC_FULL);
 const arcHit = document.getElementById('arc-hit');
 if (arcHit) arcHit.setAttribute('d', ARC_FULL);
+/* the knob sits on the arc's own start angle, so pressing it is pressing the start of the stroke.
+   RADIUS 88, not ARC_R: see the CSS - at the arc's radius it shared a rim with the walk ring. */
+const ARC_KNOB_R = 88;
+const arcKnob = document.getElementById('arc-knob');
+if (arcKnob) {
+  const kp = dialPt(ARC_KNOB_R, ARC_A0);
+  arcKnob.setAttribute('cx', kp.x.toFixed(2));
+  arcKnob.setAttribute('cy', kp.y.toFixed(2));
+}
 if (arcFill) arcFill.setAttribute('d', arcPath(ARC_A0, ARC_A0));
 if (arcPerfect) {
   const pf = dialPt(ARC_R, ARC_A0 - ARC_SPAN * AIR_CFG.PERFECT_HORIZ);
@@ -10822,7 +10930,9 @@ function arcQ(px, py) {
   return clamp((ARC_A0 - deg) / ARC_SPAN, 0, 1);
 }
 if (arcHit && dialEl) {
-  arcHit.addEventListener('pointerdown', (e) => {
+  /* ONE DRAG, TWO WAYS IN. The tube and the knob start the same stroke; a thumb does not know or
+     care which of them it landed on. */
+  const arcStart = (e) => {
     e.stopPropagation(); e.preventDefault();
     if (lesson.active) return;
     ctrlInterruptAI();
@@ -10833,7 +10943,9 @@ if (arcHit && dialEl) {
     arcDrag.t = performance.now();
     arcDrag.rate = 0;
     dialEl.classList.add('arc-drag');
-  });
+  };
+  arcHit.addEventListener('pointerdown', arcStart);
+  if (arcKnob) arcKnob.addEventListener('pointerdown', arcStart);
   arcHit.addEventListener('pointermove', (e) => {
     if (e.pointerId !== arcDrag.id) return;
     e.stopPropagation();
