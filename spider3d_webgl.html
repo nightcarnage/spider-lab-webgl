@@ -288,6 +288,20 @@
   #pad-jump.armed{border-color:rgba(255,236,180,.95);background:rgba(52,74,44,.55);color:#fff6dc}
   #pad-jump.armed::after{content:'';position:absolute;inset:-3px;border-radius:50%;pointer-events:none;
       border:1.6px solid rgba(255,236,180,.55);animation:arcWind .5s linear infinite}
+  /* ---- THE DANCE PAD: THE THIRD BALL IN THE RIGHT-HAND CLUSTER, AT 4:30 ----
+     Same glass, same idea as jump/cling, on the dial's lower-right shoulder - the one bearing left
+     in a cluster that already owns 11 (web) and 1 (jump). It is the SMALLER of the three because
+     the obvious mirror - 4:30 at the jump pad's own radius - cannot fit: the dials sit 6px off the
+     floor, so the dial's centre line is 6 + D/2 up, and mirroring 1:00 across it puts the button's
+     centre 5px from the bottom of the screen with half of it below the edge.
+     38px AND PUSHED OUT TO 0.49D. At 44px on 0.456D its inner edge sat exactly on the thumb stick's
+     ring - measured gap 0px - which read as the ball leaning on the dial. The radius is the thing
+     that was wrong, not just the size: at 0.49D the inner edge is 67 from the dial centre while the
+     stick ring is 57.6, so there is a clear 9px of air and the outer edge still stops inside the
+     corner of the screen. */
+  #pad-dance{right:calc(clamp(164px, 42vmin, 236px) * 0.154 - 13px + env(safe-area-inset-right,0px));
+             bottom:calc(clamp(164px, 42vmin, 236px) * 0.154 - 13px + env(safe-area-inset-bottom,0px));
+             width:38px;height:38px;font-size:8px;letter-spacing:.02em}
 
   /* THE TWO STICKS ARE REAL ELEMENTS, PINNED TO THEIR OWN CORNERS. Drawn on the HUD canvas they
      came out as one ring in the wrong place and one that never appeared: a canvas coordinate is
@@ -353,6 +367,7 @@
 </div>
 <button id="pad-web" class="pad" aria-label="shoot, reel or release a web"><svg class="webicon" viewBox="0 0 24 24" aria-hidden="true"><g class="ico ico-shoot" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.4"/><path d="M12 2.4V21.6M3.9 7.3l16.2 9.4M20.1 7.3L3.9 16.7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></g><g class="ico ico-wind" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 2.6a9.4 9.4 0 1 0 6.65 16.05"/><path d="M12 6.4a5.6 5.6 0 1 0 3.96 9.56"/><path d="M12 10.2a1.8 1.8 0 1 0 1.27 3.07"/></g><g class="ico ico-go" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 19.34A7.6 7.6 0 1 1 19.34 13.97"/><path d="M13.2 10.8 19.6 4.4"/><path d="M14.4 4.4h5.4v5.4"/></g></svg><span>web</span></button>
 <button id="pad-jump" class="pad" aria-label="jump or cling">jump<br>cling</button>
+<button id="pad-dance" class="pad" aria-label="dance">dance</button>
 <div id="err"></div>
 
 <!-- Baked world JSON (re-generated & injected by build_world.py) -->
@@ -9785,6 +9800,7 @@ const elWeb = document.getElementById('pad-web');
 /* the pad has three states, so it gets three words - see the press chain below */
 const padWord = elWeb ? elWeb.querySelector('span') : null;
 const elJump = document.getElementById('pad-jump');
+const elDance = document.getElementById('pad-dance');
 bindThumbStick(document.getElementById('stick-l'), ctrl.l);
 bindThumbStick(document.getElementById('stick-r'), ctrl.r);
 
@@ -10158,6 +10174,43 @@ if (elJump) {
   };
   elJump.addEventListener('pointerup', endJump);
   elJump.addEventListener('pointercancel', endJump);
+}
+
+/* ---- THE DANCE PAD ----
+   One press, one dance. It deals from its own deck of the nine dances, so a thumb can see the whole
+   set instead of rolling the same one twice, and it goes through playEmote like every other pose -
+   same staging walk to the top of the card, same turn to the audience, same chirps (EMOTE_KIND).
+   It deliberately does NOT call ctrlInterruptAI: dancing is not steering, and quietly dropping the
+   hunt because somebody wanted a crab rave would be a surprise. Off a card playEmote queues it for
+   the landing, with its own toast, so the press is never swallowed. */
+const DANCE_IDS = Object.keys(EMOTE_KIND).filter(id => EMOTE_KIND[id] === 'dance');
+let danceDeck = [], danceLast = null;
+function nextDance() {
+  if (!danceDeck.length) {
+    danceDeck = DANCE_IDS.slice();
+    for (let i = danceDeck.length - 1; i > 0; i--) {
+      const j = (Math.random() * (i + 1)) | 0;
+      const t = danceDeck[i]; danceDeck[i] = danceDeck[j]; danceDeck[j] = t;
+    }
+    const k = danceDeck.indexOf(danceLast);
+    if (k >= 0) danceDeck.splice(k, 1);      /* a new cycle never opens on the dance that closed the last */
+  }
+  danceLast = danceDeck.shift();
+  return danceLast;
+}
+if (elDance) {
+  elDance.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); e.preventDefault();
+    if (lesson.active) return;
+    elDance.classList.add('down');
+    if (spider.emote || spider.faceCam) { showToast('one dance at a time', 1.1); return; }
+    const id = nextDance();
+    try { motionRec.event('input', { k: 'dance', id }); } catch (err) { }
+    playEmote(id, true);
+  });
+  const endDance = () => elDance.classList.remove('down');
+  elDance.addEventListener('pointerup', endDance);
+  elDance.addEventListener('pointercancel', endDance);
 }
 
 function drawTouchHUD() {
