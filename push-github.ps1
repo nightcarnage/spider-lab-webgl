@@ -20,7 +20,7 @@
 #   .\push-github.ps1 -RepoName x  # a different repo name
 #
 param(
-  [string]$RepoName = 'spider-lab',
+  [string]$RepoName = 'spider-lab-webgl',
   [string]$Owner = 'nightcarnage',
   [switch]$Public
 )
@@ -74,8 +74,10 @@ Say "pushing main -> main"
 git push github main:main
 if ($LASTEXITCODE -ne 0) {
   Write-Host ""
-  Write-Host "Push was refused. If GitHub already has history this branch does not, it is usually that:" -ForegroundColor Yellow
-  Say "git push github main:main --force-with-lease   # only if you mean to overwrite it"
+  Write-Host "Push was refused. The usual cause here is a DIVERGED main - GitHub has commits this branch" -ForegroundColor Yellow
+  Write-Host "does not (the 2026-12-07 upload of spider3d.html was one). Preserve it first, then move main:" -ForegroundColor Yellow
+  Say "git push github github/main:refs/heads/main-backup-$(Get-Date -Format yyyyMMdd)"
+  Say "git push github main:main --force-with-lease"
   exit 1
 }
 
